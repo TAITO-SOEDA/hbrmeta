@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VRゲーム作品集</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px; font-family: sans-serif; background: #10172a; color: #fff; }
+  main { max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 36px; margin: 0 0 8px; }
+  p { color: #b8c4e0; font-size: 18px; margin: 0 0 24px; }
+  ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 20px;
+       grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+  a { display: block; min-height: 140px; height: 100%; padding: 24px; border-radius: 16px;
+      background: #1f2b4d; border: 3px solid #3b4d82; color: #fff; text-decoration: none; }
+  a:hover, a:focus-visible { background: #2d3f73; border-color: #8fb4ff; }
+  .id { color: #8fb4ff; font-size: 16px; }
+  .title { display: block; font-size: 26px; font-weight: bold; margin: 6px 0; }
+  .note { font-size: 16px; color: #b8c4e0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>VRゲーム作品集</h1>
+  <p>作品を選び、画面の「VR」ボタンを押してください。</p>
+  <ul id="list"></ul>
+  <p id="error" hidden>作品リストを読み込めません。works.js のカンマや引用符を確認してください。</p>
+</main>
+<script src="works.js"></script>
+<script>
+  if (typeof WORKS === 'undefined') {
+    document.getElementById('error').hidden = false;
+  } else {
+    for (const w of WORKS) {
+      const li = document.createElement('li');
+      const a = document.createElement('a');
+      a.href = './' + w.folder + '/index.html';
+      for (const [cls, text] of [['id', w.folder], ['title', w.title], ['note', w.note || '']]) {
+        const s = document.createElement('span');
+        s.className = cls; s.textContent = text; a.appendChild(s);
+      }
+      li.appendChild(a);
+      document.getElementById('list').appendChild(li);
+    }
+  }
+</script>
+</body>
+</html>

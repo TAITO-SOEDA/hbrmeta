@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>VRドライブ・ミニ</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;color:#fff;font-family:system-ui,sans-serif}
+  canvas{display:block}
+  #hud{position:fixed;top:12px;left:12px;z-index:5;background:#07111dcc;padding:10px 14px;border-radius:12px;line-height:1.5;font-weight:700}
+  #help{position:fixed;left:12px;bottom:12px;z-index:5;background:#07111dcc;padding:10px 12px;border-radius:12px;font-size:13px;max-width:min(430px,85vw)}
+  #buttons{position:fixed;right:12px;bottom:12px;z-index:6;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+  button{border:0;border-radius:12px;padding:12px 15px;background:#ffb000;color:#171717;font-weight:800;font-size:15px}
+  #vr{background:#42d392}
+  #message{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;z-index:4;pointer-events:none}
+  #message>div{background:#07111dcc;padding:22px 26px;border-radius:18px;max-width:80vw}
+  .small{font-size:13px;font-weight:500;opacity:.85}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+</head>
+<body>
+<div id="hud">速度 <span id="speed">0</span> km/h<br>スコア <span id="score">0</span></div>
+<div id="message"><div><h2>VRドライブ・ミニ</h2><p>障害物をよけて走ろう！</p><p class="small">開始ボタンを押してね</p></div></div>
+<div id="help">操作：W / ↑ アクセル　S / ↓ ブレーキ　A・D / ←・→ ハンドル<br>ゲームパッド：左スティックで左右、右トリガーでアクセル<br>VR：右上の「VRで遊ぶ」を押してヘッドセットを装着</div>
+<div id="buttons"><button id="start">ゲーム開始</button><button id="vr">VRで遊ぶ</button></div>
+<script type="module">
+import * as THREE from 'three';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8bd3ff);
+scene.fog = new THREE.Fog(0x8bd3ff, 32, 115);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 180);
+camera.position.set(0,1.35,0);
+camera.rotation.order='YXZ';
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x59705a,2.0));
+const sun = new THREE.DirectionalLight(0xffffff,2.2);
+sun.position.set(-5,12,5); sun.castShadow=true; scene.add(sun);
+
+const mat=(color,roughness=0.8)=>new THREE.MeshStandardMaterial({color,roughness});
+const roadMat=mat(0x333943), lineMat=mat(0xffffff), grassMat=mat(0x48a85c);
+const road = new THREE.Mesh(new THREE.PlaneGeometry(12,180),roadMat);
+road.rotation.x=-Math.PI/2; road.position.set(0,-0.04,-65); road.receiveShadow=true; scene.add(road);
+const grass = new THREE.Mesh(new THREE.PlaneGeometry(180,180),grassMat);
+grass.rotation.x=-Math.PI/2; grass.position.set(0,-0.09,-65); scene.add(grass);
+for(let x of [-6.15,6.15]){
+ const edge=new THREE.Mesh(new THREE.BoxGeometry(.18,.08,180),mat(0xffdf6e));
+ edge.position.set(x,.02,-65); scene.add(edge);
+}
+const laneMarks=[];
+for(let z=-145;z<8;z+=8){
+ for(let x of [-2,2]){
+  const m=new THREE.Mesh(new THREE.BoxGeometry(.12,.025,3.2),lineMat);
+  m.position.set(x,.015,z); scene.add(m); laneMarks.push(m);
+ }
+}
+// Distant low-poly scenery
+for(let i=0;i<34;i++){
+ const side=i%2?1:-1, z=-10-Math.random()*145;
+ const h=2+Math.random()*7, w=2+Math.random()*4;
+ const tree=new THREE.Group();
+ const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.18,.25,h*.35,6),mat(0x79502b));
+ trunk.position.y=h*.175; tree.add(trunk);
+ const crown=new THREE.Mesh(new THREE.ConeGeometry(w*.45,h*.7,7),mat([0x247b45,0x2d914c,0x3a9f53][i%3]));
+ crown.position.y=h*.68; tree.add(crown);
+ tree.position.set(side*(9+Math.random()*12),0,z); scene.add(tree);
+}
+
+// Cockpit attached to camera so it stays around the player
+const cockpit=new THREE.Group(); camera.add(cockpit);
+const dash=new THREE.Mesh(new THREE.BoxGeometry(1.65,.32,.55),mat(0x18232c));
+dash.position.set(0,-.58,-.72); cockpit.add(dash);
+const hood=new THREE.Mesh(new THREE.BoxGeometry(1.4,.12,.65),mat(0x2879b9));
+hood.position.set(0,-.49,-1.03); cockpit.add(hood);
+const wheel=new THREE.Group(); wheel.position.set(0,-.34,-.55); cockpit.add(wheel);
+const rim=new THREE.Mesh(new THREE.TorusGeometry(.32,.045,10,32),mat(0x15191d));
+rim.rotation.x=0.18; wheel.add(rim);
+const hub=new THREE.Mesh(new THREE.CylinderGeometry(.09,.09,.09,16),mat(0x333b43));
+hub.rotation.x=Math.PI/2; wheel.add(hub);
+for(let a=0;a<3;a++){
+ const spoke=new THREE.Mesh(new THREE.BoxGeometry(.045,.34,.055),mat(0x20272e));
+ spoke.position.y=-.02; spoke.rotation.z=a*Math.PI*2/3; wheel.add(spoke);
+}
+const gauge=new THREE.Mesh(new THREE.CircleGeometry(.13,24),mat(0x071018));
+gauge.position.set(.45,-.56,-.435); cockpit.add(gauge);
+const gauge2=gauge.clone(); gauge2.position.x=-.45; cockpit.add(gauge2);
+
+// obstacles
+const obstacles=[];
+function spawnObstacle(z=-95){
+ const g=new THREE.Group();
+ const colors=[0xf04438,0xffc928,0x9b65d8,0xeeeeee];
+ const body=new THREE.Mesh(new THREE.BoxGeometry(1.25,.65,2),mat(colors[Math.floor(Math.random()*colors.length)]));
+ body.position.y=.55; body.castShadow=true; g.add(body);
+ const top=new THREE.Mesh(new THREE.BoxGeometry(.85,.42,.9),mat(0x9ed9ed));
+ top.position.set(0,1.05,-.1); g.add(top);
+ for(let x of [-.43,.43]) for(let zz of [-.62,.62]){
+  const tire=new THREE.Mesh(new THREE.CylinderGeometry(.19,.19,.14,12),mat(0x151515));
+  tire.rotation.z=Math.PI/2; tire.position.set(x,.28,zz); g.add(tire);
+ }
+ g.position.set([-3.7,0,3.7][Math.floor(Math.random()*3)],0,z);
+ scene.add(g); obstacles.push(g);
+}
+for(let i=0;i<5;i++)spawnObstacle(-35-i*25);
+
+let speed=0, score=0, steer=0, started=false, crashed=false;
+const speedEl=document.getElementById('speed'), scoreEl=document.getElementById('score');
+const msg=document.getElementById('message');
+const startBtn=document.getElementById('start');
+const keys={};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+function startGame(){speed=0;score=0;steer=0;crashed=false;started=true;msg.style.display='none';startBtn.textContent='リスタート';}
+startBtn.addEventListener('click',startGame);
+
+function controllerInput(){
+ let accel=keys['w']||keys['arrowup']?1:0;
+ let brake=keys['s']||keys['arrowdown']?1:0;
+ let turn=(keys['a']||keys['arrowleft']?-1:0)+(keys['d']||keys['arrowright']?1:0);
+ for(const gp of navigator.getGamepads?.()||[]){
+  if(!gp)continue;
+  if(gp.axes?.length){turn=Math.abs(gp.axes[0])>.15?gp.axes[0]:turn;}
+  if(gp.buttons?.length){if(gp.buttons[7]?.value>0.1)accel=gp.buttons[7].value;if(gp.buttons[6]?.value>0.1)brake=gp.buttons[6].value;}
+ }
+ // WebXR hand controllers, where available
+ const session=renderer.xr.getSession();
+ if(session){
+  for(const src of session.inputSources){
+   const gp=src.gamepad;if(!gp)continue;
+   if(src.handedness==='right'&&gp.buttons?.[0])accel=Math.max(accel,gp.buttons[0].value||0);
+   if(src.handedness==='left'&&gp.axes?.length>1)turn=Math.abs(gp.axes[2]??gp.axes[0])>.15?(gp.axes[2]??gp.axes[0]):turn;
+   if(src.handedness==='left'&&gp.buttons?.[0])brake=Math.max(brake,gp.buttons[0].value||0);
+  }
+ }
+ return {accel,brake,turn:THREE.MathUtils.clamp(turn,-1,1)};
+}
+
+function update(dt){
+ if(!started||crashed)return;
+ const input=controllerInput();
+ speed+=input.accel*13*dt;
+ speed-=input.brake*22*dt;
+ speed-=1.8*dt;
+ speed=THREE.MathUtils.clamp(speed,0,32);
+ steer=THREE.MathUtils.damp(steer,input.turn,8,dt);
+ // player position is camera rig offset; steering wheel follows
+ camera.position.x=THREE.MathUtils.clamp(camera.position.x+steer*speed*.035*dt,-4.4,4.4);
+ wheel.rotation.z=-steer*.55;
+ for(const mark of laneMarks){mark.position.z+=speed*dt;if(mark.position.z>5)mark.position.z-=152;}
+ for(const ob of obstacles){
+  ob.position.z+=speed*dt;
+  if(ob.position.z>3){ob.position.z=-105-Math.random()*20;ob.position.x=[-3.7,0,3.7][Math.floor(Math.random()*3)];score+=10;}
+  if(ob.position.z> -1.6 && ob.position.z<1.5 && Math.abs(ob.position.x-camera.position.x)<1.15 && speed>2){
+   crashed=true;speed=0;started=false;
+   msg.innerHTML='<div><h2>ぶつかった！</h2><p>スコア：'+score+'</p><p class="small">「リスタート」を押してもう一度遊ぼう</p></div>';
+   msg.style.display='flex';startBtn.textContent='リスタート';
+  }
+ }
+ score+=Math.floor(speed*dt*.2);
+ speedEl.textContent=Math.round(speed*5);
+ scoreEl.textContent=score;
+}
+
+let prev=performance.now();
+renderer.setAnimationLoop(()=>{
+ const now=performance.now(),dt=Math.min((now-prev)/1000,.05);prev=now;
+ update(dt);
+ renderer.render(scene,camera);
+});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+
+document.getElementById('vr').addEventListener('click',async()=>{
+ try{
+  if(!navigator.xr){alert('このブラウザはWebXRに対応していません。Meta Quest BrowserでHTTPSのページを開いてください。');return;}
+  const supported=await navigator.xr.isSessionSupported('immersive-vr');
+  if(!supported){alert('VRセッションに対応していません。Meta Quest BrowserでHTTPSのページを開いてください。');return;}
+  const session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});
+  await renderer.xr.setSession(session);
+  if(!started)startGame();
+ }catch(e){alert('VRを開始できませんでした：'+e.message);}
+});
+</script>
+</body>
+</html>

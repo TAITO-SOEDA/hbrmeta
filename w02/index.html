@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>幽廊 II — 鳴く迷宮</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#050506;color:#eee;font-family:system-ui,sans-serif}
+canvas{display:block}#hud{position:fixed;inset:0;pointer-events:none;z-index:2;text-shadow:0 2px 8px #000}
+#brand{position:absolute;top:14px;left:50%;transform:translateX(-50%);text-align:center;letter-spacing:.22em}
+#brand b{font-size:24px;font-weight:500}#brand small{display:block;font-size:9px}
+#stats{position:absolute;left:14px;bottom:14px;padding:10px 12px;background:#0009;border:1px solid #ffffff25;border-radius:8px;font-size:13px}
+#message{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);max-width:90%;text-align:center;background:#000a;padding:10px 14px;border-radius:8px;font-size:14px}
+#reticle{position:absolute;left:50%;top:50%;width:6px;height:6px;border-radius:50%;background:#eee;box-shadow:0 0 8px #fff;transform:translate(-50%,-50%)}
+#screen{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:radial-gradient(ellipse,#1b1518,#050506 75%);padding:22px;text-align:center}
+#panel{max-width:650px}h1{font-size:clamp(32px,7vw,58px);font-weight:500;letter-spacing:.22em;margin:0 0 4px}
+.sub{color:#b9a9a9;letter-spacing:.18em;margin-bottom:22px}p{line-height:1.85;color:#d0c8c8}
+button{border:0;border-radius:6px;background:#852329;color:white;padding:13px 22px;font-size:16px;margin:7px;cursor:pointer}
+button.alt{background:#383235}#note{font-size:12px;color:#9c9292}
+#fade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:4;transition:opacity .4s}
+</style>
+</head>
+<body>
+<div id="hud"><div id="brand"><b>幽廊 II</b><small>鳴く迷宮</small></div><div id="reticle"></div>
+<div id="stats">お守り <span id="amulets">0</span>/3　｜　灯り <span id="lightstate">ON</span>　｜　隠れ場所 <span id="hideState">外</span></div>
+<div id="message">3つのお守りを集め、朱色の門から脱出しろ。</div></div>
+<div id="fade"></div>
+<div id="screen"><div id="panel"><h1>幽廊 II</h1><div class="sub">鳴く迷宮</div>
+<p>屋敷の奥に広がる迷宮。<br>足音を聞きつける怪異が、暗闇をさまよっている。<br>押し入れに隠れ、3つのお守りを集めて脱出しろ。</p>
+<button id="begin">探索を始める</button><button class="alt" id="beginVR">VRでプレイ</button>
+<p id="note">Meta Quest 3：Quest BrowserでHTTPSのページを開いてください。VR開始後、左スティックで移動、右スティックで向きを変更。右トリガーで灯り、左トリガーで隠れる／出る。</p></div></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x050506);scene.fog=new THREE.FogExp2(0x090708,.035);
+const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.05,100);camera.position.set(0,1.65,0);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);renderer.xr.enabled=true;renderer.shadowMap.enabled=true;document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0x39313b,0x080606,.28));scene.add(new THREE.AmbientLight(0x20171a,.22));
+const lamp=new THREE.SpotLight(0xffe2b6,48,14,Math.PI/7,.5,1.5);lamp.position.set(0,0,0);lamp.target.position.set(0,0,-1);camera.add(lamp,lamp.target);scene.add(camera);
+const M={
+ floor:new THREE.MeshStandardMaterial({color:0x282222,roughness:1}),wall:new THREE.MeshStandardMaterial({color:0x211a1a,roughness:1}),
+ wood:new THREE.MeshStandardMaterial({color:0x422a21,roughness:.95}),paper:new THREE.MeshStandardMaterial({color:0x8d674d,roughness:1}),
+ black:new THREE.MeshStandardMaterial({color:0x050405,roughness:1}),red:new THREE.MeshStandardMaterial({color:0x671319,emissive:0x240306}),
+ gold:new THREE.MeshStandardMaterial({color:0xc69b56,emissive:0x482807}),closet:new THREE.MeshStandardMaterial({color:0x38221e,roughness:.9})
+};
+function cube(x,y,z,sx,sy,sz,mat){let o=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),mat);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;scene.add(o);return o}
+const CELL=4, wallH=3.2, grid=[
+"#################",
+"#S....#.....#...#",
+"###.#.#.###.#.#.#",
+"#...#...#...#.#.#",
+"#.#####.#.###.#.#",
+"#.....#.#.....#.#",
+"#.##..#...###.#.#",
+"#..#..###.#...#.#",
+"##.#......#.#...#",
+"#..####.###.###.#",
+"#......#.....#..#",
+"#.####.#.###.#.##",
+"#....#...#...#..#",
+"###.#####.#.##..#",
+"#...#.....#.....#",
+"#.#...###...###E#",
+"#################"
+];
+const rows=grid.length,cols=grid[0].length;
+const world=(r,c)=>({x:(c-(cols-1)/2)*CELL,z:(r-(rows-1)/2)*CELL});
+const solids=[];
+for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+ const p=world(r,c);
+ if(grid[r][c]==='#'){cube(p.x,wallH/2,p.z,CELL,wallH,CELL,M.wall);solids.push({x:p.x,z:p.z});}
+ else cube(p.x,-.14,p.z,CELL,.28,CELL,M.floor);
+}
+// Roof beams, occasional shoji strips, lanterns
+const lanterns=[];
+for(let r=1;r<rows-1;r++)for(let c=1;c<cols-1;c++){
+ if(grid[r][c]!=='#'&&((r*7+c*3)%11===0)){
+  const p=world(r,c);cube(p.x,2.42,p.z,.42,.58,.42,M.paper);
+  const l=new THREE.PointLight(0xff994b,1.6,7);l.position.set(p.x,2.25,p.z);scene.add(l);lanterns.push(l);
+ }
+}
+// Start and exit
+const start=world(1,1),exit=world(15,15);camera.position.set(start.x,1.65,start.z);
+cube(exit.x,1.35,exit.z,1.8,2.7,.28,M.red);const exitLight=new THREE.PointLight(0xc21e28,2.4,8);exitLight.position.set(exit.x,1.8,exit.z-1);scene.add(exitLight);
+// cupboards/closets on selected open cells
+const closetCells=[[3,3],[5,9],[8,13],[11,5],[13,13]];
+const closets=[];
+for(const [r,c] of closetCells){const p=world(r,c);const g=new THREE.Group();g.position.set(p.x,0,p.z);const shell=new THREE.Mesh(new THREE.BoxGeometry(1.5,2.5,.9),M.closet);shell.position.y=1.25;g.add(shell);
+ const door=new THREE.Mesh(new THREE.BoxGeometry(.72,2.25,.08),M.wood);door.position.set(-.38,1.25,.49);g.add(door);const door2=door.clone();door2.position.x=.38;g.add(door2);scene.add(g);closets.push({x:p.x,z:p.z,group:g});}
+// charms
+const charmCells=[[3,13],[9,2],[13,7]],charms=[];
+for(const [r,c] of charmCells){const p=world(r,c);const g=new THREE.Group();g.position.set(p.x,1.2,p.z);const sheet=new THREE.Mesh(new THREE.PlaneGeometry(.42,.58),M.gold);g.add(sheet);const mark=new THREE.Mesh(new THREE.BoxGeometry(.07,.25,.03),M.red);mark.position.z=.03;g.add(mark);scene.add(g);charms.push(g);const pl=new THREE.PointLight(0xffbd65,.7,2.4);pl.position.set(p.x,1.4,p.z);scene.add(pl);}
+// Enemy ghosts with simple pursuit states. They navigate directly when close and otherwise haunt corridors.
+function makeGhost(x,z,kind){
+ const g=new THREE.Group(), bodymat=new THREE.MeshStandardMaterial({color:kind===1?0x141013:0x080708,roughness:1});
+ const torso=new THREE.Mesh(new THREE.CapsuleGeometry(kind===1?.28:.34,kind===1?.75:1.0,4,8),bodymat);torso.position.y=1.1;g.add(torso);
+ const face=new THREE.Mesh(new THREE.SphereGeometry(.27,12,10),bodymat);face.position.y=1.9;g.add(face);
+ const eyes=new THREE.MeshBasicMaterial({color:kind===1?0xd9b8a0:0xb81920});
+ for(const ex of [-.1,.1]){const e=new THREE.Mesh(new THREE.SphereGeometry(.035,8,8),eyes);e.position.set(ex,1.92,-.24);g.add(e);}
+ g.position.set(x,0,z);scene.add(g);return {group:g,kind,alert:0,patrol:Math.random()*Math.PI*2};
+}
+const ghostStarts=[[world(7,13),0],[world(12,3),1],[world(3,9),0]];
+const ghosts=ghostStarts.map(([p,k])=>makeGhost(p.x,p.z,k));
+let collected=0,started=false,ended=false,hidden=false,lightOn=true,elapsed=0,noise=0,scareCooldown=0;
+const msg=document.querySelector('#message'),amulets=document.querySelector('#amulets'),lightstate=document.querySelector('#lightstate'),hideState=document.querySelector('#hideState');
+const screen=document.querySelector('#screen'),fade=document.querySelector('#fade');
+function say(t){msg.textContent=t}
+function end(win){if(ended)return;ended=true;fade.style.opacity=1;setTimeout(()=>{screen.style.display='grid';document.querySelector('#panel').innerHTML=win?
+'<h1>脱出</h1><div class="sub">夜明けの向こうへ</div><p>3つのお守りを携え、あなたは迷宮を抜けた。<br>だが、背後から戸を叩く音がする。</p><button onclick="location.reload()">もう一度遊ぶ</button>':
+'<h1>見ツケタ</h1><div class="sub">闇に呑まれた</div><p>息を潜めた暗闇に、白い顔が浮かんだ。</p><button onclick="location.reload()">もう一度遊ぶ</button>';fade.style.opacity=0;},550);}
+function toggleLamp(){lightOn=!lightOn;lamp.intensity=lightOn?48:0;lightstate.textContent=lightOn?'ON':'OFF';}
+function toggleHide(){if(hidden){hidden=false;camera.position.y=1.65;hideState.textContent='外';say('押し入れから出た。');}else{const near=closets.find(c=>Math.hypot(c.x-camera.position.x,c.z-camera.position.z)<2.1);if(near){hidden=true;camera.position.set(near.x,1.15,near.z);hideState.textContent='隠れ中';say('息を潜めろ……');}else say('近くに隠れられる押し入れがない。');}}
+const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF')toggleLamp();if(e.code==='KeyE')toggleHide();});
+addEventListener('keyup',e=>keys[e.code]=false);
+document.querySelector('#begin').onclick=()=>{started=true;screen.style.display='none';};
+document.querySelector('#beginVR').onclick=async()=>{try{if(!navigator.xr)throw Error();const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});await renderer.xr.setSession(s);started=true;screen.style.display='none';}catch(e){say('VRを開始できません。HTTPSのQuest Browserで開いてください。');}};
+const controllerA=renderer.xr.getController(0),controllerB=renderer.xr.getController(1);scene.add(controllerA,controllerB);
+let prevButtons=[false,false,false,false];
+function move(dt){
+ const session=renderer.xr.getSession();
+ if(session){
+  const gp=[...navigator.getGamepads()].find(g=>g&&g.axes&&g.axes.length>=4);
+  if(gp&&!hidden){let f=-(gp.axes[3]||0),s=gp.axes[2]||0;const d=new THREE.Vector3();camera.getWorldDirection(d);d.y=0;d.normalize();const right=new THREE.Vector3().crossVectors(d,new THREE.Vector3(0,1,0)).negate();camera.position.addScaledVector(d,f*dt*2.0);camera.position.addScaledVector(right,s*dt*2.0);camera.rotation.y-=((gp.axes[0]||0)*dt*1.6);}
+  const src=[...session.inputSources].find(x=>x.gamepad&&x.handedness==='right');const left=[...session.inputSources].find(x=>x.gamepad&&x.handedness==='left');
+  if(src){const b=src.gamepad.buttons[0]?.pressed||false;if(b&&!prevButtons[0])toggleLamp();prevButtons[0]=b;}
+  if(left){const b=left.gamepad.buttons[0]?.pressed||false;if(b&&!prevButtons[1])toggleHide();prevButtons[1]=b;}
+ }else if(!hidden){
+  const d=new THREE.Vector3();camera.getWorldDirection(d);d.y=0;d.normalize();const right=new THREE.Vector3().crossVectors(d,new THREE.Vector3(0,1,0)).negate();const v=dt*2.1;
+  if(keys.KeyW||keys.ArrowUp)camera.position.addScaledVector(d,v);if(keys.KeyS||keys.ArrowDown)camera.position.addScaledVector(d,-v);
+  if(keys.KeyA||keys.ArrowLeft)camera.position.addScaledVector(right,-v);if(keys.KeyD||keys.ArrowRight)camera.position.addScaledVector(right,v);
+  if(keys.KeyQ)camera.rotation.y+=dt*1.5;if(keys.KeyR)camera.rotation.y-=dt*1.5;
+ }
+ // Simple wall collision, keep player in walkable cells
+ if(!hidden){for(const w of solids){const dx=camera.position.x-w.x,dz=camera.position.z-w.z;if(Math.abs(dx)<CELL*.56&&Math.abs(dz)<CELL*.56){const px=Math.abs(dx)-CELL*.56,pz=Math.abs(dz)-CELL*.56;if(Math.abs(dx)>Math.abs(dz))camera.position.x=w.x+Math.sign(dx)*CELL*.56;else camera.position.z=w.z+Math.sign(dz)*CELL*.56;}}}
+ camera.position.y=hidden?1.15:1.65;
+}
+function updateEnemies(dt){
+ const view=new THREE.Vector3();camera.getWorldDirection(view);view.y=0;view.normalize();
+ for(const g of ghosts){
+  const p=g.group.position,dx=camera.position.x-p.x,dz=camera.position.z-p.z,dist=Math.hypot(dx,dz);
+  const toPlayer=new THREE.Vector3(dx,0,dz).normalize(),seen=view.dot(toPlayer)>.45&&dist<13&&lightOn;
+  if(seen||noise>0)g.alert=Math.min(1,g.alert+dt*.75);else g.alert=Math.max(0,g.alert-dt*.12);
+  if(!hidden&&(g.alert>.2||dist<6)){
+   const speed=(g.kind===1?1.25:1.65)*(g.alert>.7?1.2:1);
+   p.x+=dx/(dist||1)*speed*dt;p.z+=dz/(dist||1)*speed*dt;
+  }else{
+   g.patrol+=dt*.25;p.x+=Math.sin(g.patrol)*dt*.22;p.z+=Math.cos(g.patrol)*dt*.22;
+  }
+  g.group.lookAt(camera.position.x,1.3,camera.position.z);
+  if(!hidden&&dist<1.25){end(false);}
+  if(dist<7&&scareCooldown<=0){say(hidden?'押し入れの外で、何かが息をしている。':'足音が近づいている……');scareCooldown=7;}
+ }
+}
+const clock=new THREE.Clock();
+renderer.setAnimationLoop(()=>{
+ const dt=Math.min(clock.getDelta(),.05);if(started&&!ended){
+  elapsed+=dt;scareCooldown=Math.max(0,scareCooldown-dt);noise=Math.max(0,noise-dt);
+  move(dt);updateEnemies(dt);
+  for(const ch of charms){ch.rotation.y+=dt*.8;if(ch.visible&&camera.position.distanceTo(ch.position)<1.35){ch.visible=false;collected++;amulets.textContent=collected;say('お守りを手に入れた。');}}
+  if(camera.position.distanceTo(new THREE.Vector3(exit.x,1.5,exit.z))<2.2){if(collected===3)end(true);else say('朱色の門は閉ざされている。お守りが足りない。');}
+  lanterns.forEach((l,i)=>l.intensity=1.35+Math.sin(elapsed*2.6+i)*.25);
+  // Walking creates sound pulses; sprinting is deliberately omitted for stealth.
+  if(!hidden&&(keys.KeyW||keys.KeyA||keys.KeyS||keys.KeyD))noise=Math.max(noise,.22);
+ }
+ renderer.render(scene,camera);
+});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script>
+</body></html>

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>VR Mini Golf - Fixed</title>
+<style>
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#9bd8ef;font-family:system-ui,sans-serif;touch-action:none}
+canvas{display:block}
+#hud{position:fixed;z-index:5;top:12px;left:12px;max-width:min(340px,calc(100vw - 24px));color:#fff;background:#102a24eF;padding:12px 15px;border-radius:12px;line-height:1.5;box-sizing:border-box}
+#hud strong{font-size:18px}#help{font-size:13px;opacity:.95;margin-top:5px}
+#status{font-size:12px;color:#d9efdf;margin-top:5px}
+#panel{position:fixed;z-index:6;left:50%;top:50%;transform:translate(-50%,-50%);width:min(360px,calc(100vw - 36px));padding:20px;box-sizing:border-box;border-radius:18px;background:#ffffffed;color:#173126;text-align:center;box-shadow:0 12px 40px #0004}
+#panel h1{margin:0 0 8px;font-size:24px}#panel p{font-size:14px;line-height:1.6}
+button{border:0;border-radius:12px;padding:13px 17px;background:#e9c46a;color:#18251f;font-weight:800;font-size:16px;margin:5px;cursor:pointer}
+#reset{position:fixed;z-index:5;right:12px;top:12px}
+#power{position:fixed;z-index:5;bottom:16px;left:50%;transform:translateX(-50%);width:min(280px,70vw);display:none}
+#power input{width:100%}
+</style>
+</head>
+<body>
+<div id="hud"><strong>⛳ VR ミニゴルフ</strong><br><span id="score">打数: 0　ホール: 1</span><div id="help">VR：トリガーを押しながらクラブを振り、離すとショット。<br>PC/スマホ：画面をドラッグして方向を決め、クリック/タップでショット。</div><div id="status">準備完了</div></div>
+<button id="reset">リセット</button>
+<div id="panel"><h1>VR ミニゴルフ</h1><p>Meta QuestではHTTPSのページから開いて「VRでプレイ」。<br>PCでは「通常プレイ」でマウス操作を試せます。</p><button id="vr">VRでプレイ</button><button id="flat">通常プレイ</button></div>
+<div id="power"><input id="powerRange" type="range" min="1" max="8" step=".1" value="4"><div style="text-align:center;color:#173126;font-weight:700">ショットの強さ</div></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const scene=new THREE.Scene(); scene.background=new THREE.Color(0x9bd8ef); scene.fog=new THREE.Fog(0x9bd8ef,20,48);
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.05,100);
+camera.position.set(0,2.2,5.7); camera.lookAt(0,0,-3);
+const renderer=new THREE.WebGLRenderer({antialias:true}); renderer.setPixelRatio(Math.min(devicePixelRatio,2)); renderer.setSize(innerWidth,innerHeight); renderer.xr.enabled=true; renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap; renderer.outputColorSpace=THREE.SRGBColorSpace; document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff,0x64805c,2));
+const sun=new THREE.DirectionalLight(0xffffff,2); sun.position.set(-4,8,5); sun.castShadow=true; sun.shadow.mapSize.set(1024,1024); scene.add(sun);
+const mat=(c,r=.85)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
+const grass=mat(0x56a85a),fair=mat(0x78c96b),trim=mat(0x397c45),white=mat(0xffffff),dark=mat(0x263238),red=mat(0xe34b45);
+const ground=new THREE.Mesh(new THREE.BoxGeometry(30,.2,30),mat(0x477c48));ground.position.y=-.18;ground.receiveShadow=true;scene.add(ground);
+const course=new THREE.Mesh(new THREE.BoxGeometry(4,.22,13),grass);course.position.set(0,0,-2);course.receiveShadow=true;course.castShadow=true;scene.add(course);
+const top=new THREE.Mesh(new THREE.BoxGeometry(3.7,.025,12.7),fair);top.position.set(0,.125,-2);top.receiveShadow=true;scene.add(top);
+for(const x of [-1.92,1.92]){const rail=new THREE.Mesh(new THREE.BoxGeometry(.14,.34,13),trim);rail.position.set(x,.22,-2);rail.castShadow=true;scene.add(rail);}
+const cupZ=-7.25;
+const hole=new THREE.Mesh(new THREE.CylinderGeometry(.24,.24,.025,32),dark);hole.position.set(0,.145,cupZ);scene.add(hole);
+const ring=new THREE.Mesh(new THREE.TorusGeometry(.25,.035,8,32),white);ring.rotation.x=Math.PI/2;ring.position.set(0,.17,cupZ);scene.add(ring);
+const pole=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,1.55,12),white);pole.position.set(0,.95,cupZ);scene.add(pole);
+const fg=new THREE.BufferGeometry();fg.setAttribute('position',new THREE.Float32BufferAttribute([0,1.65,cupZ,.85,1.35,cupZ,0,1.05,cupZ],3));fg.setIndex([0,1,2]);fg.computeVertexNormals();scene.add(new THREE.Mesh(fg,new THREE.MeshStandardMaterial({color:0xe94c4c,side:THREE.DoubleSide})));
+for(const [x,z] of [[-3,-3],[3,-5],[-3,2],[3,2],[-4,-9],[4,-9]]){const t=new THREE.Mesh(new THREE.CylinderGeometry(.12,.16,.8,8),mat(0x80552f));t.position.set(x,.4,z);scene.add(t);const c=new THREE.Mesh(new THREE.ConeGeometry(.7,1.5,9),mat(0x2f8c50));c.position.set(x,1.45,z);c.castShadow=true;scene.add(c);}
+const ball=new THREE.Mesh(new THREE.SphereGeometry(.12,24,18),new THREE.MeshStandardMaterial({color:0xffffff,roughness:.25}));ball.castShadow=true;scene.add(ball);
+let velocity=new THREE.Vector3(),strokes=0,holed=false,lastShot=0,flatMode=false,aim=0;
+const score=document.getElementById('score'),help=document.getElementById('help'),status=document.getElementById('status');
+function reset(){ball.position.set(0,.27,-1.45);velocity.set(0,0,0);strokes=0;holed=false;aim=0;score.textContent='打数: 0　ホール: 1';help.innerHTML='VR：トリガーを押しながらクラブを振り、離すとショット。<br>PC/スマホ：ドラッグで方向を調整、クリック/タップでショット。';status.textContent='準備完了';}
+reset();
+
+const controllers=[];
+for(let i=0;i<2;i++){
+ const c=renderer.xr.getController(i);scene.add(c);controllers.push(c);
+ const grip=renderer.xr.getControllerGrip(i);scene.add(grip);
+ const club=new THREE.Group();
+ const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.022,.03,.75,10),mat(0x4b3828));shaft.position.y=-.37;
+ const head=new THREE.Mesh(new THREE.BoxGeometry(.28,.09,.16),mat(0x303840));head.position.set(0,-.77,-.03);club.add(shaft,head);c.add(club);
+ c.userData.samples=[];c.userData.pressed=false;
+ c.addEventListener('selectstart',()=>{c.userData.pressed=true;c.userData.samples=[];});
+ c.addEventListener('selectend',()=>{c.userData.pressed=false;const s=c.userData.samples;if(s.length>1)vrShot(s);c.userData.samples=[];});
+}
+function vrShot(s){
+ if(holed||performance.now()-lastShot<400)return;
+ const start=s[0],end=s[s.length-1],delta=end.clone().sub(start);
+ const hand=controllers.find(c=>c.userData.samples===s);
+ // Determine proximity using the end of the club swing, not the controller origin.
+ if(end.distanceTo(ball.position)>2.0)return;
+ let dir=new THREE.Vector3(delta.x,0,delta.z);
+ if(dir.length()<.02)dir.set(0,0,-1);
+ dir.normalize();
+ const power=THREE.MathUtils.clamp(delta.length()*5,1.5,7);
+ velocity.addScaledVector(dir,power);strokes++;updateScore();lastShot=performance.now();
+}
+function updateScore(){score.textContent=`打数: ${strokes}　ホール: 1`;}
+function shot(dir,power){
+ if(holed||velocity.length()>.15)return;
+ velocity.copy(dir).normalize().multiplyScalar(power);strokes++;updateScore();lastShot=performance.now();
+}
+let dragging=false,lastX=0;
+renderer.domElement.addEventListener('pointerdown',e=>{if(!renderer.xr.isPresenting){dragging=true;lastX=e.clientX;renderer.domElement.setPointerCapture(e.pointerId);}});
+renderer.domElement.addEventListener('pointermove',e=>{if(dragging){aim+=(e.clientX-lastX)*.008;lastX=e.clientX;}});
+renderer.domElement.addEventListener('pointerup',()=>{dragging=false;});
+renderer.domElement.addEventListener('click',e=>{if(!renderer.xr.isPresenting && flatMode){const dir=new THREE.Vector3(Math.sin(aim),0,-Math.cos(aim));shot(dir,Number(document.getElementById('powerRange').value));}});
+document.getElementById('power').style.display='block';
+document.getElementById('flat').onclick=()=>{flatMode=true;document.getElementById('panel').style.display='none';document.getElementById('power').style.display='block';status.textContent='通常プレイ中：画面をドラッグして方向、クリックでショット';};
+document.getElementById('vr').onclick=async()=>{
+ if(!navigator.xr){status.textContent='WebXR非対応です。QuestブラウザでHTTPSページを開いてください。';return;}
+ try{if(!await navigator.xr.isSessionSupported('immersive-vr')){status.textContent='VR非対応です。HTTPSで開いているか確認してください。';return;}
+ const session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});await renderer.xr.setSession(session);document.getElementById('panel').style.display='none';flatMode=false;status.textContent='VR接続中';}
+ catch(err){status.textContent='VR開始エラー: '+err.message+'（HTTPSで開いてください）';}
+};
+document.getElementById('reset').onclick=reset;
+function updateBall(dt){
+ if(holed)return;
+ velocity.multiplyScalar(Math.pow(.986,dt*60));
+ ball.position.x+=velocity.x*dt;ball.position.z+=velocity.z*dt;
+ if(ball.position.x< -1.72){ball.position.x=-1.72;velocity.x=Math.abs(velocity.x)*.55;}
+ if(ball.position.x>1.72){ball.position.x=1.72;velocity.x=-Math.abs(velocity.x)*.55;}
+ ball.position.y=.27;if(velocity.length()<.06)velocity.set(0,0,0);
+ const d=Math.hypot(ball.position.x,ball.position.z-cupZ);
+ if(d<.24&&velocity.length()<2.8){holed=true;velocity.set(0,0,0);ball.position.set(0,.27,cupZ);help.textContent=`ホールイン！ ${strokes}打でした。右上のリセットで再挑戦できます。`;status.textContent='クリア！';}
+}
+const clock=new THREE.Clock();
+renderer.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.04);
+ for(const c of controllers){if(c.userData.pressed){const p=c.getWorldPosition(new THREE.Vector3());c.userData.samples.push(p);if(c.userData.samples.length>12)c.userData.samples.shift();}}
+ updateBall(dt);renderer.render(scene,camera);
+});
+window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script>
+</body></html>
