@@ -117,13 +117,12 @@ const controllerA=renderer.xr.getController(0),controllerB=renderer.xr.getContro
 let prevButtons=[false,false,false,false];
 
 // Quest 3のWebXR入力は inputSource.handedness で左右を判別する。
-// コントローラーによって軸が [X,Y] または [タッチパッドX,Y,スティックX,Y] のため両方に対応。
+// Quest BrowserのXR gamepadでは通常、親指スティックは先頭の2軸。
 function readStick(inputSource){
  if(!inputSource || !inputSource.gamepad) return {x:0,y:0};
  const axes=inputSource.gamepad.axes || [];
  let x=0,y=0;
- if(axes.length>=4){x=axes[2]||0;y=axes[3]||0;}
- else if(axes.length>=2){x=axes[0]||0;y=axes[1]||0;}
+ if(axes.length>=2){x=axes[0]||0;y=axes[1]||0;}
  const deadzone=.18;
  const magnitude=Math.hypot(x,y);
  if(magnitude<deadzone)return {x:0,y:0};
@@ -142,7 +141,7 @@ function move(dt){
    const stick=readStick(left);
    const forward=-stick.y, strafe=stick.x;
    const d=new THREE.Vector3();camera.getWorldDirection(d);d.y=0;d.normalize();
-   const side=new THREE.Vector3().crossVectors(d,new THREE.Vector3(0,1,0)).negate();
+   const side=new THREE.Vector3().crossVectors(d,new THREE.Vector3(0,1,0));
    camera.position.addScaledVector(d,forward*dt*2.2);
    camera.position.addScaledVector(side,strafe*dt*2.2);
    if(Math.abs(forward)+Math.abs(strafe)>.15)noise=Math.max(noise,.22);
