@@ -28,7 +28,7 @@ button.alt{background:#383235}#note{font-size:12px;color:#9c9292}
 <div id="screen"><div id="panel"><h1>幽廊 II</h1><div class="sub">鳴く迷宮</div>
 <p>屋敷の奥に広がる迷宮。<br>足音を聞きつける怪異が、暗闇をさまよっている。<br>押し入れに隠れ、3つのお守りを集めて脱出しろ。</p>
 <button id="begin">探索を始める</button><button class="alt" id="beginVR">VRでプレイ</button>
-<p id="note">Meta Quest 3：Quest BrowserでHTTPSのページを開いてください。VR開始後、左スティックで移動、右スティックで向きを変更。右トリガーで灯り、左トリガーで隠れる／出る。</p></div></div>
+<p id="note">Meta Quest 3：Quest BrowserでHTTPSのページを開いてください。VR開始後、左スティックで前後左右に移動、右スティック左右で旋回。右トリガーで灯り、左トリガーで隠れる／出る。</p></div></div>
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 const scene=new THREE.Scene();scene.background=new THREE.Color(0x050506);scene.fog=new THREE.FogExp2(0x090708,.035);
@@ -115,14 +115,52 @@ document.querySelector('#begin').onclick=()=>{started=true;screen.style.display=
 document.querySelector('#beginVR').onclick=async()=>{try{if(!navigator.xr)throw Error();const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});await renderer.xr.setSession(s);started=true;screen.style.display='none';}catch(e){say('VRを開始できません。HTTPSのQuest Browserで開いてください。');}};
 const controllerA=renderer.xr.getController(0),controllerB=renderer.xr.getController(1);scene.add(controllerA,controllerB);
 let prevButtons=[false,false,false,false];
+
+// Quest 3のWebXR入力は inputSource.handedness で左右を判別する。
+// コントローラーによって軸が [X,Y] または [タッチパッドX,Y,スティックX,Y] のため両方に対応。
+function readStick(inputSource){
+ if(!inputSource || !inputSource.gamepad) return {x:0,y:0};
+ const axes=inputSource.gamepad.axes || [];
+ let x=0,y=0;
+ if(axes.length>=4){x=axes[2]||0;y=axes[3]||0;}
+ else if(axes.length>=2){x=axes[0]||0;y=axes[1]||0;}
+ const deadzone=.18;
+ const magnitude=Math.hypot(x,y);
+ if(magnitude<deadzone)return {x:0,y:0};
+ const scale=Math.min(1,(magnitude-deadzone)/(1-deadzone))/magnitude;
+ return {x:x*scale,y:y*scale};
+}
 function move(dt){
  const session=renderer.xr.getSession();
  if(session){
-  const gp=[...navigator.getGamepads()].find(g=>g&&g.axes&&g.axes.length>=4);
-  if(gp&&!hidden){let f=-(gp.axes[3]||0),s=gp.axes[2]||0;const d=new THREE.Vector3();camera.getWorldDirection(d);d.y=0;d.normalize();const right=new THREE.Vector3().crossVectors(d,new THREE.Vector3(0,1,0)).negate();camera.position.addScaledVector(d,f*dt*2.0);camera.position.addScaledVector(right,s*dt*2.0);camera.rotation.y-=((gp.axes[0]||0)*dt*1.6);}
-  const src=[...session.inputSources].find(x=>x.gamepad&&x.handedness==='right');const left=[...session.inputSources].find(x=>x.gamepad&&x.handedness==='left');
-  if(src){const b=src.gamepad.buttons[0]?.pressed||false;if(b&&!prevButtons[0])toggleLamp();prevButtons[0]=b;}
-  if(left){const b=left.gamepad.buttons[0]?.pressed||false;if(b&&!prevButtons[1])toggleHide();prevButtons[1]=b;}
+  const sources=[...session.inputSources];
+  const left=sources.find(x=>x.gamepad&&x.handedness==='left');
+  const right=sources.find(x=>x.gamepad&&x.handedness==='right');
+
+  // 左スティック：前後左右移動
+  if(left&&!hidden){
+   const stick=readStick(left);
+   const forward=-stick.y, strafe=stick.x;
+   const d=new THREE.Vector3();camera.getWorldDirection(d);d.y=0;d.normalize();
+   const side=new THREE.Vector3().crossVectors(d,new THREE.Vector3(0,1,0)).negate();
+   camera.position.addScaledVector(d,forward*dt*2.2);
+   camera.position.addScaledVector(side,strafe*dt*2.2);
+   if(Math.abs(forward)+Math.abs(strafe)>.15)noise=Math.max(noise,.22);
+  }
+
+  // 右スティック：左右旋回（上下入力は使わない）
+  if(right){
+   const stick=readStick(right);
+   camera.rotation.y -= stick.x*dt*1.8;
+  }
+
+  // 右トリガー：懐中電灯、左トリガー：隠れる／出る
+  const rightPressed=!!right?.gamepad?.buttons?.[0]?.pressed;
+  const leftPressed=!!left?.gamepad?.buttons?.[0]?.pressed;
+  if(rightPressed&&!prevButtons[0])toggleLamp();
+  if(leftPressed&&!prevButtons[1])toggleHide();
+  prevButtons[0]=rightPressed;
+  prevButtons[1]=leftPressed;
  }else if(!hidden){
   const d=new THREE.Vector3();camera.getWorldDirection(d);d.y=0;d.normalize();const right=new THREE.Vector3().crossVectors(d,new THREE.Vector3(0,1,0)).negate();const v=dt*2.1;
   if(keys.KeyW||keys.ArrowUp)camera.position.addScaledVector(d,v);if(keys.KeyS||keys.ArrowDown)camera.position.addScaledVector(d,-v);
@@ -130,7 +168,7 @@ function move(dt){
   if(keys.KeyQ)camera.rotation.y+=dt*1.5;if(keys.KeyR)camera.rotation.y-=dt*1.5;
  }
  // Simple wall collision, keep player in walkable cells
- if(!hidden){for(const w of solids){const dx=camera.position.x-w.x,dz=camera.position.z-w.z;if(Math.abs(dx)<CELL*.56&&Math.abs(dz)<CELL*.56){const px=Math.abs(dx)-CELL*.56,pz=Math.abs(dz)-CELL*.56;if(Math.abs(dx)>Math.abs(dz))camera.position.x=w.x+Math.sign(dx)*CELL*.56;else camera.position.z=w.z+Math.sign(dz)*CELL*.56;}}}
+ if(!hidden){for(const w of solids){const dx=camera.position.x-w.x,dz=camera.position.z-w.z;if(Math.abs(dx)<CELL*.56&&Math.abs(dz)<CELL*.56){if(Math.abs(dx)>Math.abs(dz))camera.position.x=w.x+Math.sign(dx)*CELL*.56;else camera.position.z=w.z+Math.sign(dz)*CELL*.56;}}}
  camera.position.y=hidden?1.15:1.65;
 }
 function updateEnemies(dt){

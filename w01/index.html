@@ -1,16 +1,204 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>作品1(準備中)</title>
-<script src="https://aframe.io/releases/1.7.1/aframe.min.js"></script>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>VR CITY LIFE - Prototype 0.1</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#101722;color:#fff;font-family:system-ui,-apple-system,sans-serif}
+  #hud{position:fixed;z-index:5;top:12px;left:12px;right:12px;display:flex;justify-content:space-between;gap:8px;pointer-events:none}
+  .panel{background:#08111dcc;border:1px solid #ffffff30;border-radius:12px;padding:9px 12px;font-size:13px;backdrop-filter:blur(8px)}
+  #help{position:fixed;z-index:5;left:12px;bottom:12px;max-width:min(460px,calc(100% - 24px));line-height:1.5}
+  #actions{position:fixed;z-index:6;right:12px;bottom:12px;display:grid;grid-template-columns:repeat(2,auto);gap:8px}
+  button{background:#1769aa;color:white;border:1px solid #ffffff50;border-radius:12px;padding:11px 14px;font-size:14px;font-weight:700}
+  button:active{background:#2597e8}
+  #start{position:fixed;z-index:10;inset:0;background:linear-gradient(#06101acc,#06101aee);display:flex;align-items:center;justify-content:center;padding:24px;text-align:center}
+  #start .card{max-width:520px;background:#101d2b;border:1px solid #ffffff30;border-radius:20px;padding:24px}
+  #start h1{margin:0 0 8px;font-size:30px;letter-spacing:1px}
+  #start p{color:#d5e2ee;line-height:1.6}
+  #start button{font-size:17px;padding:14px 22px}
+  .small{font-size:11px;color:#bdc9d5}
+  @media(max-width:600px){#hud{font-size:11px}.panel{font-size:11px;padding:7px 9px}#help{bottom:112px}}
+</style>
 </head>
 <body>
-<!-- 生徒の作品ファイルで、このフォルダの中身を置き換えてください -->
-<a-scene>
-  <a-text value="w01: Coming soon" align="center" position="0 1.6 -3" width="6"></a-text>
-  <a-box position="0 0.6 -3" rotation="0 45 0" color="#4cc3d9"></a-box>
-  <a-sky color="#10172a"></a-sky>
-</a-scene>
+<div id="hud">
+  <div class="panel"><b>VR CITY LIFE</b><br><span id="mode">徒歩モード</span></div>
+  <div class="panel">NEW YORK BAY<br><span id="status">探索を開始しよう</span></div>
+</div>
+<div id="help" class="panel">
+  <b>操作</b><br>
+  PC: WASD / 矢印キーで移動、1〜4で乗り物切替、スペースでジャンプ<br>
+  タッチ: 画面左側をドラッグして移動、右側をドラッグして視点変更<br>
+  Quest: VR表示ボタンが使える環境ではヘッドセット表示に切替可能
+</div>
+<div id="actions">
+  <button data-vehicle="car">🚗 車</button>
+  <button data-vehicle="bike">🏍 バイク</button>
+  <button data-vehicle="heli">🚁 ヘリ</button>
+  <button data-vehicle="boat">🛥 ボート</button>
+  <button id="exit">徒歩に戻る</button>
+</div>
+<div id="start">
+  <div class="card">
+    <h1>VR CITY LIFE</h1>
+    <p><b>プロトタイプ 0.1</b><br>NEW YORK BAYの小さなエリアを歩いて、乗り物を切り替えて探索する試作版です。</p>
+    <button id="begin">街に入る</button>
+    <p class="small">これは開発初期の試作品です。完成版ではありません。VR表示にはWebXR対応ブラウザとHTTPSでの公開が必要です。</p>
+  </div>
+</div>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9bc5df);
+scene.fog = new THREE.Fog(0x9bc5df, 65, 230);
+const camera = new THREE.PerspectiveCamera(65, innerWidth/innerHeight, 0.1, 500);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,1.6));
+renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+const vrButton = VRButton.createButton(renderer);
+vrButton.style.position='fixed'; vrButton.style.left='12px'; vrButton.style.top='76px'; vrButton.style.zIndex='7';
+document.body.appendChild(vrButton);
+
+scene.add(new THREE.HemisphereLight(0xe4f4ff,0x52606a,2.0));
+const sun = new THREE.DirectionalLight(0xfff0d5,2.5);
+sun.position.set(-35,70,25); sun.castShadow=true; sun.shadow.mapSize.set(1024,1024);
+sun.shadow.camera.left=-90; sun.shadow.camera.right=90; sun.shadow.camera.top=90; sun.shadow.camera.bottom=-90;
+scene.add(sun);
+
+const mat=(color,roughness=0.85,metalness=0)=>new THREE.MeshStandardMaterial({color,roughness,metalness});
+const groundMat=mat(0x53645c), roadMat=mat(0x252b32), sidewalkMat=mat(0x9a9da0), glassMat=new THREE.MeshStandardMaterial({color:0x52758a,roughness:0.25,metalness:0.45});
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(260,260),groundMat); ground.rotation.x=-Math.PI/2; ground.receiveShadow=true; scene.add(ground);
+function box(w,h,d,material,x,y,z){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);m.castShadow=true;m.receiveShadow=true;scene.add(m);return m;}
+
+// Road grid, sidewalks and lane markings
+for(let i=-2;i<=2;i++){
+  const p=i*32;
+  const road1=new THREE.Mesh(new THREE.PlaneGeometry(13,250),roadMat);road1.rotation.x=-Math.PI/2;road1.position.set(p,0.025,0);scene.add(road1);
+  const road2=new THREE.Mesh(new THREE.PlaneGeometry(250,13),roadMat);road2.rotation.x=-Math.PI/2;road2.position.set(0,0.026,p);scene.add(road2);
+  for(let n=-10;n<=10;n++){
+    box(0.18,0.025,2.2,mat(0xd9d6b9),p,0.05,n*11);
+    box(2.2,0.025,0.18,mat(0xd9d6b9),n*11,0.05,p);
+  }
+}
+const buildingColors=[0x858f99,0x9c9b91,0x6c7b86,0xb0a89b,0x526875,0x8c9699];
+for(let x=-4;x<=4;x++)for(let z=-4;z<=4;z++){
+  if(Math.abs(x)%1===0 && Math.abs(z)%1===0 && (Math.abs(x*32)%32===0) && (Math.abs(z*32)%32===0)){
+    if(Math.abs(x)%1===0 && Math.abs(z)%1===0 && Math.abs(x*32)%32===0 && Math.abs(z*32)%32===0) {
+      if(Math.abs(x)%1===0 && Math.abs(z)%1===0 && Math.abs(x)%1===0) {
+        if(Math.abs(x*32)%32===0 && Math.abs(z*32)%32===0) {
+          const bx=x*32+(x<0? -9:9), bz=z*32+(z<0?-9:9);
+          if(Math.abs(bx)<17 || Math.abs(bz)<17) continue;
+          const h=12+Math.random()*38, w=11+Math.random()*5, d=11+Math.random()*5;
+          const b=box(w,h,d,mat(buildingColors[Math.floor(Math.random()*buildingColors.length)],0.7,0.12),bx,h/2,bz);
+          // simple repeated window bands
+          for(let yy=4;yy<h-2;yy+=4){
+            const strip= new THREE.Mesh(new THREE.BoxGeometry(w*0.82,0.55,0.08),glassMat);
+            strip.position.set(bx,yy,bz+d/2+0.045);scene.add(strip);
+          }
+        }
+      }
+    }
+  }
+}
+// Landmark tower
+const tower=box(18,78,18,mat(0x445663,0.35,0.35),48,39,-45);
+for(let y=8;y<75;y+=5) box(18.2,0.45,18.2,mat(0x9bb5c3,0.3,0.4),48,y,-45);
+box(2,18,2,mat(0x394957),48,87,-45);
+
+// waterfront
+const water=new THREE.Mesh(new THREE.PlaneGeometry(110,65),new THREE.MeshStandardMaterial({color:0x247da2,roughness:0.22,metalness:0.15}));
+water.rotation.x=-Math.PI/2;water.position.set(0,-0.12,-108);scene.add(water);
+const pier=box(48,0.8,13,mat(0x806a50),0,0.1,-78);
+
+// Avatar, simple stylized placeholder
+const avatar=new THREE.Group();scene.add(avatar);
+const body=new THREE.Mesh(new THREE.CapsuleGeometry(0.48,0.9,4,8),mat(0x263e5a));body.position.y=1.15;body.castShadow=true;avatar.add(body);
+const head=new THREE.Mesh(new THREE.SphereGeometry(0.32,16,12),mat(0xd4a17d));head.position.y=2.0;head.castShadow=true;avatar.add(head);
+const legMat=mat(0x202a35);
+for(const x of [-0.2,0.2]){const leg=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.65,0.22),legMat);leg.position.set(x,0.42,0);avatar.add(leg);}
+
+// vehicle models
+function vehicle(type,color){
+ const g=new THREE.Group(); const paint=mat(color,0.3,0.55), dark=mat(0x151b20,0.55), tire=mat(0x090b0d);
+ if(type==='car'||type==='bike'){
+  if(type==='car'){
+   const base=new THREE.Mesh(new THREE.BoxGeometry(2.2,0.7,4.1),paint);base.position.y=0.8;g.add(base);
+   const cabin=new THREE.Mesh(new THREE.BoxGeometry(1.65,0.85,1.9),glassMat);cabin.position.set(0,1.48,-0.25);g.add(cabin);
+   for(const x of [-0.95,0.95])for(const z of [-1.35,1.35]){const t=new THREE.Mesh(new THREE.CylinderGeometry(0.42,0.42,0.25,16),tire);t.rotation.z=Math.PI/2;t.position.set(x,0.43,z);g.add(t);}
+  }else{
+   const frame=new THREE.Mesh(new THREE.BoxGeometry(0.35,0.45,2.1),paint);frame.position.y=0.8;g.add(frame);
+   const seat=new THREE.Mesh(new THREE.BoxGeometry(0.65,0.18,0.75),dark);seat.position.set(0,1.08,-0.25);g.add(seat);
+   for(const z of [-0.8,0.85]){const t=new THREE.Mesh(new THREE.CylinderGeometry(0.42,0.42,0.14,16),tire);t.rotation.z=Math.PI/2;t.position.set(0,0.43,z);g.add(t);}
+  }
+ } else if(type==='heli'){
+  const fus=new THREE.Mesh(new THREE.SphereGeometry(1,20,16),paint);fus.scale.set(0.8,0.65,1.5);fus.position.y=1.3;g.add(fus);
+  const tail=new THREE.Mesh(new THREE.BoxGeometry(0.18,0.18,3),paint);tail.position.set(0,1.35,-2.0);g.add(tail);
+  const mast=new THREE.Mesh(new THREE.CylinderGeometry(0.08,0.08,0.7),dark);mast.position.y=2.2;g.add(mast);
+  const rotor=new THREE.Mesh(new THREE.BoxGeometry(7,0.08,0.18),dark);rotor.position.y=2.55;g.add(rotor);g.userData.rotor=rotor;
+ } else {
+  const hull=new THREE.Mesh(new THREE.ConeGeometry(1.5,4.2,4),paint);hull.rotation.x=Math.PI/2;hull.position.y=0.55;g.add(hull);
+  const cabin=new THREE.Mesh(new THREE.BoxGeometry(1.2,0.8,1.3),glassMat);cabin.position.set(0,1.1,-0.25);g.add(cabin);
+ }
+ g.visible=false;scene.add(g);return g;
+}
+const vehicles={car:vehicle('car',0xc83232),bike:vehicle('bike',0xe3a21a),heli:vehicle('heli',0x344c68),boat:vehicle('boat',0xf0f0e8)};
+let active='walk',heading=0,velocity=0,camYaw=0,camPitch=0.25;
+const mode=document.getElementById('mode'),status=document.getElementById('status');
+function setVehicle(type){
+ Object.values(vehicles).forEach(v=>v.visible=false);
+ active=type;
+ if(type==='walk'){avatar.visible=true;status.textContent='街を自由に探索中';mode.textContent='徒歩モード';return;}
+ avatar.visible=false;vehicles[type].visible=true;vehicles[type].position.copy(avatar.position);vehicles[type].position.y=type==='heli'?2.5:0;
+ mode.textContent=({car:'スポーツカー',bike:'バイク',heli:'ヘリコプター',boat:'ボート'})[type];
+ status.textContent='乗り物を操作中';
+}
+document.querySelectorAll('[data-vehicle]').forEach(b=>b.onclick=()=>setVehicle(b.dataset.vehicle));
+document.getElementById('exit').onclick=()=>setVehicle('walk');
+const keys={};addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key==='1')setVehicle('car');if(e.key==='2')setVehicle('bike');if(e.key==='3')setVehicle('heli');if(e.key==='4')setVehicle('boat');if(e.key==='0')setVehicle('walk');});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+let touchStart=null;
+addEventListener('touchstart',e=>{if(e.target.closest('button'))return;const t=e.changedTouches[0];touchStart={x:t.clientX,y:t.clientY,lastX:t.clientX,lastY:t.clientY,side:t.clientX<innerWidth/2?'move':'look'};},{passive:true});
+addEventListener('touchmove',e=>{if(!touchStart)return;const t=e.changedTouches[0],dx=t.clientX-touchStart.lastX,dy=t.clientY-touchStart.lastY;touchStart.lastX=t.clientX;touchStart.lastY=t.clientY;if(touchStart.side==='move'){touchX=Math.max(-1,Math.min(1,(t.clientX-touchStart.x)/65));touchY=Math.max(-1,Math.min(1,(t.clientY-touchStart.y)/65));}else{camYaw-=dx*0.006;camPitch=Math.max(-0.1,Math.min(0.8,camPitch+dy*0.004));}},{passive:true});
+addEventListener('touchend',()=>{touchStart=null;touchX=0;touchY=0;},{passive:true});
+let touchX=0,touchY=0;
+document.getElementById('begin').onclick=()=>document.getElementById('start').style.display='none';
+
+const clock=new THREE.Clock();
+function animate(){
+ const dt=Math.min(clock.getDelta(),0.04);
+ let forward=(keys.w||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0)-touchY;
+ let side=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0)+touchX;
+ const moving=Math.abs(forward)+Math.abs(side)>0.05;
+ const speed=active==='car'?15:active==='bike'?18:active==='heli'?12:active==='boat'?10:5;
+ heading += side*dt*(active==='walk'?2.1:1.1);
+ const dir=new THREE.Vector3(Math.sin(heading),0,Math.cos(heading));
+ avatar.position.addScaledVector(dir,forward*speed*dt);
+ if(active==='heli')avatar.position.y=Math.max(2,Math.min(35,avatar.position.y+(keys[' ']?8:0)-(keys.shift?8:0)));
+ avatar.position.x=THREE.MathUtils.clamp(avatar.position.x,-115,115);
+ avatar.position.z=THREE.MathUtils.clamp(avatar.position.z,-115,115);
+ avatar.rotation.y=heading;
+ const current=active==='walk'?avatar:vehicles[active];
+ if(active!=='walk'){current.position.copy(avatar.position);current.position.y=active==='heli'?Math.max(2,avatar.position.y):0;current.rotation.y=heading;if(current.userData.rotor)current.userData.rotor.rotation.y+=dt*15;}
+ const target=new THREE.Vector3(avatar.position.x,avatar.position.y+1.3,avatar.position.z);
+ const distance=active==='walk'?8:active==='heli'?13:10;
+ const desired=new THREE.Vector3(target.x-Math.sin(camYaw)*distance,target.y+distance*camPitch+2,target.z-Math.cos(camYaw)*distance);
+ camera.position.lerp(desired,1-Math.pow(0.001,dt));
+ camera.lookAt(target);
+ renderer.render(scene,camera);
+}
+renderer.setAnimationLoop(animate);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script>
 </body>
 </html>
