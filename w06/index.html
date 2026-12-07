@@ -1,16 +1,157 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>作品6(準備中)</title>
-<script src="https://aframe.io/releases/1.7.1/aframe.min.js"></script>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VRフライトアドベンチャー</title>
+<style>
+  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#87ceeb;font-family:system-ui,sans-serif}
+  #hud{position:fixed;left:14px;top:12px;color:white;text-shadow:0 2px 5px #123;font-weight:700;z-index:5;line-height:1.7}
+  #help{position:fixed;left:14px;bottom:14px;max-width:420px;padding:10px 13px;border-radius:12px;background:#061a35aa;color:white;font-size:13px;z-index:5}
+  #message{position:fixed;inset:0;display:grid;place-items:center;color:white;text-align:center;text-shadow:0 3px 8px #123;pointer-events:none;z-index:4}
+  #message div{background:#061a3580;padding:18px 24px;border-radius:16px}
+  #start{position:fixed;right:14px;top:14px;z-index:6;border:0;border-radius:10px;padding:10px 14px;background:#ffcf42;color:#172033;font-weight:800}
+  canvas{display:block}
+</style>
 </head>
 <body>
-<!-- 生徒の作品ファイルで、このフォルダの中身を置き換えてください -->
-<a-scene>
-  <a-text value="w06: Coming soon" align="center" position="0 1.6 -3" width="6"></a-text>
-  <a-box position="0 0.6 -3" rotation="0 45 0" color="#4cc3d9"></a-box>
-  <a-sky color="#10172a"></a-sky>
-</a-scene>
+<div id="hud">速度: <span id="speed">0</span> km/h<br>高度: <span id="alt">120</span> m<br>通過ゲート: <span id="score">0</span></div>
+<button id="start">スタート / リセット</button>
+<div id="message"><div><h1>VR フライトアドベンチャー</h1><p>スタートを押して飛行開始！<br>輪っかのゲートをくぐろう</p></div></div>
+<div id="help">PC操作：W/S 上昇・下降　A/D 左右旋回　←/→ ロール　↑/↓ ピッチ<br>VR：コントローラーのスティックで旋回・上昇下降、トリガーで加速<br>※VRボタンは対応ブラウザ・HTTPS環境で表示されます。</div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import { VRButton } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/webxr/VRButton.js';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x83c9f4);
+scene.fog = new THREE.Fog(0x83c9f4, 180, 900);
+const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, .1, 1400);
+camera.position.set(0,2,7);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled = true;
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+scene.add(new THREE.HemisphereLight(0xdff5ff,0x426044,2));
+const sun = new THREE.DirectionalLight(0xffffff,2.2);
+sun.position.set(-80,150,60); sun.castShadow=true; scene.add(sun);
+
+const plane = new THREE.Group(); scene.add(plane);
+const bodyMat = new THREE.MeshStandardMaterial({color:0xf04b36,roughness:.45,metalness:.12});
+const wingMat = new THREE.MeshStandardMaterial({color:0xf5f2e9,roughness:.55});
+const darkMat = new THREE.MeshStandardMaterial({color:0x26364b,roughness:.4});
+function mesh(geo,mat,parent=plane,pos=[0,0,0],rot=[0,0,0]){
+ const m=new THREE.Mesh(geo,mat); m.position.set(...pos); m.rotation.set(...rot); m.castShadow=true; m.receiveShadow=true; parent.add(m); return m;
+}
+mesh(new THREE.CylinderGeometry(.48,.62,6.8,16),bodyMat,plane,[0,0,0],[Math.PI/2,0,0]);
+mesh(new THREE.ConeGeometry(.48,1.8,16),bodyMat,plane,[0,0,-4.2],[Math.PI/2,0,0]);
+mesh(new THREE.BoxGeometry(12,.16,1.7),wingMat,plane,[0,.05,-.3]);
+mesh(new THREE.BoxGeometry(3,.12,1.05),bodyMat,plane,[0,.12,2.7]);
+mesh(new THREE.BoxGeometry(.16,2.2,.9),wingMat,plane,[0,1.05,2.7]);
+mesh(new THREE.SphereGeometry(.52,18,12),darkMat,plane,[0,.42,-1.15],[0,0,0]).scale.set(1,.7,1.35);
+// Propeller
+const prop = new THREE.Group(); prop.position.set(0,0,3.55); plane.add(prop);
+mesh(new THREE.BoxGeometry(.18,2.4,.16),darkMat,prop);
+mesh(new THREE.BoxGeometry(2.4,.18,.16),darkMat,prop);
+
+const groundMat=new THREE.MeshStandardMaterial({color:0x4b9a58});
+const ground=mesh(new THREE.PlaneGeometry(2200,2200),groundMat,scene,[0,-35,0],[-Math.PI/2,0,0]);
+ground.receiveShadow=true;
+const grid=new THREE.GridHelper(2200,90,0x9bcf84,0x78b77b); grid.position.y=-34.8; scene.add(grid);
+
+// Distant stylized mountains
+for(let i=0;i<34;i++){
+ const h=35+Math.random()*95, r=35+Math.random()*55;
+ const m=new THREE.Mesh(new THREE.ConeGeometry(r,h,5),new THREE.MeshStandardMaterial({color: i%2?0x638d91:0x789e9b}));
+ m.position.set((Math.random()-.5)*1300,-35+h/2,-250-Math.random()*900); scene.add(m);
+}
+// Clouds
+for(let i=0;i<55;i++){
+ const g=new THREE.Group(); const x=(Math.random()-.5)*1000,y=65+Math.random()*170,z=-100-Math.random()*1000;
+ for(let j=0;j<5;j++){const c=new THREE.Mesh(new THREE.SphereGeometry(9+Math.random()*9,10,8),new THREE.MeshStandardMaterial({color:0xffffff}));c.position.set((j-2)*12,Math.random()*5,Math.random()*8);g.add(c);}
+ g.position.set(x,y,z);scene.add(g);
+}
+
+// Gates are placed along the flight path
+const gates=[];
+const gateMat=new THREE.MeshStandardMaterial({color:0xffd43b,emissive:0x553300,metalness:.3,roughness:.35});
+for(let i=0;i<18;i++){
+ const g=new THREE.Mesh(new THREE.TorusGeometry(8,.55,12,48),gateMat);
+ g.position.set(Math.sin(i*.9)*34,35+Math.sin(i*.65)*17,-100-i*105);
+ g.rotation.y=(Math.random()-.5)*.22; scene.add(g); gates.push({mesh:g,passed:false});
+}
+
+let speed=48, altitude=120, score=0, started=false;
+let yaw=0,pitch=0,roll=0;
+const keys={};
+addEventListener('keydown',e=>keys[e.key.toLowerCase()]=true);
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+document.getElementById('start').onclick=()=>{
+ started=true; speed=48; altitude=120; score=0; yaw=0; pitch=0; roll=0;
+ plane.position.set(0,altitude,0); plane.rotation.set(0,0,0);
+ gates.forEach((g,i)=>{g.passed=false;g.mesh.position.z=-100-i*105;g.mesh.position.x=Math.sin(i*.9)*34;});
+ document.getElementById('message').style.display='none';
+};
+plane.position.set(0,altitude,0);
+
+function update(dt){
+ if(!started)return;
+ let turn=0, climb=0, bank=0, boost=0;
+ if(keys['a'])turn=1; if(keys['d'])turn=-1;
+ if(keys['w'])climb=1; if(keys['s'])climb=-1;
+ if(keys['arrowleft'])bank=1; if(keys['arrowright'])bank=-1;
+ if(keys['arrowup'])climb=Math.max(climb,1); if(keys['arrowdown'])climb=Math.min(climb,-1);
+ // Read VR controller thumbsticks and trigger
+ const controllers=[renderer.xr.getController(0),renderer.xr.getController(1)];
+ controllers.forEach((c,i)=>{
+  const gp=renderer.xr.getSession()?.inputSources?.[i]?.gamepad;
+  if(gp){
+   const ax=gp.axes||[];
+   if(Math.abs(ax[2]||0)>.12) turn=-(ax[2]||0);
+   if(Math.abs(ax[3]||0)>.12) climb=-(ax[3]||0);
+   if(gp.buttons?.[0]?.pressed) boost=1;
+   if(gp.buttons?.[1]?.pressed) bank=-(ax[2]||0);
+  }
+ });
+ speed=THREE.MathUtils.clamp(speed+(boost?35:keys[' ' ]?25:-4)*dt,35,150);
+ yaw += turn*0.8*dt;
+ pitch=THREE.MathUtils.clamp(pitch+climb*.48*dt,-.5,.5);
+ roll=THREE.MathUtils.damp(roll,-turn*.55+bank*.35,4,dt);
+ plane.rotation.order='YXZ';
+ plane.rotation.set(pitch,yaw,roll);
+ const forward=new THREE.Vector3(0,0,-1).applyQuaternion(plane.quaternion);
+ plane.position.addScaledVector(forward,speed*dt);
+ plane.position.y=THREE.MathUtils.clamp(plane.position.y+climb*speed*.24*dt,8,260);
+ altitude=plane.position.y;
+ // Move world scenery past the aircraft
+ for(const g of gates){
+  if(g.mesh.position.z>plane.position.z+15){
+   g.mesh.position.z-=1900; g.passed=false;
+  }
+  const dx=g.mesh.position.x-plane.position.x, dy=g.mesh.position.y-plane.position.y, dz=g.mesh.position.z-plane.position.z;
+  if(!g.passed && Math.abs(dz)<7 && Math.hypot(dx,dy)<8.5){g.passed=true;score++;}
+ }
+ camera.position.copy(plane.position).add(new THREE.Vector3(0,2.1,7).applyQuaternion(plane.quaternion));
+ camera.quaternion.copy(plane.quaternion);
+ camera.rotateX(-.035);
+ prop.rotation.z+=dt*speed*.8;
+ document.getElementById('speed').textContent=Math.round(speed*3.6);
+ document.getElementById('alt').textContent=Math.round(altitude);
+ document.getElementById('score').textContent=score;
+}
+renderer.xr.addEventListener('sessionstart',()=>{
+ document.getElementById('help').textContent='VR操作：スティック左右で旋回、上下で上昇・下降。A/Xボタンで加速。輪っかをくぐろう！';
+});
+renderer.xr.addEventListener('sessionend',()=>{});
+renderer.setAnimationLoop((time)=>{
+ const dt=Math.min((time-(update.last||time))/1000,.05); update.last=time;
+ update(dt); renderer.render(scene,camera);
+});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script>
 </body>
 </html>
