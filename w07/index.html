@@ -12,7 +12,7 @@
 </style></head><body>
 <div id="hud"><b>ARENA WARRIORS VR</b><br>武器：<span id="weaponName">剣</span><br>体力：<span id="health">100</span><br>撃破数：<span id="kills">0</span><br>スコア：<span id="score">0</span><br>ウェーブ：<span id="wave">1</span><br><span id="message">武器を選んで戦おう！</span></div>
 <div id="crosshair">＋</div>
-<div id="menu"><div id="panel"><h2 id="title">ARENA WARRIORS VR</h2><p>武器を選んで戦闘開始！</p><button onclick="chooseWeapon('sword')">剣</button><button onclick="chooseWeapon('axe')">斧</button><button onclick="chooseWeapon('spear')">槍</button><p id="selected">選択中：剣</p><button onclick="startGame()">戦闘開始</button><p><small>Quest 3：戦闘開始後、右手コントローラーで武器を振って攻撃。<br>PC/iPad：画面中央を敵に合わせてSpaceキーまたは画面タップ。<br>VRボタンからヘッドセットモードに入れます。</small></p></div></div>
+<div id="menu"><div id="panel"><h2 id="title">ARENA WARRIORS VR</h2><p>武器を選んで戦闘開始！</p><button onclick="chooseWeapon('sword')">剣</button><button onclick="chooseWeapon('axe')">斧</button><button onclick="chooseWeapon('spear')">槍</button><p id="selected">選択中：剣</p><button onclick="startGame()">戦闘開始</button><p><small>Quest 3：左スティックで移動、右手コントローラーで武器を振って攻撃。<br>PC：WASDで移動、Spaceキーまたは画面タップで攻撃。<br>VRボタンからヘッドセットモードに入れます。</small></p></div></div>
 <a-scene background="color:#343d42" renderer="antialias:true;colorManagement:true" webxr="optionalFeatures: local-floor, bounded-floor" vr-mode-ui="enabled:true">
 <a-sky color="#303a40"></a-sky>
 <a-cylinder position="0 -.15 0" radius="12" height=".3" color="#77716a"></a-cylinder>
@@ -24,6 +24,9 @@
 </a-scene>
 <script>
 let weapon='sword',active=false,kills=0,score=0,wave=1,health=100,enemies=[],previousTip=null,swingCooldown=new WeakMap(),spawnTimer=null;
+const keys={};
+window.addEventListener('keydown',e=>{keys[e.code]=true;});
+window.addEventListener('keyup',e=>{keys[e.code]=false;});
 const $=id=>document.getElementById(id), scene=document.querySelector('a-scene');
 const weaponNames={sword:'剣',axe:'斧',spear:'槍'};
 function chooseWeapon(type){weapon=type;$('selected').textContent='選択中：'+weaponNames[type];$('weaponName').textContent=weaponNames[type];document.querySelectorAll('[weapon-model]').forEach(e=>e.setAttribute('weapon-model','type',type));}
@@ -42,12 +45,53 @@ function spawnWave(){if(!active)return;let count=Math.min(4+wave,12);for(let i=0
 function findEnemyFromMesh(obj){let el=obj.el;while(el&&!el.classList?.contains('enemy'))el=el.parentEl;return el;}
 function damageEnemy(enemy){if(!active||!enemy||enemy.dataset.dead==='true')return;let now=performance.now(),last=swingCooldown.get(enemy)||0;if(now-last<350)return;swingCooldown.set(enemy,now);enemy.dataset.hp=Number(enemy.dataset.hp)-1;let body=enemy.children[0];body.setAttribute('color','#d65b48');setTimeout(()=>{if(enemy.dataset.dead!=='true')body.setAttribute('color','#853b37')},120);
 if(Number(enemy.dataset.hp)<=0){enemy.dataset.dead='true';enemy.setAttribute('animation__fall','property:rotation;to:70 0 0;dur:400');kills++;score+=100;$('kills').textContent=kills;$('score').textContent=score;$('message').textContent='敵を倒した！ +100';setTimeout(()=>{enemy.remove();enemies=enemies.filter(e=>e!==enemy);if(active&&enemies.length===0){wave++;setTimeout(spawnWave,1200)}},500);}else $('message').textContent='命中！ 残りHP：'+enemy.dataset.hp;}
+// 左スティック（Quest 3）とWASDでプレイヤーの位置を動かす
+function updatePlayerMovement(dt){
+ if(!active)return;
+ let moveX=0,moveY=0;
+ // PC / 通常ブラウザ用キーボード
+ if(keys.KeyA||keys.ArrowLeft)moveX-=1;
+ if(keys.KeyD||keys.ArrowRight)moveX+=1;
+ if(keys.KeyW||keys.ArrowUp)moveY-=1;
+ if(keys.KeyS||keys.ArrowDown)moveY+=1;
+ // WebXRの左手コントローラーのスティック
+ if(scene.is('vr-mode')&&scene.renderer&&scene.renderer.xr){
+   const session=scene.renderer.xr.getSession();
+   if(session){
+     for(const source of session.inputSources){
+       if(source.handedness!=='left'||!source.gamepad)continue;
+       const axes=source.gamepad.axes;
+       // Questの多くのコントローラーでは左スティックがaxes[2],[3]
+       let sx=axes.length>=4?axes[2]:axes[0];
+       let sy=axes.length>=4?axes[3]:axes[1];
+       if(Number.isFinite(sx)&&Number.isFinite(sy)){
+         const deadzone=.18;
+         moveX=Math.abs(sx)>deadzone?sx:0;
+         moveY=Math.abs(sy)>deadzone?sy:0;
+       }
+       break;
+     }
+   }
+ }
+ const length=Math.hypot(moveX,moveY);
+ if(length<.01)return;
+ if(length>1){moveX/=length;moveY/=length;}
+ const camera=$('camera').object3D;
+ const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;
+ if(forward.lengthSq()<.001)return;
+ forward.normalize();
+ const right=new THREE.Vector3(-forward.z,0,forward.x);
+ const speed=3.2;
+ const rig=$('player').object3D;
+ rig.position.addScaledVector(right,moveX*speed*dt);
+ rig.position.addScaledVector(forward,-moveY*speed*dt);
+}
 function updateEnemyMotion(dt){if(!active)return;const cam=$('camera').object3D;let playerPos=new THREE.Vector3();cam.getWorldPosition(playerPos);enemies.forEach(e=>{if(e.dataset.dead==='true')return;let p=e.object3D.position;let dx=playerPos.x-p.x,dz=playerPos.z-p.z,dist=Math.hypot(dx,dz);if(dist>1.65){let step=Math.min(dt*.65,dist-1.5);p.x+=dx/dist*step;p.z+=dz/dist*step;e.object3D.lookAt(playerPos.x,p.y,playerPos.z);}else{let now=performance.now();if(now-Number(e.dataset.attackAt)>1400){e.dataset.attackAt=now;health=Math.max(0,health-5);$('health').textContent=health;$('message').textContent='敵の攻撃！ -5 HP';if(health<=0)gameOver();}}});}
-AFRAME.registerComponent('arena-loop',{tick(t,dt){updateEnemyMotion(Math.min(dt/1000,.05));}});scene.setAttribute('arena-loop','');
+AFRAME.registerComponent('arena-loop',{tick(t,dt){const step=Math.min(dt/1000,.05);updatePlayerMovement(step);updateEnemyMotion(step);}});scene.setAttribute('arena-loop','');
 AFRAME.registerComponent('weapon-rig',{tick(t,dt){if(!active||!scene.is('vr-mode'))return;let tip=this.el.querySelector('.weapon-tip');if(!tip)return;let current=new THREE.Vector3();tip.object3D.getWorldPosition(current);if(previousTip&&dt>0&&dt<100){let distance=current.distanceTo(previousTip),speed=distance/(dt/1000);if(speed>1.15&&distance>.06){let dir=current.clone().sub(previousTip).normalize(),ray=new THREE.Raycaster(previousTip.clone(),dir,0,distance+.25),meshes=[];enemies.forEach(e=>{if(e.dataset.dead==='true')return;e.object3D.traverse(o=>{if(o.isMesh)meshes.push(o)});});let hits=ray.intersectObjects(meshes,false);if(hits.length){let enemy=findEnemyFromMesh(hits[0].object);if(enemy)damageEnemy(enemy);}}}previousTip=current.clone();}});
 function desktopAttack(){if(!active||scene.is('vr-mode'))return;let cam=$('camera').object3D,origin=new THREE.Vector3(),direction=new THREE.Vector3(0,0,-1),q=new THREE.Quaternion();cam.getWorldPosition(origin);cam.getWorldQuaternion(q);direction.applyQuaternion(q);let ray=new THREE.Raycaster(origin,direction,0,7),meshes=[];enemies.forEach(e=>{if(e.dataset.dead!=='true')e.object3D.traverse(o=>{if(o.isMesh)meshes.push(o)});});let hit=ray.intersectObjects(meshes,false)[0];if(hit){let enemy=findEnemyFromMesh(hit.object);if(enemy)damageEnemy(enemy);}else $('message').textContent='空振り！';}
 window.addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();desktopAttack();}});scene.addEventListener('click',()=>desktopAttack());
-function startGame(){active=true;kills=0;score=0;wave=1;health=100;previousTip=null;swingCooldown=new WeakMap();enemies.forEach(e=>e.remove());enemies=[];$('kills').textContent='0';$('score').textContent='0';$('health').textContent='100';$('menu').style.display='none';$('crosshair').style.display='block';spawnWave();}
+function startGame(){active=true;kills=0;score=0;wave=1;health=100;previousTip=null;$('player').object3D.position.set(0,0,0);swingCooldown=new WeakMap();enemies.forEach(e=>e.remove());enemies=[];$('kills').textContent='0';$('score').textContent='0';$('health').textContent='100';$('menu').style.display='none';$('crosshair').style.display='block';spawnWave();}
 function gameOver(){active=false;$('message').textContent='ゲームオーバー';$('title').textContent='GAME OVER';$('panel').querySelector('p').textContent=`スコア ${score} / 撃破 ${kills}`;$('menu').style.display='grid';$('crosshair').style.display='none';}
 scene.addEventListener('enter-vr',()=>{$('desktopWeapon').setAttribute('visible',false);previousTip=null;});scene.addEventListener('exit-vr',()=>{$('desktopWeapon').setAttribute('visible',true);previousTip=null;});
 </script></body></html>

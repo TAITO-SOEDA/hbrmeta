@@ -2,15 +2,917 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>作品10(準備中)</title>
-<script src="https://aframe.io/releases/1.7.1/aframe.min.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VR射撃訓練場</title>
+<!-- A-Frame 1.8.0 (WebXR専用)。HTTPS(またはlocalhost)で開くこと -->
+<script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b1020; }
+  #fatal { display: none; color: #fff; font: 16px sans-serif; padding: 24px; }
+</style>
 </head>
 <body>
-<!-- 生徒の作品ファイルで、このフォルダの中身を置き換えてください -->
-<a-scene>
-  <a-text value="w10: Coming soon" align="center" position="0 1.6 -3" width="6"></a-text>
-  <a-box position="0 0.6 -3" rotation="0 45 0" color="#4cc3d9"></a-box>
-  <a-sky color="#10172a"></a-sky>
+<div id="fatal">A-Frameの読み込みに失敗しました。ネットワーク接続とHTTPSで開いているかを確認してください。</div>
+
+<a-scene id="scene" shooting-game
+         renderer="antialias: false; foveationLevel: 1; highRefreshRate: true"
+         webxr="optionalFeatures: local-floor, bounded-floor"
+         xr-mode-ui="enabled: true"
+         device-orientation-permission-ui="enabled: false"
+         background="color: #0b1020">
+  <a-entity id="rig" position="0 0 0">
+    <a-entity id="cam" camera="near: 0.05; far: 120" look-controls="pointerLockEnabled: false" position="0 1.6 0"></a-entity>
+  </a-entity>
+  <a-entity light="type: ambient; color: #b8c4e0; intensity: 0.8"></a-entity>
+  <a-entity light="type: directional; color: #ffffff; intensity: 0.7" position="2 6 4"></a-entity>
 </a-scene>
+
+<!-- ============ 純粋ロジック(テスト対象。A-Frame/THREEに依存しない) ============ -->
+<script id="logic">
+// <logic>
+const GUNS = [
+  { id: 'pistol',     name: 'ピストル',     desc: '単発・正確',     interval: 0.25,  mag: 12, reload: 1.1, pellets: 1, spread: 0,   auto: false, haptic: 0.6, hapMs: 30 },
+  { id: 'machinegun', name: 'マシンガン',   desc: '連射・ばらつき', interval: 0.085, mag: 30, reload: 1.8, pellets: 1, spread: 0.9, auto: true,  haptic: 0.3, hapMs: 15 },
+  { id: 'shotgun',    name: 'ショットガン', desc: '散弾・近距離向け', interval: 0.85, mag: 6,  reload: 2.2, pellets: 8, spread: 3.5, auto: false, haptic: 1.0, hapMs: 80 }
+];
+
+const DIFFS = [
+  { key: 'easy',   label: 'EASY',   desc: 'ゆっくり・大きい的・照準ドットあり', time: 60, radius: 0.40, life: 7.0, maxActive: 4, spawn: 0.9, moveRatio: 0.15, moveSpeed: 0.8, zmin: 5, zmax: 12, aimDot: true,  bob: false },
+  { key: 'normal', label: 'NORMAL', desc: '標準・動く的が増える・照準ドットあり', time: 60, radius: 0.30, life: 4.5, maxActive: 5, spawn: 0.7, moveRatio: 0.40, moveSpeed: 1.6, zmin: 6, zmax: 16, aimDot: true,  bob: false },
+  { key: 'hard',   label: 'HARD',   desc: '小さく速い・遠い・照準ドットなし', time: 60, radius: 0.22, life: 3.0, maxActive: 6, spawn: 0.5, moveRatio: 0.60, moveSpeed: 2.6, zmin: 8, zmax: 20, aimDot: false, bob: true }
+];
+
+function ringScore(ratio) { // ratio = 中心からの距離 / 的の半径
+  if (ratio <= 0.25) return 100;
+  if (ratio <= 0.55) return 50;
+  return 20;
+}
+function comboMult(combo) { return 1 + Math.min(combo, 10) * 0.1; }
+
+function createGunState(g) { return { ammo: g.mag, nextFire: 0, reloadEnd: 0, pending: false }; }
+function isReloading(s, now) { return s.pending && s.reloadEnd > now; }
+// 戻り値: 'fire' | 'empty' | 'reloading' | 'wait'
+function tryFire(s, g, now) {
+  if (s.pending) return 'reloading';
+  if (s.ammo <= 0) return 'empty';
+  if (now < s.nextFire) return 'wait';
+  s.ammo -= 1;
+  s.nextFire = now + g.interval * 1000;
+  return 'fire';
+}
+function tryReload(s, g, now) {
+  if (s.pending) return false;
+  if (s.ammo >= g.mag) return false;
+  s.pending = true;
+  s.reloadEnd = now + g.reload * 1000;
+  return true;
+}
+function updateReload(s, g, now) { // 完了したら true
+  if (s.pending && now >= s.reloadEnd) { s.pending = false; s.ammo = g.mag; return true; }
+  return false;
+}
+function cancelReload(s) { s.pending = false; s.reloadEnd = 0; }
+function reloadProgress(s, g, now) {
+  if (!s.pending) return 0;
+  return Math.max(0, Math.min(1, 1 - (s.reloadEnd - now) / (g.reload * 1000)));
+}
+
+function dist3(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
+function isNear(a, b, r) { return dist3(a, b) <= r; }
+
+// 的の出現位置を決める。rand は 0..1 を返す関数。existing は [{x,y,z}]
+function pickSpawn(rand, d, existing) {
+  let best = null;
+  for (let i = 0; i < 24; i++) {
+    const z = -(d.zmin + rand() * (d.zmax - d.zmin));
+    const xlim = Math.min(7, Math.abs(z) * 0.55);
+    const x = (rand() * 2 - 1) * xlim;
+    const y = 0.7 + rand() * 2.0;
+    const ok = existing.every(e => Math.hypot(e.x - x, e.y - y, (e.z - z) * 0.3) >= 1.2);
+    const cand = { x, y, z, xlim };
+    if (!best) best = cand;
+    if (ok) { best = cand; break; }
+  }
+  const moving = rand() < d.moveRatio;
+  const speed = d.moveSpeed * (0.6 + 0.8 * rand());
+  best.moving = moving;
+  best.vx = moving ? (rand() < 0.5 ? -1 : 1) * speed : 0;
+  return best;
+}
+
+function highScoreUpdate(prev, score) {
+  const p = Number(prev) || 0;
+  return score > p ? { best: score, isNew: true } : { best: p, isNew: false };
+}
+function accuracyPct(shots, hits) { return shots > 0 ? Math.round(hits / shots * 100) : 0; }
+// </logic>
+</script>
+
+<!-- ============ ゲーム本体 ============ -->
+<script>
+if (!window.AFRAME) {
+  document.getElementById('fatal').style.display = 'block';
+} else {
+AFRAME.registerComponent('shooting-game', {
+  init: function () {
+    this.T = AFRAME.THREE;
+    this.ready = false;
+    this.state = 'title';       // title | countdown | playing | result
+    this.diffIdx = Number(this.load('fpsRange.diff', '1')) || 0;
+    if (this.diffIdx < 0 || this.diffIdx > 2) this.diffIdx = 1;
+    this.gunIdx = 0;
+    this.clock = 0;
+    this.targets = [];
+    this.score = 0; this.combo = 0; this.shots = 0; this.hits = 0; this.kills = 0; this.escaped = 0;
+    this.timeLeft = 0; this.countdown = 0; this.spawnTimer = 0;
+    this.result = null;
+    this.toastUntil = 0;
+    this.recoil = 0; this.flashUntil = 0;
+    this.mouse = { x: 0, y: 0, down: false, sx: 0, sy: 0 };
+    this.lastClick = 0; this.lastAdj = 0;
+    const self = this;
+    const go = function () { self.setup(); };
+    if (this.el.hasLoaded) go(); else this.el.addEventListener('loaded', go);
+  },
+
+  // ---------- 保存 ----------
+  load: function (k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
+  save: function (k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} },
+
+  // ---------- セットアップ ----------
+  setup: function () {
+    const T = this.T, sceneEl = this.el;
+    this.scene3 = sceneEl.object3D;
+    this.renderer = sceneEl.renderer;
+    this.camEl = document.getElementById('cam');
+    this.rigObj = document.getElementById('rig').object3D;
+    this.camObj = this.camEl.object3D;
+    this.v1 = new T.Vector3(); this.v2 = new T.Vector3(); this.v3 = new T.Vector3();
+    this.q1 = new T.Quaternion();
+    this.ray = new T.Raycaster();
+
+    this.buildEnv();
+    this.buildTargetAssets();
+    this.buildGuns();
+    this.buildPools();
+    this.buildUI();
+    this.setupControllers();
+    this.setupDesktopInput();
+    this.resetGunStates();
+    this.setGun(0, true);
+    this.showTitle();
+
+    const self = this;
+    sceneEl.addEventListener('enter-vr', function () { self.ensureAudio(); });
+    this.ready = true;
+  },
+
+  // ---------- 環境 ----------
+  buildEnv: function () {
+    const T = this.T, s = this.scene3;
+    const L = (c) => new T.MeshLambertMaterial({ color: c });
+    const B = (c) => new T.MeshBasicMaterial({ color: c });
+    this.envMeshes = [];
+
+    const floor = new T.Mesh(new T.PlaneGeometry(22, 40), L(0x2a3350));
+    floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0, -16);
+    s.add(floor); this.envMeshes.push(floor);
+
+    const back = new T.Mesh(new T.PlaneGeometry(22, 10), L(0x1a2036));
+    back.position.set(0, 5, -26); s.add(back); this.envMeshes.push(back);
+
+    const lw = new T.Mesh(new T.PlaneGeometry(40, 10), L(0x1f2640));
+    lw.rotation.y = Math.PI / 2; lw.position.set(-11, 5, -16); s.add(lw); this.envMeshes.push(lw);
+    const rw = new T.Mesh(new T.PlaneGeometry(40, 10), L(0x1f2640));
+    rw.rotation.y = -Math.PI / 2; rw.position.set(11, 5, -16); s.add(rw); this.envMeshes.push(rw);
+
+    const ceil = new T.Mesh(new T.PlaneGeometry(22, 40), B(0x0d1224));
+    ceil.rotation.x = Math.PI / 2; ceil.position.set(0, 6, -16); s.add(ceil);
+
+    // 天井ライト(発光ストリップ)
+    for (let i = 0; i < 6; i++) {
+      const strip = new T.Mesh(new T.BoxGeometry(6, 0.05, 0.3), B(0xdfe8ff));
+      strip.position.set(0, 5.95, -3 - i * 4); s.add(strip);
+    }
+    // 床の距離ライン + ラベル
+    const dists = [5, 10, 15, 20];
+    for (let i = 0; i < dists.length; i++) {
+      const d = dists[i];
+      const line = new T.Mesh(new T.PlaneGeometry(14, 0.08), B(0x4a77c9));
+      line.rotation.x = -Math.PI / 2; line.position.set(0, 0.005, -d); s.add(line);
+      const lab = this.makeLabel(1.2, 0.5, 256, 106);
+      lab.userData.draw((c, W, H) => { this.txt(c, d + 'm', W / 2, H / 2, 70, '#7fb0ff'); });
+      lab.rotation.x = -Math.PI / 2; lab.position.set(-5.2, 0.01, -d + 0.4); s.add(lab);
+    }
+    // プレイヤーのマット
+    const mat = new T.Mesh(new T.CircleGeometry(0.9, 32), L(0x3a4a78));
+    mat.rotation.x = -Math.PI / 2; mat.position.set(0, 0.01, 0); s.add(mat);
+
+    // 手すり(カウンター)とスコア表示台
+    const rail = new T.Mesh(new T.BoxGeometry(2.4, 0.08, 0.45), L(0x3b3f4d));
+    rail.position.set(0, 0.98, -1.15); s.add(rail);
+    for (const x of [-1.1, 1.1]) {
+      const leg = new T.Mesh(new T.BoxGeometry(0.06, 0.98, 0.06), L(0x2b2f3a));
+      leg.position.set(x, 0.49, -1.15); s.add(leg);
+    }
+    this.hud = this.makeLabel(1.4, 0.35, 1260, 315);
+    this.hud.rotation.x = -Math.PI / 3; this.hud.position.set(0, 1.08, -1.12);
+    s.add(this.hud);
+
+    // 中央トースト
+    this.toastLabel = this.makeLabel(1.6, 0.4, 1280, 320);
+    this.toastLabel.position.set(0, 2.0, -3.0); this.toastLabel.visible = false;
+    s.add(this.toastLabel);
+  },
+
+  // ---------- 的の素材 ----------
+  buildTargetAssets: function () {
+    const T = this.T;
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    const c = cv.getContext('2d'); const r = 128;
+    const ring = (rad, col) => { c.beginPath(); c.arc(r, r, rad, 0, Math.PI * 2); c.fillStyle = col; c.fill(); };
+    ring(128, '#111'); ring(122, '#f4f4f4'); ring(70, '#e53935'); ring(66, '#e53935');
+    // 比率 0.55 = 70/128, 0.25 = 32/128
+    ring(35, '#f4f4f4'); ring(32, '#fdd835');
+    c.strokeStyle = '#111'; c.lineWidth = 3;
+    c.beginPath(); c.arc(r, r, 70, 0, Math.PI * 2); c.stroke();
+    c.beginPath(); c.arc(r, r, 32, 0, Math.PI * 2); c.stroke();
+    this.targetTex = new T.CanvasTexture(cv);
+    if (T.SRGBColorSpace) this.targetTex.colorSpace = T.SRGBColorSpace;
+    this.targetMat = new T.MeshBasicMaterial({ map: this.targetTex, side: T.DoubleSide });
+    this.targetHitMat = new T.MeshBasicMaterial({ map: this.targetTex, color: 0x66ff88, side: T.DoubleSide });
+    this.targetGeo = new T.CircleGeometry(1, 40);
+    this.poleGeo = new T.CylinderGeometry(0.025, 0.025, 6, 6);
+    this.poleMat = new T.MeshLambertMaterial({ color: 0x555b6e });
+  },
+
+  // ---------- 銃モデル ----------
+  buildGuns: function () {
+    const T = this.T;
+    const lamb = (c) => new T.MeshLambertMaterial({ color: c });
+    const box = (w, h, d, x, y, z, m) => { const o = new T.Mesh(new T.BoxGeometry(w, h, d), m); o.position.set(x, y, z); return o; };
+    const cyl = (r, len, x, y, z, m) => { const o = new T.Mesh(new T.CylinderGeometry(r, r, len, 10), m); o.rotation.x = Math.PI / 2; o.position.set(x, y, z); return o; };
+    const dark = lamb(0x2b2f3a), metal = lamb(0x9aa3b8), wood = lamb(0x7a4b2a), orange = lamb(0xd9822b);
+
+    this.gunRoot = new T.Group();
+    this.gunVis = new T.Group();
+    this.gunRoot.add(this.gunVis);
+    this.gunModels = []; this.muzzles = []; this.flashes = [];
+
+    const pistol = new T.Group();
+    pistol.add(box(0.035, 0.05, 0.16, 0, 0, -0.04, metal));
+    pistol.add(box(0.03, 0.09, 0.04, 0, -0.07, 0.03, dark));
+    pistol.add(box(0.036, 0.012, 0.05, 0, 0.03, -0.11, orange));
+    const mg = new T.Group();
+    mg.add(box(0.04, 0.06, 0.28, 0, 0, -0.08, dark));
+    mg.add(box(0.03, 0.12, 0.05, 0, -0.09, -0.06, metal));
+    mg.add(box(0.03, 0.08, 0.04, 0, -0.06, 0.05, dark));
+    mg.add(cyl(0.012, 0.18, 0, 0.005, -0.30, metal));
+    const sg = new T.Group();
+    sg.add(cyl(0.018, 0.5, 0, 0.01, -0.25, metal));
+    sg.add(cyl(0.015, 0.36, 0, -0.022, -0.22, dark));
+    sg.add(box(0.046, 0.04, 0.12, 0, -0.02, -0.26, wood));
+    sg.add(box(0.04, 0.07, 0.22, 0, -0.005, 0.0, wood));
+    const mz = [-0.125, -0.40, -0.52];
+    [pistol, mg, sg].forEach((g, i) => {
+      this.gunVis.add(g); this.gunModels.push(g);
+      const m = new T.Object3D(); m.position.set(0, 0.01, mz[i]); this.gunRoot.add(m); this.muzzles.push(m);
+      const f = new T.Mesh(new T.SphereGeometry(i === 2 ? 0.06 : 0.035, 8, 6), new T.MeshBasicMaterial({ color: 0xffd36b }));
+      f.visible = false; m.add(f); this.flashes.push(f);
+    });
+    // 弾数ラベル(銃の上)
+    this.ammoLabel = this.makeLabel(0.14, 0.07, 280, 140);
+    this.ammoLabel.rotation.x = -65 * Math.PI / 180; this.ammoLabel.position.set(0, 0.085, -0.03);
+    this.gunRoot.add(this.ammoLabel);
+    // 左手が近づいたときのリロード用ハロー
+    this.reloadHint = new T.Mesh(new T.SphereGeometry(0.13, 12, 8), new T.MeshBasicMaterial({ color: 0x44aaff, transparent: true, opacity: 0.22, depthWrite: false }));
+    this.reloadHint.position.set(0, 0, -0.05); this.reloadHint.visible = false;
+    this.gunRoot.add(this.reloadHint);
+    this.scene3.add(this.gunRoot);
+
+    // 左手モデル
+    this.leftModel = new T.Group();
+    this.leftModel.add(box(0.045, 0.045, 0.14, 0, 0, 0.03, dark));
+    this.leftModel.add(box(0.05, 0.012, 0.05, 0, 0.03, 0.0, orange));
+    this.leftModel.visible = false;
+    this.scene3.add(this.leftModel);
+  },
+
+  // ---------- プール(弾道/弾痕/スコア表示) ----------
+  buildPools: function () {
+    const T = this.T, s = this.scene3;
+    this.tracers = [];
+    for (let i = 0; i < 24; i++) {
+      const m = new T.Mesh(new T.BoxGeometry(0.012, 0.012, 1), new T.MeshBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0.8 }));
+      m.visible = false; s.add(m); this.tracers.push({ mesh: m, until: 0 });
+    }
+    this.tracerIdx = 0;
+    this.decals = []; this.decalIdx = 0;
+    const dg = new T.CircleGeometry(0.05, 10), dm = new T.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.65, depthWrite: false });
+    for (let i = 0; i < 32; i++) { const m = new T.Mesh(dg, dm); m.visible = false; s.add(m); this.decals.push(m); }
+    this.pops = []; this.popIdx = 0;
+    for (let i = 0; i < 6; i++) {
+      const l = this.makeLabel(0.5, 0.2, 256, 100); l.visible = false; s.add(l);
+      this.pops.push({ mesh: l, until: 0, start: 0, base: 0 });
+    }
+  },
+
+  // ---------- 汎用: キャンバス文字ラベル ----------
+  makeLabel: function (w, h, pw, ph) {
+    const T = this.T;
+    const cv = document.createElement('canvas'); cv.width = pw; cv.height = ph;
+    const ctx = cv.getContext('2d');
+    const tex = new T.CanvasTexture(cv);
+    if (T.SRGBColorSpace) tex.colorSpace = T.SRGBColorSpace;
+    const mat = new T.MeshBasicMaterial({ map: tex, transparent: true, side: T.DoubleSide });
+    const mesh = new T.Mesh(new T.PlaneGeometry(w, h), mat);
+    mesh.userData.draw = function (fn) { ctx.clearRect(0, 0, pw, ph); fn(ctx, pw, ph); tex.needsUpdate = true; };
+    return mesh;
+  },
+  txt: function (c, str, x, y, size, color, align, weight) {
+    c.font = (weight || 'bold') + ' ' + size + 'px "Hiragino Sans","Noto Sans JP","Noto Sans CJK JP","Meiryo",sans-serif';
+    c.fillStyle = color || '#fff'; c.textAlign = align || 'center'; c.textBaseline = 'middle';
+    c.fillText(str, x, y);
+  },
+  rr: function (c, x, y, w, h, r) {
+    c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+  },
+
+  // ---------- メニューUI ----------
+  buildUI: function () {
+    const T = this.T, self = this;
+    this.PPM = 800;
+    this.menu = new T.Group(); this.menu.position.set(0, 1.45, -2.2);
+    this.panel = this.makeLabel(1.6, 1.5, 1280, 1200);
+    this.menu.add(this.panel);
+    this.buttons = [];
+    const addBtn = (text, x, y, w, h, onClick, selFn) => {
+      const mesh = this.makeLabel(w, h, Math.round(w * this.PPM), Math.round(h * this.PPM));
+      mesh.position.set(x, y, 0.01); this.menu.add(mesh);
+      const b = { mesh, text, onClick, selFn: selFn || null, hov: false, key: '', group: '' };
+      this.buttons.push(b); return b;
+    };
+    this.diffBtns = DIFFS.map((d, i) => {
+      const b = addBtn(d.label, (i - 1) * 0.52, 0.32, 0.46, 0.17, function () { self.diffIdx = i; self.save('fpsRange.diff', i); self.sfx('click'); self.drawTitle(); }, function () { return self.diffIdx === i; });
+      b.group = 'title'; return b;
+    });
+    this.startBtn = addBtn('スタート', 0, -0.58, 0.8, 0.2, function () { self.startGame(); });
+    this.startBtn.group = 'title';
+    this.againBtn = addBtn('もう一度', -0.4, -0.5, 0.7, 0.2, function () { self.startGame(); });
+    this.againBtn.group = 'result';
+    this.toTitleBtn = addBtn('タイトルへ', 0.4, -0.5, 0.7, 0.2, function () { self.toTitle(); });
+    this.toTitleBtn.group = 'result';
+    this.scene3.add(this.menu);
+  },
+  drawBtn: function (b) {
+    const key = b.text + '|' + (b.selFn && b.selFn() ? 1 : 0) + '|' + (b.hov ? 1 : 0);
+    if (b.key === key) return; b.key = key;
+    const sel = b.selFn && b.selFn();
+    const self = this;
+    b.mesh.userData.draw(function (c, W, H) {
+      c.fillStyle = sel ? (b.hov ? '#42a5f5' : '#1e88e5') : (b.hov ? '#3a4d7a' : '#243252');
+      self.rr(c, 4, 4, W - 8, H - 8, 26); c.fill();
+      c.lineWidth = b.hov ? 8 : 4; c.strokeStyle = b.hov ? '#ffffff' : '#5c7bbd'; c.stroke();
+      self.txt(c, b.text, W / 2, H / 2 + 2, Math.round(H * 0.42), '#fff');
+    });
+  },
+  panelBg: function (c, W, H) {
+    c.fillStyle = 'rgba(10,18,40,0.93)'; this.rr(c, 6, 6, W - 12, H - 12, 40); c.fill();
+    c.lineWidth = 6; c.strokeStyle = '#3aa0ff'; c.stroke();
+  },
+  drawTitle: function () {
+    const self = this, P = this.PPM, d = DIFFS[this.diffIdx];
+    const hi = Number(this.load('fpsRange.hi.' + d.key, '0')) || 0;
+    const hgt = this.rigObj ? this.rigObj.position.y : 0;
+    this.panel.userData.draw(function (c, W, H) {
+      const y = (m) => H / 2 - m * P;
+      self.panelBg(c, W, H);
+      self.txt(c, 'VR射撃訓練場', W / 2, y(0.62), 92, '#ffffff');
+      self.txt(c, '制限時間60秒。的を撃ってスコアを稼ごう', W / 2, y(0.49), 42, '#9ec8ff');
+      self.txt(c, d.desc, W / 2, y(0.19), 38, '#ffd27a');
+      self.txt(c, 'ハイスコア(' + d.label + '): ' + hi, W / 2, y(0.09), 42, '#ffffff');
+      self.txt(c, 'ピストル / マシンガン / ショットガン', W / 2, y(-0.02), 42, '#9ec8ff');
+      self.txt(c, '右トリガー:発射   Aボタン:銃を切り替え', W / 2, y(-0.12), 40, '#ffffff');
+      self.txt(c, '左手を銃に近づけてトリガー:リロード', W / 2, y(-0.20), 40, '#ffffff');
+      self.txt(c, '左Yボタン:やめる   左スティック上下:高さ補正', W / 2, y(-0.28), 36, '#cfd8ee');
+      self.txt(c, '高さ補正: ' + (hgt >= 0 ? '+' : '') + hgt.toFixed(2) + 'm', W / 2, y(-0.36), 36, '#cfd8ee');
+      self.txt(c, 'PC確認用: クリック/Enter, R=リロード, Q/E=銃切替', W / 2, y(-0.68), 30, '#7f8aa5');
+    });
+  },
+  drawResult: function () {
+    const self = this, P = this.PPM, r = this.result, d = DIFFS[this.diffIdx];
+    this.panel.userData.draw(function (c, W, H) {
+      const y = (m) => H / 2 - m * P;
+      self.panelBg(c, W, H);
+      self.txt(c, 'RESULT (' + d.label + ')', W / 2, y(0.6), 70, '#ffffff');
+      self.txt(c, 'スコア', W / 2, y(0.40), 46, '#9ec8ff');
+      self.txt(c, String(r.score), W / 2, y(0.22), 120, '#ffd27a');
+      self.txt(c, '撃破 ' + r.kills + '   逃げられた ' + r.escaped, W / 2, y(0.02), 46, '#ffffff');
+      self.txt(c, '命中率 ' + r.acc + '%  (' + r.hits + '/' + r.shots + ')', W / 2, y(-0.10), 46, '#ffffff');
+      self.txt(c, r.isNew ? 'ハイスコア更新!  ' + r.best : 'ハイスコア ' + r.best, W / 2, y(-0.24), 52, r.isNew ? '#ff8a65' : '#cfd8ee');
+    });
+  },
+  setMenu: function (mode) { // 'title' | 'result' | null
+    this.menuMode = mode;
+    this.menu.visible = !!mode;
+    for (const b of this.buttons) { b.mesh.visible = (b.group === mode); b.hov = false; }
+    if (mode === 'title') this.drawTitle();
+    if (mode === 'result') this.drawResult();
+  },
+
+  // ---------- コントローラー ----------
+  setupControllers: function () {
+    const T = this.T, self = this;
+    this.ctrls = [];
+    for (let i = 0; i < 2; i++) {
+      const obj = this.renderer.xr.getController(i);
+      this.rigObj.add(obj);
+      const st = { obj, hand: null, src: null, gp: null, prev: { trig: false, grip: false, a: false, b: false }, cur: { trig: false, grip: false, a: false, b: false, ax: [0, 0, 0, 0] }, edge: {}, ptr: null };
+      obj.addEventListener('connected', function (e) { st.src = e.data; st.hand = e.data.handedness; st.gp = e.data.gamepad || null; });
+      obj.addEventListener('disconnected', function () { st.src = null; st.hand = null; st.gp = null; });
+      st.ptr = new T.Mesh(new T.BoxGeometry(0.004, 0.004, 1), new T.MeshBasicMaterial({ color: 0x66ccff }));
+      st.ptr.visible = false; obj.add(st.ptr);
+      this.ctrls.push(st);
+    }
+  },
+  pollInput: function () {
+    for (const c of this.ctrls) {
+      const gp = c.gp;
+      if (!gp) { c.cur = { trig: false, grip: false, a: false, b: false, ax: [0, 0, 0, 0] }; c.edge = {}; continue; }
+      const b = gp.buttons;
+      const p = (i) => !!(b[i] && b[i].pressed);
+      const cur = { trig: p(0), grip: p(1), a: p(4), b: p(5), ax: gp.axes || [0, 0, 0, 0] };
+      c.edge = { trigDown: cur.trig && !c.prev.trig, gripDown: cur.grip && !c.prev.grip, aDown: cur.a && !c.prev.a, bDown: cur.b && !c.prev.b };
+      c.prev = { trig: cur.trig, grip: cur.grip, a: cur.a, b: cur.b };
+      c.cur = cur;
+      c.obj.updateMatrixWorld(true);
+    }
+    this.R = this.ctrls.find((c) => c.hand === 'right' && c.gp) || null;
+    this.L = this.ctrls.find((c) => c.hand === 'left' && c.gp) || null;
+  },
+  haptic: function (st, intensity, ms) {
+    try {
+      const gp = st && st.gp; if (!gp) return;
+      const a = gp.hapticActuators && gp.hapticActuators[0];
+      if (a && a.pulse) { a.pulse(intensity, ms); return; }
+      if (gp.vibrationActuator && gp.vibrationActuator.playEffect) {
+        gp.vibrationActuator.playEffect('dual-rumble', { startDelay: 0, duration: ms, weakMagnitude: intensity, strongMagnitude: intensity });
+      }
+    } catch (e) {}
+  },
+
+  // ---------- PC用の確認入力 ----------
+  setupDesktopInput: function () {
+    const self = this;
+    const el = this.renderer.domElement;
+    const toNdc = function (e) {
+      const r = el.getBoundingClientRect();
+      return { x: ((e.clientX - r.left) / r.width) * 2 - 1, y: -((e.clientY - r.top) / r.height) * 2 + 1 };
+    };
+    window.addEventListener('mousemove', function (e) { const n = toNdc(e); self.mouse.x = n.x; self.mouse.y = n.y; });
+    window.addEventListener('mousedown', function (e) {
+      if (self.renderer.xr.isPresenting || e.button !== 0) return;
+      self.ensureAudio();
+      self.mouse.sx = e.clientX; self.mouse.sy = e.clientY;
+      if (self.state === 'playing') self.tryShoot();
+    });
+    window.addEventListener('click', function (e) {
+      if (self.renderer.xr.isPresenting) return;
+      if (self.menuMode && Math.hypot(e.clientX - self.mouse.sx, e.clientY - self.mouse.sy) < 6) {
+        const hit = self.pickButtonFromMouse();
+        if (hit) hit.onClick();
+      }
+    });
+    window.addEventListener('keydown', function (e) {
+      if (self.renderer.xr.isPresenting) return;
+      self.ensureAudio();
+      const k = e.key.toLowerCase();
+      if (k === 'r' && self.state === 'playing') self.doReload();
+      else if ((k === 'q' || k === 'e' || k === '1' || k === '2' || k === '3') && self.state === 'playing') {
+        if (k === '1') self.setGun(0); else if (k === '2') self.setGun(1); else if (k === '3') self.setGun(2);
+        else self.cycleGun(k === 'e' ? 1 : -1);
+      }
+      else if (k === ' ' && self.state === 'playing') { e.preventDefault(); if (GUNS[self.gunIdx].auto || !e.repeat) self.tryShoot(); }
+      else if (k === 'enter' && (self.state === 'title' || self.state === 'result')) self.startGame();
+      else if (k === 'escape' && self.state !== 'title') self.toTitle();
+    });
+  },
+  pickButtonFromMouse: function () {
+    this.ray.setFromCamera({ x: this.mouse.x, y: this.mouse.y }, this.el.camera);
+    return this.raycastButtons(this.ray).button;
+  },
+  raycastButtons: function (ray) {
+    const list = this.buttons.filter((b) => b.mesh.visible && this.menu.visible);
+    const hits = ray.intersectObjects(list.map((b) => b.mesh), false);
+    if (!hits.length) return { button: null, dist: 0 };
+    const b = list.find((x) => x.mesh === hits[0].object);
+    return { button: b, dist: hits[0].distance };
+  },
+
+  // ---------- 音(WebAudio合成) ----------
+  ensureAudio: function () {
+    try {
+      if (!this.ac) {
+        const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+        this.ac = new AC(); this.master = this.ac.createGain(); this.master.gain.value = 0.5; this.master.connect(this.ac.destination);
+        const len = this.ac.sampleRate, buf = this.ac.createBuffer(1, len, this.ac.sampleRate), d = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        this.noiseBuf = buf;
+      }
+      if (this.ac.state === 'suspended') this.ac.resume();
+    } catch (e) {}
+  },
+  tone: function (f0, f1, dur, type, vol, delay) {
+    if (!this.ac) return;
+    const t = this.ac.currentTime + (delay || 0);
+    const o = this.ac.createOscillator(), g = this.ac.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.02);
+  },
+  noise: function (dur, vol, fc) {
+    if (!this.ac || !this.noiseBuf) return;
+    const t = this.ac.currentTime;
+    const s = this.ac.createBufferSource(), f = this.ac.createBiquadFilter(), g = this.ac.createGain();
+    s.buffer = this.noiseBuf; f.type = 'lowpass'; f.frequency.value = fc;
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f); f.connect(g); g.connect(this.master); s.start(t); s.stop(t + dur + 0.02);
+  },
+  sfx: function (name) {
+    if (!this.ac) return;
+    switch (name) {
+      case 'pistol': this.noise(0.12, 0.9, 2500); this.tone(220, 60, 0.12, 'square', 0.3); break;
+      case 'machinegun': this.noise(0.07, 0.6, 3000); this.tone(180, 70, 0.07, 'square', 0.22); break;
+      case 'shotgun': this.noise(0.35, 1.0, 1400); this.tone(120, 40, 0.3, 'sawtooth', 0.45); break;
+      case 'empty': this.tone(1200, 900, 0.04, 'square', 0.2); break;
+      case 'reload': this.tone(500, 300, 0.05, 'square', 0.2); this.tone(700, 450, 0.05, 'square', 0.2, 0.12); break;
+      case 'reloaded': this.tone(600, 900, 0.08, 'square', 0.2); break;
+      case 'hit': this.tone(1200, 1700, 0.08, 'triangle', 0.3); break;
+      case 'bull': this.tone(1500, 2400, 0.14, 'triangle', 0.3); this.tone(2000, 2000, 0.2, 'sine', 0.15, 0.05); break;
+      case 'click': this.tone(900, 700, 0.04, 'square', 0.15); break;
+      case 'start': this.tone(500, 900, 0.18, 'triangle', 0.3); break;
+      case 'tick': this.tone(700, 700, 0.06, 'sine', 0.25); break;
+      case 'end': this.tone(800, 400, 0.4, 'triangle', 0.3); break;
+    }
+  },
+
+  // ---------- 状態遷移 ----------
+  showTitle: function () {
+    this.state = 'title'; this.setMenu('title'); this.hud.visible = false; this.hideToast();
+    this.clearTargets(); this.clearDecals();
+  },
+  toTitle: function () { this.sfx('click'); this.showTitle(); },
+  resetGunStates: function () {
+    this.gs = GUNS.map((g) => createGunState(g));
+  },
+  startGame: function () {
+    this.ensureAudio(); this.sfx('start');
+    this.resetGunStates(); this.setGun(this.gunIdx, true);
+    this.clearTargets(); this.clearDecals();
+    this.score = 0; this.combo = 0; this.shots = 0; this.hits = 0; this.kills = 0; this.escaped = 0;
+    this.state = 'countdown'; this.countdown = 3; this.lastCountInt = 4;
+    this.setMenu(null); this.hud.visible = true; this.hudKey = '';
+  },
+  endGame: function () {
+    this.state = 'result';
+    const d = DIFFS[this.diffIdx], k = 'fpsRange.hi.' + d.key;
+    const up = highScoreUpdate(this.load(k, '0'), this.score);
+    if (up.isNew) this.save(k, up.best);
+    this.result = { score: this.score, kills: this.kills, escaped: this.escaped, shots: this.shots, hits: this.hits, acc: accuracyPct(this.shots, this.hits), best: up.best, isNew: up.isNew };
+    this.clearTargets(); this.hideToast(); this.hud.visible = false;
+    this.setMenu('result'); this.sfx('end');
+  },
+
+  // ---------- 銃の管理 ----------
+  setGun: function (i, force) {
+    if (!force && i === this.gunIdx) return;
+    if (this.gs && !force) cancelReload(this.gs[this.gunIdx]);
+    this.gunIdx = (i + GUNS.length) % GUNS.length;
+    this.gunModels.forEach((m, k) => { m.visible = (k === this.gunIdx); });
+    this.ammoKey = '';
+    if (!force) this.sfx('click');
+  },
+  cycleGun: function (dir) { this.setGun(this.gunIdx + dir); },
+  doReload: function () {
+    const g = GUNS[this.gunIdx], s = this.gs[this.gunIdx];
+    if (tryReload(s, g, this.clock)) { this.sfx('reload'); this.haptic(this.L, 0.4, 40); this.haptic(this.R, 0.3, 40); }
+  },
+
+  // ---------- 射撃 ----------
+  tryShoot: function () {
+    const g = GUNS[this.gunIdx], s = this.gs[this.gunIdx];
+    const r = tryFire(s, g, this.clock);
+    if (r === 'fire') this.shoot(g);
+    else if (r === 'empty' && this.clock - this.lastClick > 250) {
+      this.lastClick = this.clock; this.sfx('empty'); this.showToast('リロード! 左手を銃に近づけてトリガー', 900);
+    }
+  },
+  aimRay: function (out) { // out.origin, out.quat, out.muzzle
+    const xr = this.renderer.xr.isPresenting && this.R;
+    this.muzzles[this.gunIdx].getWorldPosition(out.muzzle);
+    if (xr) {
+      this.gunRoot.getWorldQuaternion(out.quat); out.origin.copy(out.muzzle);
+    } else {
+      this.el.camera.getWorldQuaternion(out.quat); this.el.camera.getWorldPosition(out.origin);
+    }
+  },
+  shoot: function (g) {
+    const T = this.T;
+    if (!this._aim) this._aim = { origin: new T.Vector3(), quat: new T.Quaternion(), muzzle: new T.Vector3() };
+    const A = this._aim; this.aimRay(A);
+    const list = this.targets.filter((t) => !t.dying).map((t) => t.mesh).concat(this.envMeshes);
+    const best = new Map(); let any = false;
+    const dir = this.v1, end = this.v2;
+    for (let p = 0; p < g.pellets; p++) {
+      dir.set(0, 0, -1);
+      if (g.spread > 0) {
+        const ang = Math.tan(g.spread * Math.PI / 180) * Math.sqrt(Math.random()), th = Math.random() * Math.PI * 2;
+        dir.set(Math.cos(th) * ang, Math.sin(th) * ang, -1).normalize();
+      }
+      dir.applyQuaternion(A.quat);
+      this.ray.set(A.origin, dir); this.ray.far = 80;
+      const hit = this.ray.intersectObjects(list, false)[0];
+      if (hit) end.copy(hit.point); else end.copy(A.origin).addScaledVector(dir, 40);
+      this.addTracer(A.muzzle, end);
+      if (!hit) continue;
+      const tg = hit.object.userData.target;
+      if (tg) {
+        const loc = tg.group.worldToLocal(hit.point.clone());
+        const sc = ringScore(Math.hypot(loc.x, loc.y) / tg.radius);
+        const prev = best.get(tg);
+        if (!prev || sc > prev.sc) best.set(tg, { sc, point: hit.point.clone() });
+        any = true;
+      } else this.addDecal(hit);
+    }
+    this.shots++;
+    if (any) this.hits++;
+    best.forEach((v, tg) => this.killTarget(tg, v.sc, v.point));
+    // 演出
+    this.sfx(g.id); this.recoil = 1; this.flashUntil = this.clock + 45;
+    this.flashes[this.gunIdx].visible = true;
+    if (this.R && this.renderer.xr.isPresenting) this.haptic(this.R, g.haptic, g.hapMs);
+  },
+  addTracer: function (a, b) {
+    const t = this.tracers[this.tracerIdx++ % this.tracers.length];
+    const len = a.distanceTo(b);
+    t.mesh.position.copy(a).add(b).multiplyScalar(0.5); t.mesh.scale.set(1, 1, len); t.mesh.lookAt(b);
+    t.mesh.visible = true; t.until = this.clock + 60;
+  },
+  addDecal: function (hit) {
+    if (!hit.face) return;
+    const m = this.decals[this.decalIdx++ % this.decals.length];
+    const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+    m.position.copy(hit.point).addScaledVector(n, 0.012);
+    m.lookAt(this.v3.copy(hit.point).add(n));
+    m.visible = true;
+  },
+  clearDecals: function () { if (this.decals) this.decals.forEach((m) => { m.visible = false; }); },
+
+  // ---------- 的 ----------
+  spawnTarget: function () {
+    const T = this.T, d = DIFFS[this.diffIdx];
+    const ex = this.targets.filter((t) => !t.dying).map((t) => ({ x: t.group.position.x, y: t.y0, z: t.group.position.z }));
+    const sp = pickSpawn(Math.random, d, ex);
+    const group = new T.Group();
+    const mesh = new T.Mesh(this.targetGeo, this.targetMat);
+    mesh.scale.setScalar(d.radius);
+    const tg = { group, mesh, radius: d.radius, vx: sp.vx, xlim: sp.xlim, y0: sp.y, age: 0, life: d.life, dying: false, dyingT: 0, bob: d.bob, phase: Math.random() * 6.28 };
+    mesh.userData.target = tg;
+    group.add(mesh);
+    const pole = new T.Mesh(this.poleGeo, this.poleMat); pole.position.set(0, -d.radius - 3, -0.03); group.add(pole);
+    group.position.set(sp.x, sp.y, sp.z); group.scale.setScalar(0.01);
+    this.scene3.add(group); this.targets.push(tg);
+  },
+  killTarget: function (tg, sc, point) {
+    const pts = Math.round(sc * comboMult(this.combo));
+    this.combo++; this.kills++; this.score += pts;
+    tg.dying = true; tg.dyingT = 0; tg.mesh.material = this.targetHitMat;
+    this.sfx(sc >= 100 ? 'bull' : 'hit');
+    this.addPop('+' + pts, point, sc);
+    this.hudKey = '';
+  },
+  addPop: function (text, point, sc) {
+    const p = this.pops[this.popIdx++ % this.pops.length];
+    const col = sc >= 100 ? '#ffd54f' : (sc >= 50 ? '#ff9e40' : '#ffffff');
+    p.mesh.userData.draw((c, W, H) => { this.txt(c, text, W / 2, H / 2, 80, col); });
+    p.mesh.position.copy(point); p.base = point.y; p.start = this.clock; p.until = this.clock + 800; p.mesh.visible = true;
+    const dd = point.distanceTo(this.camObj.getWorldPosition(this.v3)); p.mesh.scale.setScalar(Math.max(1, dd * 0.35));
+  },
+  clearTargets: function () {
+    if (!this.targets) return;
+    this.targets.forEach((t) => this.scene3.remove(t.group)); this.targets = [];
+  },
+  updateTargets: function (dt) {
+    const d = DIFFS[this.diffIdx];
+    for (let i = this.targets.length - 1; i >= 0; i--) {
+      const t = this.targets[i], g = t.group;
+      t.age += dt;
+      if (t.dying) {
+        t.dyingT += dt;
+        g.rotation.x = -Math.min(1, t.dyingT / 0.25) * Math.PI / 2;
+        if (t.dyingT > 0.35) { this.scene3.remove(g); this.targets.splice(i, 1); }
+        continue;
+      }
+      let s = Math.min(1, t.age / 0.2);
+      if (t.vx !== 0) {
+        g.position.x += t.vx * dt;
+        if (g.position.x > t.xlim) { g.position.x = t.xlim; t.vx = -Math.abs(t.vx); }
+        if (g.position.x < -t.xlim) { g.position.x = -t.xlim; t.vx = Math.abs(t.vx); }
+      }
+      if (t.bob) g.position.y = t.y0 + Math.sin(t.age * 2 + t.phase) * 0.3;
+      const remain = t.life - t.age;
+      if (remain < 0.25) s = Math.max(0.01, remain / 0.25);
+      if (remain < 0.9 && remain >= 0.25) s *= (Math.floor(remain * 8) % 2 === 0 ? 1 : 0.85);
+      g.scale.setScalar(Math.max(0.01, s));
+      g.updateMatrixWorld(true);
+      if (remain <= 0) { this.scene3.remove(g); this.targets.splice(i, 1); this.escaped++; this.combo = 0; this.hudKey = ''; }
+    }
+  },
+
+  // ---------- 表示 ----------
+  showToast: function (text, ms) {
+    this.toastLabel.userData.draw((c, W, H) => {
+      c.fillStyle = 'rgba(10,18,40,0.75)'; this.rr(c, 10, 10, W - 20, H - 20, 40); c.fill();
+      this.txt(c, text, W / 2, H / 2, text.length > 8 ? 60 : 150, '#ffffff');
+    });
+    this.toastLabel.visible = true; this.toastUntil = this.clock + ms;
+  },
+  hideToast: function () { if (this.toastLabel) { this.toastLabel.visible = false; this.toastUntil = 0; } },
+  drawHud: function () {
+    const d = DIFFS[this.diffIdx], g = GUNS[this.gunIdx];
+    const tl = Math.max(0, Math.ceil(this.timeLeft));
+    const key = [tl, this.score, this.combo, this.gunIdx, this.state].join('|');
+    if (key === this.hudKey) return; this.hudKey = key;
+    const self = this;
+    this.hud.userData.draw(function (c, W, H) {
+      c.fillStyle = 'rgba(10,18,40,0.9)'; self.rr(c, 4, 4, W - 8, H - 8, 26); c.fill();
+      c.lineWidth = 4; c.strokeStyle = '#3aa0ff'; c.stroke();
+      self.txt(c, 'TIME', W * 0.15, 70, 38, '#9ec8ff'); self.txt(c, String(tl), W * 0.15, 160, 100, tl <= 10 ? '#ff6e6e' : '#ffffff');
+      self.txt(c, 'SCORE', W * 0.5, 70, 38, '#9ec8ff'); self.txt(c, String(self.score), W * 0.5, 160, 100, '#ffd27a');
+      self.txt(c, 'COMBO', W * 0.85, 70, 38, '#9ec8ff'); self.txt(c, 'x' + comboMult(self.combo).toFixed(1), W * 0.85, 160, 80, '#ffffff');
+      self.txt(c, g.name + '  (' + d.label + ')', W / 2, 260, 44, '#cfd8ee');
+    });
+  },
+  drawAmmo: function () {
+    const g = GUNS[this.gunIdx], s = this.gs[this.gunIdx];
+    const rl = isReloading(s, this.clock), prog = Math.round(reloadProgress(s, g, this.clock) * 10);
+    const key = [this.gunIdx, s.ammo, rl ? 1 : 0, prog].join('|');
+    if (key === this.ammoKey) return; this.ammoKey = key;
+    const self = this;
+    this.ammoLabel.userData.draw(function (c, W, H) {
+      c.fillStyle = 'rgba(0,0,0,0.6)'; self.rr(c, 4, 4, W - 8, H - 8, 20); c.fill();
+      if (rl) {
+        self.txt(c, 'RELOAD', W / 2, 50, 54, '#ffd27a');
+        c.fillStyle = '#3a4d7a'; c.fillRect(30, 95, W - 60, 22);
+        c.fillStyle = '#42a5f5'; c.fillRect(30, 95, (W - 60) * prog / 10, 22);
+      } else {
+        self.txt(c, s.ammo + ' / ' + g.mag, W / 2, 70, 84, s.ammo === 0 ? '#ff6e6e' : '#ffffff');
+      }
+    });
+  },
+
+  // ---------- 毎フレーム ----------
+  tick: function (time, dtMs) {
+    if (!this.ready) return;
+    const dt = Math.min(dtMs, 100) / 1000;
+    this.clock = time;
+    this.pollInput();
+    this.attachVisuals();
+    this.updateEffects(dt);
+
+    const R = this.R, L = this.L, xr = this.renderer.xr.isPresenting;
+
+    if (this.menuMode) this.updateMenu();
+    else this.updateAimDot();
+
+    if (this.state === 'title') {
+      // 高さ補正(座って遊ぶ人向け): 左スティック上下
+      if (L && Math.abs(L.cur.ax[3]) > 0.6 && time - this.lastAdj > 150) {
+        const y = this.rigObj.position.y + (L.cur.ax[3] < 0 ? 0.05 : -0.05);
+        this.rigObj.position.y = Math.max(-0.5, Math.min(0.8, Math.round(y * 100) / 100));
+        this.lastAdj = time; this.drawTitle();
+      }
+    } else if (this.state === 'countdown') {
+      this.countdown -= dt;
+      const n = Math.ceil(this.countdown);
+      if (n !== this.lastCountInt && n > 0) { this.lastCountInt = n; this.showToast(String(n), 1000); this.sfx('tick'); }
+      if (this.countdown <= 0) {
+        this.state = 'playing'; this.timeLeft = DIFFS[this.diffIdx].time; this.spawnTimer = 0; this.sfx('start'); this.showToast('START!', 800);
+      }
+      this.handlePlayInput(R, L);
+    } else if (this.state === 'playing') {
+      this.timeLeft -= dt;
+      this.spawnTimer -= dt;
+      const d = DIFFS[this.diffIdx];
+      const active = this.targets.filter((t) => !t.dying).length;
+      if (active < d.maxActive && this.spawnTimer <= 0) { this.spawnTarget(); this.spawnTimer = d.spawn * (0.6 + Math.random() * 0.8); }
+      this.updateTargets(dt);
+      this.handlePlayInput(R, L);
+      this.drawHud();
+      if (this.timeLeft <= 0) this.endGame();
+    }
+    if (this.hud.visible && this.state === 'countdown') this.drawHud();
+
+    // リロード完了
+    if (this.gs) {
+      for (let i = 0; i < GUNS.length; i++) if (updateReload(this.gs[i], GUNS[i], this.clock) && i === this.gunIdx) this.sfx('reloaded');
+      this.drawAmmo();
+    }
+    if (this.toastUntil && this.clock > this.toastUntil) this.hideToast();
+  },
+
+  handlePlayInput: function (R, L) {
+    if (R) {
+      const g = GUNS[this.gunIdx];
+      if (this.state === 'playing' && (R.edge.trigDown || (g.auto && R.cur.trig))) this.tryShoot();
+      if (R.edge.aDown) this.cycleGun(1);
+      if (R.edge.bDown) this.cycleGun(-1);
+    }
+    if (L) {
+      const near = this.leftNearGun();
+      const s = this.gs[this.gunIdx];
+      this.reloadHint.visible = near && s.ammo < GUNS[this.gunIdx].mag && !s.pending;
+      if (near && (L.edge.trigDown || L.edge.gripDown)) this.doReload();
+      if (L.edge.bDown) this.toTitle();
+    } else this.reloadHint.visible = false;
+  },
+  leftNearGun: function () {
+    if (!this.L || !this.R) return false;
+    const a = this.L.obj.getWorldPosition(this.v1), b = this.R.obj.getWorldPosition(this.v2);
+    return isNear([a.x, a.y, a.z], [b.x, b.y, b.z], 0.28);
+  },
+  attachVisuals: function () {
+    const xr = this.renderer.xr.isPresenting, R = this.R, L = this.L;
+    if (xr) {
+      if (R) {
+        if (this.gunRoot.parent !== R.obj) { R.obj.add(this.gunRoot); this.gunRoot.position.set(0, 0, 0); this.gunRoot.rotation.set(0, 0, 0); }
+        this.gunRoot.visible = true;
+      } else this.gunRoot.visible = false;
+      if (L) { if (this.leftModel.parent !== L.obj) L.obj.add(this.leftModel); this.leftModel.visible = true; }
+      else this.leftModel.visible = false;
+    } else {
+      if (this.gunRoot.parent !== this.camObj) { this.camObj.add(this.gunRoot); this.gunRoot.position.set(0.2, -0.2, -0.4); this.gunRoot.rotation.set(0, 0, 0); }
+      this.gunRoot.visible = true; this.leftModel.visible = false;
+    }
+  },
+  updateMenu: function () {
+    const T = this.T, xr = this.renderer.xr.isPresenting;
+    let hover = null;
+    if (this.aimDot) this.aimDot.visible = false;
+    this.reloadHint.visible = false;
+    for (const c of this.ctrls) {
+      if (!c.gp || !xr) { c.ptr.visible = false; continue; }
+      const o = this.v1.setFromMatrixPosition(c.obj.matrixWorld);
+      const q = this.q1.setFromRotationMatrix(c.obj.matrixWorld);
+      const dir = this.v2.set(0, 0, -1).applyQuaternion(q);
+      this.ray.set(o, dir); this.ray.far = 10;
+      const r = this.raycastButtons(this.ray);
+      const len = r.button ? r.dist : 2.5;
+      c.ptr.visible = true; c.ptr.scale.z = len; c.ptr.position.z = -len / 2;
+      c.ptr.material.color.set(r.button ? 0xffffff : 0x66ccff);
+      if (r.button) { hover = r.button; if (c.edge.trigDown) { this.ensureAudio(); r.button.onClick(); return; } }
+    }
+    if (!xr) hover = this.pickButtonFromMouse();
+    for (const b of this.buttons) { b.hov = (b === hover); if (b.mesh.visible) this.drawBtn(b); }
+    if (this.R && this.R.edge.aDown) this.cycleGun(1);   // メニュー中も銃を持ち替えて試せる
+  },
+  updateAimDot: function () { // 照準ドット(EASY/NORMAL)
+    if (!this.aimDot) {
+      const T = this.T;
+      this.aimDot = new T.Mesh(new T.SphereGeometry(0.02, 8, 6), new T.MeshBasicMaterial({ color: 0xff3030, depthTest: false, transparent: true }));
+      this.aimDot.renderOrder = 999; this.scene3.add(this.aimDot);
+    }
+    const on = (this.state === 'playing' || this.state === 'countdown') && DIFFS[this.diffIdx].aimDot && (this.R || !this.renderer.xr.isPresenting);
+    this.aimDot.visible = !!on;
+    if (!on) return;
+    const T = this.T;
+    if (!this._aim2) this._aim2 = { origin: new T.Vector3(), quat: new T.Quaternion(), muzzle: new T.Vector3() };
+    const A = this._aim2; this.aimRay(A);
+    const dir = this.v1.set(0, 0, -1).applyQuaternion(A.quat);
+    this.ray.set(A.origin, dir); this.ray.far = 60;
+    const list = this.targets.filter((t) => !t.dying).map((t) => t.mesh).concat(this.envMeshes);
+    const hit = this.ray.intersectObjects(list, false)[0];
+    const dist = hit ? hit.distance : 30;
+    this.aimDot.position.copy(A.origin).addScaledVector(dir, Math.max(0.1, dist - 0.03));
+    this.aimDot.scale.setScalar(Math.max(1, dist * 0.5));
+  },
+  updateEffects: function (dt) {
+    // 反動
+    this.recoil = Math.max(0, this.recoil - dt * 8);
+    this.gunVis.position.z = this.recoil * 0.03; this.gunVis.rotation.x = this.recoil * 0.12;
+    if (this.flashUntil && this.clock > this.flashUntil) { this.flashes.forEach((f) => { f.visible = false; }); this.flashUntil = 0; }
+    for (const t of this.tracers) if (t.mesh.visible && this.clock > t.until) t.mesh.visible = false;
+    const camPos = this.camObj.getWorldPosition(this.v3);
+    for (const p of this.pops) {
+      if (!p.mesh.visible) continue;
+      if (this.clock > p.until) { p.mesh.visible = false; continue; }
+      const k = (this.clock - p.start) / 800;
+      p.mesh.position.y = p.base + k * 0.5; p.mesh.lookAt(camPos);
+    }
+  }
+});
+}
+</script>
 </body>
 </html>
