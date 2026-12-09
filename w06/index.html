@@ -1,238 +1,66 @@
 <!doctype html>
-<html lang="ja">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VRフライト - 搭乗体験</title>
-<script type="importmap">
-{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
-</script>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VRフライト・コックピット視点</title>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
 <style>
-html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#91c9ed;font-family:system-ui,sans-serif}
-canvas{display:block}
-#hud{position:fixed;top:12px;left:12px;z-index:4;color:white;text-shadow:0 2px 5px #17283b;font-weight:700;line-height:1.65;pointer-events:none}
-#panel{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:5;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center;width:min(94vw,650px)}
-button{border:0;border-radius:12px;padding:13px 18px;font-size:16px;font-weight:800;background:#ffc83d;color:#172238;box-shadow:0 4px 14px #10253a55;cursor:pointer;touch-action:manipulation}
-button.secondary{background:#f4f7fa}
-button:disabled{opacity:.45;cursor:default}
-#hint{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:3;color:white;text-align:center;text-shadow:0 3px 8px #14283c;background:#10243b88;padding:16px 22px;border-radius:16px;max-width:85vw;pointer-events:none}
-#hint h1{margin:0 0 8px;font-size:clamp(22px,4vw,34px)}
-#hint p{margin:5px 0}
-#crosshair{position:fixed;left:50%;top:50%;width:8px;height:8px;border:2px solid white;border-radius:50%;transform:translate(-50%,-50%);z-index:2;display:none;pointer-events:none}
-#help{position:fixed;left:12px;bottom:10px;z-index:4;color:white;background:#10243b99;border-radius:9px;padding:8px 10px;font-size:12px;max-width:80vw}
-</style>
-</head>
-<body>
-<div id="hud">状態：<span id="state">搭乗前</span><br>エンジン：<span id="engine">停止</span></div>
-<div id="hint"><h1>VR フライト体験</h1><p>駐機中の飛行機の近くからスタート</p><p>機体のドアに近づいて「搭乗する」を押そう</p></div>
-<div id="crosshair"></div>
-<div id="panel">
-<button id="board" disabled>搭乗する</button>
-<button id="engineBtn" class="secondary" disabled>エンジン始動</button>
-<button id="exitBtn" class="secondary" hidden>降機する</button>
-</div>
-<div id="help">PC：マウスで見回す（画面クリック）・WASDで移動・Eで搭乗　VR：Meta QuestのVRボタンから開始</div>
-
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#83c8f2;font-family:system-ui,sans-serif}canvas{display:block}
+#hud,#help{position:fixed;z-index:3;color:white;text-shadow:0 2px 5px #123;background:#10243b99;border-radius:10px;padding:9px 12px}
+#hud{left:12px;top:12px;font-weight:800;line-height:1.6}#help{left:12px;bottom:12px;font-size:12px;max-width:85vw}
+#actions{position:fixed;right:12px;top:12px;z-index:4}button{border:0;border-radius:10px;padding:11px 15px;background:#ffca3a;color:#182438;font-weight:800;cursor:pointer}
+</style></head><body>
+<div id="hud">速度 <span id="speed">180</span> km/h<br>高度 <span id="alt">900</span> m<br>視点：コックピット</div>
+<div id="actions"><button id="reset">飛行をリセット</button></div>
+<div id="help">W / ↑：上昇　S / ↓：下降　A / D：左右旋回　← / →：傾き　Space：加速<br>VR：右スティックで旋回・上下、トリガーで加速（HTTPS対応ブラウザが必要）</div>
 <script type="module">
 import * as THREE from 'three';
-import { VRButton } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/webxr/VRButton.js';
-
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x8bc8ef);
-scene.fog = new THREE.Fog(0x8bc8ef, 90, 520);
-const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, .1, 900);
-camera.position.set(0,1.7,17);
-const renderer = new THREE.WebGLRenderer({antialias:true});
-renderer.setPixelRatio(Math.min(devicePixelRatio,2));
-renderer.setSize(innerWidth,innerHeight);
-renderer.xr.enabled = true;
-renderer.shadowMap.enabled = true;
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-document.body.appendChild(renderer.domElement);
-document.body.appendChild(VRButton.createButton(renderer));
-
-scene.add(new THREE.HemisphereLight(0xdff3ff,0x59634a,2.0));
-const sun = new THREE.DirectionalLight(0xffffff,2.2);
-sun.position.set(-35,70,30); sun.castShadow=true; sun.shadow.mapSize.set(1024,1024); scene.add(sun);
-
-const mat=(color,roughness=.7,metalness=0)=>new THREE.MeshStandardMaterial({color,roughness,metalness});
-const white=mat(0xe8edf0,.42,.18), red=mat(0xb92725,.45,.2), dark=mat(0x202a35,.55,.15);
-const glass=new THREE.MeshStandardMaterial({color:0x294d65,roughness:.18,metalness:.35,transparent:true,opacity:.72});
-const rubber=mat(0x17191d,.9), metal=mat(0x89939b,.3,.8), runwayMat=mat(0x343a40,.95), grassMat=mat(0x527d4d,1);
-function box(parent,w,h,d,material,x,y,z,rx=0,ry=0,rz=0){
- const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),material);m.position.set(x,y,z);m.rotation.set(rx,ry,rz);m.castShadow=true;m.receiveShadow=true;parent.add(m);return m;
-}
-function cyl(parent,r1,r2,len,material,x,y,z,rx=0,ry=0,rz=0,seg=24){
- const m=new THREE.Mesh(new THREE.CylinderGeometry(r1,r2,len,seg),material);m.position.set(x,y,z);m.rotation.set(rx,ry,rz);m.castShadow=true;parent.add(m);return m;
-}
-function sphere(parent,r,material,x,y,z,sx=1,sy=1,sz=1){
- const m=new THREE.Mesh(new THREE.SphereGeometry(r,20,14),material);m.position.set(x,y,z);m.scale.set(sx,sy,sz);m.castShadow=true;parent.add(m);return m;
-}
-
-// Airfield
-box(scene,1200,.2,1200,grassMat,0,-.25,-250);
-box(scene,34,.08,850,runwayMat,0,-.12,-260);
-for(let z=140;z>-680;z-=36) box(scene,1.1,.03,17,mat(0xffffff),0,-.065,z);
-for(const x of [-17,17]) box(scene,.45,.04,850,mat(0xe6e8e7),x,-.06,-260);
-for(let i=0;i<22;i++){
- const h=12+Math.random()*25;
- const t=new THREE.Mesh(new THREE.ConeGeometry(12+Math.random()*10,h,6),mat(i%2?0x66866c:0x748e79));
- t.position.set((Math.random()-.5)*700,-.2+h/2,-350-Math.random()*600);scene.add(t);
-}
-// Terminal building, lights
-box(scene,65,12,24,mat(0xcbd3d8),-78,6,-55);
-box(scene,67,2,25,mat(0x334b5b),-78,13,-55);
-for(let x=-105;x<-50;x+=9) box(scene,.3,5,.2,glass,x,6,-42);
-for(let x=-15;x<=15;x+=10) for(const z of [-80,-150,-220,-290]) {
- cyl(scene,.13,.13,7,mat(0xffe9a6),x,.1,z);
- sphere(scene,.28,mat(0xffe9a6),x,3.7,z);
-}
-
-// Airplane centered, nose points toward -Z
-const aircraft=new THREE.Group(); aircraft.position.set(0,0,0); scene.add(aircraft);
-cyl(aircraft,1.05,1.12,13,white,0,3,0,Math.PI/2,0,0,32);
-sphere(aircraft,1.04,white,0,3,-6.45,1,1,1.25);
-cyl(aircraft,.92,.35,2.8,red,0,3,6.4,Math.PI/2,0,0,24);
-box(aircraft,19,.22,2.4,white,0,3.05,-.2);
-box(aircraft,19,.08,.28,red,0,2.91,-.2);
-box(aircraft,5,.2,2.5,white,0,3.12,5.0);
-box(aircraft,5,.1,.22,red,0,3.0,5.0);
-box(aircraft,.18,2.3,1.6,white,0,4.15,5.0);
-box(aircraft,.18,.2,1.6,red,0,5.25,5.0);
-// cockpit windows around upper front
-for(let x of [-.65,.65]){
- const w=box(aircraft,.85,.68,.12,glass,x,3.75,-5.25,-.2,0,0);
-}
-box(aircraft,1.5,.13,.2,dark,0,3.08,-5.5);
-// Cabin side windows
-for(let z=-3.5;z<4;z+=1.5){
- for(let side of [-1,1]) box(aircraft,.08,.55,.85,glass,side*1.035,3.65,z);
-}
-// Visible passenger door on left side, stairs
-const door=box(aircraft,.09,2.1,1.15,red,-1.08,3.25,3.2);
-box(aircraft,.08,1.85,.92,white,-1.14,3.25,3.2);
-const steps=new THREE.Group();scene.add(steps);
-box(steps,2.1,.18,2.8,mat(0x7c858c),-2.8,1.15,3.8);
-for(let i=0;i<5;i++) box(steps,2.2,.12,.48,mat(0x9ba4aa),-2.8,.25+i*.22,4.8-i*.48);
-for(let x of [-3.75,-1.85]) cyl(steps,.06,.06,2.6,metal,x,1.35,3.7,0,0,0,10);
-// Landing gear / wheels
-for(let x of [-5.8,5.8]){
- cyl(aircraft,.12,.12,1.4,metal,x,1.6,.6,0,0,Math.PI/2);
- cyl(aircraft,.55,.55,.3,rubber,x,1.05,.6,0,0,Math.PI/2);
-}
-cyl(aircraft,.1,.1,1.3,metal,0,1.8,5.7);
-cyl(aircraft,.38,.38,.25,rubber,0,1.25,5.7,0,0,Math.PI/2);
-// Propeller
-const prop=new THREE.Group();prop.position.set(0,3,-7.1);aircraft.add(prop);
-cyl(prop,.22,.22,.35,metal,0,0,0,Math.PI/2);
-box(prop,.16,3.3,.12,dark,0,0,0);
-box(prop,3.3,.16,.12,dark,0,0,0);
-
-// Cockpit interior placed at aircraft front. A separate cockpit group is visible from seated camera.
-const cockpit=new THREE.Group(); aircraft.add(cockpit);
-box(cockpit,5.8,.18,3.5,dark,0,1.25,-3.1);
-box(cockpit,5.8,.2,.35,red,0,2.35,-4.75);
-box(cockpit,5.8,.18,.35,dark,0,2.35,-1.3);
-box(cockpit,5.8,2.3,.12,mat(0x313c45),0,2.4,-1.35);
-for(let i=0;i<6;i++){
- const x=-2.35+i*.94;
- box(cockpit,.76,.72,.14,mat(0x151e26),x,2.05,-1.22);
- sphere(cockpit,.22,mat(0x182a32),x,2.05,-1.08,1,1,.22);
- cyl(cockpit,.025,.025,.04,mat(0xeeeecc),x,2.05,-.99,Math.PI/2);
-}
-box(cockpit,1.5,.2,1.25,mat(0x4b5359),-1.4,.72,-2.1);
-box(cockpit,1.35,.18,1.25,mat(0x343c43),-1.4,.25,-2.1);
-cyl(cockpit,.07,.07,.8,metal,-1.4,1.15,-2.15);
-cyl(cockpit,.35,.35,.12,dark,-1.4,1.58,-2.15,Math.PI/2);
-box(cockpit,.8,.12,.6,mat(0x454e56),1.4,.72,-2.1);
-cyl(cockpit,.07,.07,.65,metal,1.4,1.12,-2.1);
-sphere(cockpit,.15,red,1.4,1.48,-2.1);
-box(cockpit,6,.15,5,mat(0x4b555c),0,-.05,-2.5);
-
-// Camera / state
-let mode='outside', engineOn=false, transitioning=false, transitionStart=0;
-let yaw=0,pitch=0,keys={};
-const outsidePos=new THREE.Vector3(0,1.7,17);
-const cockpitPos=new THREE.Vector3(0,2.55,-2.1); // local to aircraft
-camera.position.copy(outsidePos);
-function updateButtons(){
- document.getElementById('board').disabled=mode!=='outside'||camera.position.distanceTo(new THREE.Vector3(-2.8,2.2,4.2))>8;
- document.getElementById('engineBtn').disabled=mode!=='cockpit'||engineOn;
- document.getElementById('exitBtn').hidden=mode!=='cockpit';
- document.getElementById('state').textContent=mode==='outside'?'搭乗前':mode==='cockpit'?'コックピット':'移動中';
- document.getElementById('engine').textContent=engineOn?'運転中':'停止';
-}
-function board(){
- if(mode!=='outside')return;
- mode='cockpit'; transitioning=true; transitionStart=performance.now();
- document.getElementById('hint').style.display='none';
- document.getElementById('crosshair').style.display='none';
- document.getElementById('board').disabled=true;
- updateButtons();
-}
-function disembark(){
- if(mode!=='cockpit')return;
- mode='outside'; engineOn=false; transitioning=true; transitionStart=performance.now();
- updateButtons();
-}
-document.getElementById('board').onclick=board;
-document.getElementById('engineBtn').onclick=()=>{
- if(mode==='cockpit'){engineOn=true;prop.userData.running=true;updateButtons();document.getElementById('engineBtn').textContent='エンジン始動済み';}
-};
-document.getElementById('exitBtn').onclick=disembark;
-
-renderer.domElement.addEventListener('click',()=>{
- if(!renderer.xr.isPresenting && mode==='outside') renderer.domElement.requestPointerLock?.();
-});
-document.addEventListener('mousemove',e=>{
- if(document.pointerLockElement===renderer.domElement && mode==='outside'){
-  yaw-=e.movementX*.0025; pitch-=e.movementY*.002; pitch=THREE.MathUtils.clamp(pitch,-1.1,1.1);
- }
-});
-addEventListener('keydown',e=>{
- keys[e.key.toLowerCase()]=true;
- if(e.key.toLowerCase()==='e' && mode==='outside')board();
-});
-addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
-
+import {VRButton} from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/webxr/VRButton.js';
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x83c8f2);scene.fog=new THREE.Fog(0x83c8f2,350,1800);
+const camera=new THREE.PerspectiveCamera(78,innerWidth/innerHeight,.1,3500);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);renderer.xr.enabled=true;document.body.appendChild(renderer.domElement);document.body.appendChild(VRButton.createButton(renderer));
+scene.add(new THREE.HemisphereLight(0xe4f7ff,0x637456,2));const sun=new THREE.DirectionalLight(0xffffff,2);sun.position.set(-100,180,60);scene.add(sun);
+const M=(c,r=.65,m=0)=>new THREE.MeshStandardMaterial({color:c,roughness:r,metalness:m});
+function box(p,w,h,d,ma,x,y,z,rx=0,ry=0,rz=0){let o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),ma);o.position.set(x,y,z);o.rotation.set(rx,ry,rz);o.castShadow=true;p.add(o);return o}
+function cyl(p,r,l,ma,x,y,z,rx=0){let o=new THREE.Mesh(new THREE.CylinderGeometry(r,r,l,24),ma);o.position.set(x,y,z);o.rotation.x=rx;p.add(o);return o}
+const cockpit=new THREE.Group();scene.add(cockpit);
+const panel=M(0x303b45,.5,.2), dark=M(0x1b252e,.45,.2), silver=M(0xaab5bb,.3,.8), glass=new THREE.MeshBasicMaterial({color:0x9dd9f5,transparent:true,opacity:.08,side:THREE.DoubleSide});
+// Instrument panel is ahead of the seated pilot
+box(cockpit,7,.28,.65,panel,0,-.85,-2.6);box(cockpit,7,.16,.18,dark,0,-.65,-2.95);
+for(let i=0;i<7;i++){let x=-2.7+i*.9;cyl(cockpit,.28,.1,dark,x,-.55,-2.62,Math.PI/2);cyl(cockpit,.22,.1,M(0xdbe5e7,.3),x,-.55,-2.54,Math.PI/2);cyl(cockpit,.014,.035,M(0xc52e29),x,-.55,-2.46,Math.PI/2)}
+// windshield frame, side window frames, glare shield
+box(cockpit,7,.15,.18,dark,0,2.35,-4.05);box(cockpit,7,.14,.18,dark,0,-.02,-4.05);
+for(let x of [-3.5,3.5])box(cockpit,.14,2.5,.18,dark,x,1.15,-4.05,.12);
+const wind=new THREE.Mesh(new THREE.PlaneGeometry(6.8,2.3),glass);wind.position.set(0,1.15,-4.06);cockpit.add(wind);
+box(cockpit,7,.15,.3,dark,0,-1.3,-.45);
+for(let x of [-3.35,3.35])box(cockpit,.15,1.5,5,panel,x,.15,-1.4);
+// Yoke / control column
+const yoke=new THREE.Group();yoke.position.set(0,-1.05,-1.55);cockpit.add(yoke);
+cyl(yoke,.065,.75,silver,0,.28,0,Math.PI/2);box(yoke,1.1,.13,.13,dark,0,.67,0);
+for(let x of [-.52,.52])cyl(yoke,.09,.28,dark,x,.67,0,Math.PI/2);
+// throttle quadrant
+box(cockpit,.75,.18,.75,panel,2,-1.05,-1.6);cyl(cockpit,.055,.6,silver,2,-.7,-1.6);let throttle=box(cockpit,.23,.22,.23,M(0xb42e27),2,-.35,-1.6);
+// seat and lower console
+box(cockpit,1.8,.3,1.3,M(0x3a2925),0,-2,.2);box(cockpit,1.7,1.4,.25,M(0x383f45),0,-1.25,.75);
+// Terrain tiles and hills slide backwards beneath the aircraft
+const tiles=[];const grass=M(0x578d53,1),field=M(0x709f5e,1);
+for(let i=0;i<10;i++){let g=new THREE.Group();g.position.z=-i*230;scene.add(g);
+let ground=new THREE.Mesh(new THREE.PlaneGeometry(1000,250),grass);ground.rotation.x=-Math.PI/2;ground.position.y=-90;g.add(ground);
+for(let j=0;j<13;j++){let x=(Math.random()-.5)*850,z=-Math.random()*240;let f=new THREE.Mesh(new THREE.CircleGeometry(12+Math.random()*28,7),field);f.rotation.x=-Math.PI/2;f.position.set(x,-89.8,z);g.add(f)}
+for(let j=0;j<8;j++){let h=30+Math.random()*75;let hill=new THREE.Mesh(new THREE.ConeGeometry(25+Math.random()*35,h,6),M(0x668b77));hill.position.set((Math.random()-.5)*900,-90+h/2,-Math.random()*240);g.add(hill)}
+tiles.push(g)}
+const clouds=[];for(let i=0;i<45;i++){let g=new THREE.Group();for(let j=0;j<5;j++){let c=new THREE.Mesh(new THREE.SphereGeometry(9+Math.random()*9,12,10),M(0xffffff));c.position.set((j-2)*12,Math.random()*5,Math.random()*8);g.add(c)}g.position.set((Math.random()-.5)*700,45+Math.random()*160,-Math.random()*2200);scene.add(g);clouds.push(g)}
+// Keep the cockpit fixed around the camera: the world motion creates the airborne sensation.
+cockpit.add(camera);camera.position.set(0,0,0);camera.rotation.order='YXZ';
+let speed=180,alt=900,yaw=0,pitch=0,roll=0;const keys={};
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.code==='Space')e.preventDefault()});addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+document.getElementById('reset').onclick=()=>{speed=180;alt=900;yaw=pitch=roll=0;tiles.forEach((t,i)=>t.position.z=-i*230)};
 const clock=new THREE.Clock();
-function animate(){
- const dt=Math.min(clock.getDelta(),.05);
- if(mode==='outside'&&!transitioning){
-  const forward=new THREE.Vector3(Math.sin(yaw),0,-Math.cos(yaw));
-  const right=new THREE.Vector3(Math.cos(yaw),0,Math.sin(yaw));
-  if(keys.w)camera.position.addScaledVector(forward,5*dt);
-  if(keys.s)camera.position.addScaledVector(forward,-5*dt);
-  if(keys.a)camera.position.addScaledVector(right,-5*dt);
-  if(keys.d)camera.position.addScaledVector(right,5*dt);
-  camera.position.y=THREE.MathUtils.clamp(camera.position.y+(keys[' ' ]?3:0),1.5,8);
-  camera.rotation.order='YXZ';camera.rotation.set(pitch,yaw,0);
-  const doorWorld=new THREE.Vector3(-2.8,2.2,4.2);
-  document.getElementById('board').disabled=camera.position.distanceTo(doorWorld)>8;
-  document.getElementById('hint').style.display=camera.position.distanceTo(doorWorld)<8?'none':'block';
- }else if(mode==='cockpit'&&!transitioning){
-  camera.position.copy(aircraft.localToWorld(cockpitPos.clone()));
-  camera.quaternion.copy(aircraft.quaternion);
-  // Subtle idle vibration when engine is running
-  if(engineOn){camera.position.y+=Math.sin(performance.now()*.025)*.008;prop.rotation.z+=dt*55;}
- }
- if(transitioning){
-  const t=THREE.MathUtils.clamp((performance.now()-transitionStart)/1100,0,1);
-  const ease=t*t*(3-2*t);
-  if(mode==='cockpit'){
-   const target=aircraft.localToWorld(cockpitPos.clone());
-   camera.position.lerpVectors(outsidePos,target,ease);
-   camera.quaternion.slerpQuaternions(new THREE.Quaternion(),aircraft.quaternion,ease);
-  }else{
-   camera.position.lerpVectors(aircraft.localToWorld(cockpitPos.clone()),outsidePos,ease);
-  }
-  if(t>=1){transitioning=false;if(mode==='outside'){camera.position.copy(outsidePos);document.getElementById('hint').style.display='block';}}
- }
- updateButtons();
- renderer.render(scene,camera);
-}
-renderer.setAnimationLoop(animate);
-addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
-</script>
-</body>
-</html>
+renderer.setAnimationLoop(()=>{let dt=Math.min(clock.getDelta(),.05);let turn=(keys.a?1:0)-(keys.d?1:0),climb=(keys.w||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0),bank=(keys.arrowleft?1:0)-(keys.arrowright?1:0),boost=keys[' ']?1:0;
+if(renderer.xr.isPresenting){for(const src of renderer.xr.getSession()?.inputSources||[]){let gp=src.gamepad;if(!gp)continue;let ax=gp.axes||[];if(Math.abs(ax[2]||0)>.12)turn=-(ax[2]||0);if(Math.abs(ax[3]||0)>.12)climb=-(ax[3]||0);if(gp.buttons?.[0]?.pressed)boost=1}}
+speed=THREE.MathUtils.clamp(speed+(boost?50:-2)*dt,120,430);yaw+=turn*.48*dt;pitch=THREE.MathUtils.clamp(pitch+climb*.3*dt,-.42,.42);roll=THREE.MathUtils.damp(roll,-turn*.5+bank*.32,4,dt);
+cockpit.rotation.order='YXZ';cockpit.rotation.set(pitch,yaw,roll);alt=THREE.MathUtils.clamp(alt+climb*speed*.35*dt,250,4500);
+let travel=speed/3.6*dt;for(let t of tiles){t.position.z+=travel;t.position.x-=Math.sin(yaw)*travel*.35;if(t.position.z>120){t.position.z-=2300;t.position.x=(Math.random()-.5)*120}}
+for(let c of clouds){c.position.z+=travel*.7;c.position.x-=Math.sin(yaw)*travel*.2;if(c.position.z>100){c.position.z=-2300-Math.random()*500;c.position.x=(Math.random()-.5)*800}}
+yoke.rotation.z=THREE.MathUtils.damp(yoke.rotation.z,-turn*.35,5,dt);yoke.rotation.x=THREE.MathUtils.damp(yoke.rotation.x,climb*.2,5,dt);throttle.position.y=-.35+boost*.22;
+document.getElementById('speed').textContent=Math.round(speed);document.getElementById('alt').textContent=Math.round(alt);renderer.render(scene,camera)});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+</script></body></html>
