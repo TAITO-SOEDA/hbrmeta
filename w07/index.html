@@ -1,97 +1,1255 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
-<title>ARENA WARRIORS VR</title>
-<script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
-<style>
-*{box-sizing:border-box}body{margin:0;font-family:system-ui;background:#111;color:#fff;overflow:hidden}
-#hud{position:fixed;z-index:5;top:12px;left:12px;background:#101a1add;padding:12px 15px;border-left:3px solid #d9b45b;line-height:1.65;min-width:165px;text-shadow:0 1px 3px #000}
-#hud b{color:#e5c575}#message{font-size:13px;color:#e5c575}#crosshair{position:fixed;z-index:4;left:50%;top:50%;transform:translate(-50%,-50%);color:#f3d88c;font-size:22px;pointer-events:none;display:none}
-#menu{position:fixed;z-index:10;inset:0;background:#080e0edb;display:grid;place-items:center}#panel{background:#202c2c;padding:22px;width:min(440px,90%);border:1px solid #a58b50;text-align:center;box-shadow:0 10px 40px #0008}button{padding:12px 16px;margin:5px;background:#d9b45b;border:0;border-radius:5px;font-weight:bold;color:#161616;cursor:pointer}button:active{transform:scale(.97)}#selected{color:#e5c575}small{color:#bbb;line-height:1.5;display:block}
-</style></head><body>
-<div id="hud"><b>ARENA WARRIORS VR</b><br>武器：<span id="weaponName">剣</span><br>体力：<span id="health">100</span><br>撃破数：<span id="kills">0</span><br>スコア：<span id="score">0</span><br>ウェーブ：<span id="wave">1</span><br><span id="message">武器を選んで戦おう！</span></div>
-<div id="crosshair">＋</div>
-<div id="menu"><div id="panel"><h2 id="title">ARENA WARRIORS VR</h2><p>武器を選んで戦闘開始！</p><button onclick="chooseWeapon('sword')">剣</button><button onclick="chooseWeapon('axe')">斧</button><button onclick="chooseWeapon('spear')">槍</button><p id="selected">選択中：剣</p><button onclick="startGame()">戦闘開始</button><p><small>Quest 3：左スティックで移動、右手コントローラーで武器を振って攻撃。<br>PC：WASDで移動、Spaceキーまたは画面タップで攻撃。<br>VRボタンからヘッドセットモードに入れます。</small></p></div></div>
-<a-scene background="color:#343d42" renderer="antialias:true;colorManagement:true" webxr="optionalFeatures: local-floor, bounded-floor" vr-mode-ui="enabled:true">
-<a-sky color="#303a40"></a-sky>
-<a-cylinder position="0 -.15 0" radius="12" height=".3" color="#77716a"></a-cylinder>
-<a-cylinder position="0 2 -7" radius="9" height="4" open-ended="true" color="#66594d" side="double"></a-cylinder>
-<a-cylinder position="0 2 -7" radius="9.1" height="4" open-ended="true" color="#66594d" side="back"></a-cylinder>
-<a-cylinder position="-7 2 -7" radius=".4" height="4" color="#b5a28b"></a><a-cylinder position="7 2 -7" radius=".4" height="4" color="#b5a28b"></a><a-cylinder position="0 2 -11" radius=".4" height="4" color="#b5a28b"></a>
-<a-light type="ambient" intensity=".8"></a-light><a-light type="directional" intensity="1.2" position="-3 8 4"></a-light><a-light type="point" intensity="1.1" color="#e8a65a" position="0 4 -4"></a-light>
-<a-entity id="enemies"></a-entity><a-entity id="player"><a-camera id="camera" position="0 1.65 0" look-controls><a-entity id="desktopWeapon" position=".32 -.28 -.55" weapon-model="type: sword"></a-entity></a-camera><a-entity id="rightHand" tracked-controls="hand:right" weapon-model="type: sword" weapon-rig></a-entity></a-entity>
-</a-scene>
-<script>
-let weapon='sword',active=false,kills=0,score=0,wave=1,health=100,enemies=[],previousTip=null,swingCooldown=new WeakMap(),spawnTimer=null;
-const keys={};
-window.addEventListener('keydown',e=>{keys[e.code]=true;});
-window.addEventListener('keyup',e=>{keys[e.code]=false;});
-const $=id=>document.getElementById(id), scene=document.querySelector('a-scene');
-const weaponNames={sword:'剣',axe:'斧',spear:'槍'};
-function chooseWeapon(type){weapon=type;$('selected').textContent='選択中：'+weaponNames[type];$('weaponName').textContent=weaponNames[type];document.querySelectorAll('[weapon-model]').forEach(e=>e.setAttribute('weapon-model','type',type));}
-AFRAME.registerComponent('weapon-model',{schema:{type:{default:'sword'}},init(){this.updateModel()},update(old){if(old.type!==this.data.type)this.updateModel()},updateModel(){this.el.innerHTML='';const add=(tag,attrs)=>{let e=document.createElement(tag);Object.entries(attrs).forEach(([k,v])=>e.setAttribute(k,v));this.el.appendChild(e);return e};let t=this.data.type;add('a-cylinder',{position:'0 0 -.08',rotation:'90 0 0',radius:t==='spear'?'.035':'.045',height:t==='spear'?'1.05':'.32',color:'#68452a'});
-if(t==='sword'){add('a-box',{class:'weapon-blade',position:'0 0 -.48',width:'.065',height:'.025',depth:'.8',color:'#dce5e8',material:'metalness:.8;roughness:.25'});add('a-box',{position:'0 0 -.12',width:'.3',height:'.07',depth:'.07',color:'#c69b4c'});}
-if(t==='axe'){add('a-box',{position:'0 0 -.75',width:'.42',height:'.22',depth:'.08',color:'#bdc8ca',material:'metalness:.8;roughness:.3'});add('a-box',{position:'-.17 0 -.75',width:'.1',height:'.32',depth:'.09',color:'#aeb9bb'});}
-if(t==='spear'){add('a-cone',{position:'0 0 -.95',radiusBottom:'.09',radiusTop:0,height:'.3',rotation:'-90 0 0',color:'#d5dfe1'});}
-add('a-sphere',{class:'weapon-tip',position:'0 0 -1.05',radius:'.055',visible:'false'});}});
-function spawnEnemy(x,z){const root=document.createElement('a-entity');root.classList.add('enemy');root.setAttribute('position',`${x} 0 ${z}`);root.dataset.hp='3';root.dataset.dead='false';root.dataset.attackAt='0';
-const body=document.createElement('a-box');body.setAttribute('position','0 1.05 0');body.setAttribute('width','.65');body.setAttribute('height','1.05');body.setAttribute('depth','.4');body.setAttribute('color','#853b37');root.appendChild(body);
-const head=document.createElement('a-sphere');head.setAttribute('position','0 1.85 0');head.setAttribute('radius','.27');head.setAttribute('color','#b58a6c');root.appendChild(head);
-const horn1=document.createElement('a-cone');horn1.setAttribute('position','-.17 2.13 0');horn1.setAttribute('radius-bottom','.075');horn1.setAttribute('radius-top','0');horn1.setAttribute('height','.28');horn1.setAttribute('rotation','0 0 -18');horn1.setAttribute('color','#d7c18a');root.appendChild(horn1);
-const horn2=horn1.cloneNode();horn2.setAttribute('position','.17 2.13 0');horn2.setAttribute('rotation','0 0 18');root.appendChild(horn2);
-const legs=document.createElement('a-box');legs.setAttribute('position','0 .32 0');legs.setAttribute('width','.48');legs.setAttribute('height','.5');legs.setAttribute('depth','.35');legs.setAttribute('color','#343b43');root.appendChild(legs);$('enemies').appendChild(root);enemies.push(root);}
-function spawnWave(){if(!active)return;let count=Math.min(4+wave,12);for(let i=0;i<count;i++){let angle=(i/count)*Math.PI*2;let radius=5.5+Math.random()*1.5;spawnEnemy(Math.sin(angle)*radius,Math.cos(angle)*radius-1);} $('wave').textContent=wave;$('message').textContent='敵が現れた！';}
-function findEnemyFromMesh(obj){let el=obj.el;while(el&&!el.classList?.contains('enemy'))el=el.parentEl;return el;}
-function damageEnemy(enemy){if(!active||!enemy||enemy.dataset.dead==='true')return;let now=performance.now(),last=swingCooldown.get(enemy)||0;if(now-last<350)return;swingCooldown.set(enemy,now);enemy.dataset.hp=Number(enemy.dataset.hp)-1;let body=enemy.children[0];body.setAttribute('color','#d65b48');setTimeout(()=>{if(enemy.dataset.dead!=='true')body.setAttribute('color','#853b37')},120);
-if(Number(enemy.dataset.hp)<=0){enemy.dataset.dead='true';enemy.setAttribute('animation__fall','property:rotation;to:70 0 0;dur:400');kills++;score+=100;$('kills').textContent=kills;$('score').textContent=score;$('message').textContent='敵を倒した！ +100';setTimeout(()=>{enemy.remove();enemies=enemies.filter(e=>e!==enemy);if(active&&enemies.length===0){wave++;setTimeout(spawnWave,1200)}},500);}else $('message').textContent='命中！ 残りHP：'+enemy.dataset.hp;}
-// 左スティック（Quest 3）とWASDでプレイヤーの位置を動かす
-function updatePlayerMovement(dt){
- if(!active)return;
- let moveX=0,moveY=0;
- // PC / 通常ブラウザ用キーボード
- if(keys.KeyA||keys.ArrowLeft)moveX-=1;
- if(keys.KeyD||keys.ArrowRight)moveX+=1;
- if(keys.KeyW||keys.ArrowUp)moveY-=1;
- if(keys.KeyS||keys.ArrowDown)moveY+=1;
- // WebXRの左手コントローラーのスティック
- if(scene.is('vr-mode')&&scene.renderer&&scene.renderer.xr){
-   const session=scene.renderer.xr.getSession();
-   if(session){
-     for(const source of session.inputSources){
-       if(source.handedness!=='left'||!source.gamepad)continue;
-       const axes=source.gamepad.axes;
-       // Questの多くのコントローラーでは左スティックがaxes[2],[3]
-       let sx=axes.length>=4?axes[2]:axes[0];
-       let sy=axes.length>=4?axes[3]:axes[1];
-       if(Number.isFinite(sx)&&Number.isFinite(sy)){
-         const deadzone=.18;
-         moveX=Math.abs(sx)>deadzone?sx:0;
-         moveY=Math.abs(sy)>deadzone?sy:0;
-       }
-       break;
-     }
-   }
- }
- const length=Math.hypot(moveX,moveY);
- if(length<.01)return;
- if(length>1){moveX/=length;moveY/=length;}
- const camera=$('camera').object3D;
- const forward=new THREE.Vector3();camera.getWorldDirection(forward);forward.y=0;
- if(forward.lengthSq()<.001)return;
- forward.normalize();
- const right=new THREE.Vector3(-forward.z,0,forward.x);
- const speed=3.2;
- const rig=$('player').object3D;
- rig.position.addScaledVector(right,moveX*speed*dt);
- rig.position.addScaledVector(forward,-moveY*speed*dt);
-}
-function updateEnemyMotion(dt){if(!active)return;const cam=$('camera').object3D;let playerPos=new THREE.Vector3();cam.getWorldPosition(playerPos);enemies.forEach(e=>{if(e.dataset.dead==='true')return;let p=e.object3D.position;let dx=playerPos.x-p.x,dz=playerPos.z-p.z,dist=Math.hypot(dx,dz);if(dist>1.65){let step=Math.min(dt*.65,dist-1.5);p.x+=dx/dist*step;p.z+=dz/dist*step;e.object3D.lookAt(playerPos.x,p.y,playerPos.z);}else{let now=performance.now();if(now-Number(e.dataset.attackAt)>1400){e.dataset.attackAt=now;health=Math.max(0,health-5);$('health').textContent=health;$('message').textContent='敵の攻撃！ -5 HP';if(health<=0)gameOver();}}});}
-AFRAME.registerComponent('arena-loop',{tick(t,dt){const step=Math.min(dt/1000,.05);updatePlayerMovement(step);updateEnemyMotion(step);}});scene.setAttribute('arena-loop','');
-AFRAME.registerComponent('weapon-rig',{tick(t,dt){if(!active||!scene.is('vr-mode'))return;let tip=this.el.querySelector('.weapon-tip');if(!tip)return;let current=new THREE.Vector3();tip.object3D.getWorldPosition(current);if(previousTip&&dt>0&&dt<100){let distance=current.distanceTo(previousTip),speed=distance/(dt/1000);if(speed>1.15&&distance>.06){let dir=current.clone().sub(previousTip).normalize(),ray=new THREE.Raycaster(previousTip.clone(),dir,0,distance+.25),meshes=[];enemies.forEach(e=>{if(e.dataset.dead==='true')return;e.object3D.traverse(o=>{if(o.isMesh)meshes.push(o)});});let hits=ray.intersectObjects(meshes,false);if(hits.length){let enemy=findEnemyFromMesh(hits[0].object);if(enemy)damageEnemy(enemy);}}}previousTip=current.clone();}});
-function desktopAttack(){if(!active||scene.is('vr-mode'))return;let cam=$('camera').object3D,origin=new THREE.Vector3(),direction=new THREE.Vector3(0,0,-1),q=new THREE.Quaternion();cam.getWorldPosition(origin);cam.getWorldQuaternion(q);direction.applyQuaternion(q);let ray=new THREE.Raycaster(origin,direction,0,7),meshes=[];enemies.forEach(e=>{if(e.dataset.dead!=='true')e.object3D.traverse(o=>{if(o.isMesh)meshes.push(o)});});let hit=ray.intersectObjects(meshes,false)[0];if(hit){let enemy=findEnemyFromMesh(hit.object);if(enemy)damageEnemy(enemy);}else $('message').textContent='空振り！';}
-window.addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();desktopAttack();}});scene.addEventListener('click',()=>desktopAttack());
-function startGame(){active=true;kills=0;score=0;wave=1;health=100;previousTip=null;$('player').object3D.position.set(0,0,0);swingCooldown=new WeakMap();enemies.forEach(e=>e.remove());enemies=[];$('kills').textContent='0';$('score').textContent='0';$('health').textContent='100';$('menu').style.display='none';$('crosshair').style.display='block';spawnWave();}
-function gameOver(){active=false;$('message').textContent='ゲームオーバー';$('title').textContent='GAME OVER';$('panel').querySelector('p').textContent=`スコア ${score} / 撃破 ${kills}`;$('menu').style.display='grid';$('crosshair').style.display='none';}
-scene.addEventListener('enter-vr',()=>{$('desktopWeapon').setAttribute('visible',false);previousTip=null;});scene.addEventListener('exit-vr',()=>{$('desktopWeapon').setAttribute('visible',true);previousTip=null;});
-</script></body></html>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEON SLASH 360 - Meta Quest WebXR</title>
+  <!-- A-Frame 1.8.0 安定版（バージョン固定） -->
+  <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+  <style>
+    body {
+      margin: 0;
+      background-color: #05070f;
+      color: #e0f7ff;
+      font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
+      overflow: hidden;
+    }
+    #pc-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at center, #0d152e 0%, #05070f 100%);
+      z-index: 9999;
+      text-align: center;
+      padding: 24px;
+      pointer-events: none;
+    }
+    #pc-overlay h1 {
+      font-size: 2rem;
+      color: #00f3ff;
+      text-shadow: 0 0 12px rgba(0, 243, 255, 0.7);
+      margin: 0 0 12px;
+    }
+    #pc-overlay p {
+      max-width: 560px;
+      line-height: 1.6;
+      color: #cfe8ff;
+      margin: 6px 0;
+    }
+    .badge {
+      display: inline-block;
+      margin-top: 14px;
+      padding: 8px 16px;
+      border: 1px solid #00f3ff;
+      border-radius: 6px;
+      color: #00f3ff;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <!-- 非VRブラウザ表示時の案内 -->
+  <div id="pc-overlay">
+    <h1>NEON SLASH 360</h1>
+    <p>Meta Quest 3 ブラウザ専用のネオン剣撃アクションWebXRゲームです。</p>
+    <p>右下の <strong>VR</strong> ボタンを押してヘッドセットに入ってください。</p>
+    <div class="badge">※ 周りを確認して、ガーディアン（境界）を設定してください</div>
+  </div>
+
+  <a-scene
+    webxr="optionalFeatures: local-floor, bounded-floor"
+    renderer="antialias: false; foveationLevel: 1; highRefreshRate: true; colorManagement: true"
+    background="color: #04060e"
+    fog="type: exponential; color: #04060e; density: 0.035"
+    game-manager
+  >
+    <!-- 共有マテリアル・アセット -->
+    <a-assets>
+      <canvas id="grid-tex" width="512" height="512"></canvas>
+      <canvas id="ui-panel-tex" width="1024" height="512"></canvas>
+      <canvas id="hud-tex" width="1024" height="256"></canvas>
+      <canvas id="toast-tex" width="1024" height="256"></canvas>
+    </a-assets>
+
+    <!-- ライティング（動的ライトは ambient + directional 1つのみ・リアルタイムシャドウなし） -->
+    <a-entity light="type: ambient; color: #5b7cfa; intensity: 0.85"></a-entity>
+    <a-entity light="type: directional; color: #00f3ff; intensity: 0.9" position="2 5 3"></a-entity>
+
+    <!-- ネオン・サイバー空間環境（プリミティブのみ） -->
+    <a-entity id="environment">
+      <!-- 床プラットフォーム -->
+      <a-cylinder position="0 -0.05 0" radius="10" height="0.1" segments-radial="32"
+        material="color: #080d1e; roughness: 0.4; metalness: 0.6"></a-cylinder>
+      <!-- 足元の安全サークル（直径1.6m） -->
+      <a-ring position="0 0.005 0" rotation="-90 0 0" radius-inner="0.78" radius-outer="0.82" segments-theta="48"
+        material="color: #00f3ff; emissive: #00f3ff; emissiveIntensity: 0.9; shader: flat"></a-ring>
+      <a-ring position="0 0.005 0" rotation="-90 0 0" radius-inner="2.48" radius-outer="2.52" segments-theta="48"
+        material="color: #7b2cbf; emissive: #7b2cbf; emissiveIntensity: 0.6; shader: flat"></a-ring>
+
+      <!-- 遠景ネオンピラー（8本） -->
+      <a-box position="0 4 -9.5" width="0.25" height="8" depth="0.25" material="color: #00f3ff; emissive: #00f3ff; emissiveIntensity: 0.7; shader: flat"></a-box>
+      <a-box position="6.7 4 -6.7" width="0.25" height="8" depth="0.25" material="color: #ff007f; emissive: #ff007f; emissiveIntensity: 0.7; shader: flat"></a-box>
+      <a-box position="9.5 4 0" width="0.25" height="8" depth="0.25" material="color: #00f3ff; emissive: #00f3ff; emissiveIntensity: 0.7; shader: flat"></a-box>
+      <a-box position="6.7 4 6.7" width="0.25" height="8" depth="0.25" material="color: #ff007f; emissive: #ff007f; emissiveIntensity: 0.7; shader: flat"></a-box>
+      <a-box position="0 4 9.5" width="0.25" height="8" depth="0.25" material="color: #00f3ff; emissive: #00f3ff; emissiveIntensity: 0.7; shader: flat"></a-box>
+      <a-box position="-6.7 4 6.7" width="0.25" height="8" depth="0.25" material="color: #ff007f; emissive: #ff007f; emissiveIntensity: 0.7; shader: flat"></a-box>
+      <a-box position="-9.5 4 0" width="0.25" height="8" depth="0.25" material="color: #00f3ff; emissive: #00f3ff; emissiveIntensity: 0.7; shader: flat"></a-box>
+      <a-box position="-6.7 4 -6.7" width="0.25" height="8" depth="0.25" material="color: #ff007f; emissive: #ff007f; emissiveIntensity: 0.7; shader: flat"></a-box>
+
+      <!-- 上空のネオンリング -->
+      <a-torus position="0 6.5 0" rotation="90 0 0" radius="8.5" radius-tubular="0.04" segments-radial="8" segments-tubular="48"
+        material="color: #00f3ff; emissive: #00f3ff; emissiveIntensity: 0.5; shader: flat"></a-torus>
+    </a-entity>
+
+    <!-- プレイヤーリグ（床基準、yは座り/立ち補正用） -->
+    <a-entity id="rig" position="0 0 0">
+      <a-camera id="player-camera" position="0 1.6 0" look-controls="enabled: true" wasd-controls="enabled: false"></a-camera>
+
+      <!-- 左手コントローラー + ネオンブレード -->
+      <a-entity
+        id="left-hand"
+        oculus-touch-controls="hand: left; model: false"
+        laser-controls="hand: left"
+        raycaster="objects: .clickable; far: 6; lineColor: #00f3ff; lineOpacity: 0.65"
+        sword-controller="hand: left; color: #00f3ff"
+      >
+        <!-- グリップ -->
+        <a-cylinder position="0 0 0.03" rotation="90 0 0" radius="0.018" height="0.14"
+          material="color: #1b2238; metalness: 0.8; roughness: 0.3"></a-cylinder>
+        <!-- ツバ -->
+        <a-box position="0 0 -0.045" width="0.08" height="0.02" depth="0.02"
+          material="color: #00f3ff; emissive: #00f3ff; emissiveIntensity: 0.9"></a-box>
+        <!-- 刀身（長さ0.78m） -->
+        <a-box class="blade-mesh" position="0 0 -0.44" width="0.024" height="0.012" depth="0.78"
+          material="color: #e0ffff; emissive: #00f3ff; emissiveIntensity: 1.0; shader: flat"></a-box>
+      </a-entity>
+
+      <!-- 右手コントローラー + ネオンブレード -->
+      <a-entity
+        id="right-hand"
+        oculus-touch-controls="hand: right; model: false"
+        laser-controls="hand: right"
+        raycaster="objects: .clickable; far: 6; lineColor: #ff2a85; lineOpacity: 0.65"
+        sword-controller="hand: right; color: #ff2a85"
+      >
+        <!-- グリップ -->
+        <a-cylinder position="0 0 0.03" rotation="90 0 0" radius="0.018" height="0.14"
+          material="color: #1b2238; metalness: 0.8; roughness: 0.3"></a-cylinder>
+        <!-- ツバ -->
+        <a-box position="0 0 -0.045" width="0.08" height="0.02" depth="0.02"
+          material="color: #ff2a85; emissive: #ff2a85; emissiveIntensity: 0.9"></a-box>
+        <!-- 刀身（長さ0.78m） -->
+        <a-box class="blade-mesh" position="0 0 -0.44" width="0.024" height="0.012" depth="0.78"
+          material="color: #ffe6f2; emissive: #ff2a85; emissiveIntensity: 1.0; shader: flat"></a-box>
+      </a-entity>
+    </a-entity>
+
+    <!-- 空間UIパネル（距離2.2m・文字高さ5cm以上相当） -->
+    <a-entity id="main-ui-group" position="0 1.45 -2.2">
+      <!-- メイン情報ボード -->
+      <a-plane id="main-board" width="2.4" height="1.2" position="0 0.35 0"
+        material="shader: flat; transparent: true; opacity: 0.96"></a-plane>
+
+      <!-- スタート / リトライ ボタン -->
+      <a-entity id="btn-start" class="clickable vr-btn" position="0 -0.42 0.04" vr-button="action: start; label: ゲームスタート">
+        <a-box width="1.15" height="0.26" depth="0.06" material="color: #003847; emissive: #00f3ff; emissiveIntensity: 0.35"></a-box>
+        <a-plane width="1.1" height="0.22" position="0 0 0.032" material="shader: flat; transparent: true"></a-plane>
+      </a-entity>
+
+      <!-- チュートリアル切替ボタン -->
+      <a-entity id="btn-tutorial" class="clickable vr-btn" position="-0.65 -0.74 0.04" vr-button="action: tutorial; label: あそびかた">
+        <a-box width="0.58" height="0.22" depth="0.06" material="color: #1c1938; emissive: #7b2cbf; emissiveIntensity: 0.35"></a-box>
+        <a-plane width="0.54" height="0.18" position="0 0 0.032" material="shader: flat; transparent: true"></a-plane>
+      </a-entity>
+
+      <!-- 実績一覧ボタン -->
+      <a-entity id="btn-achievements" class="clickable vr-btn" position="0 -0.74 0.04" vr-button="action: achievements; label: 実績リスト">
+        <a-box width="0.58" height="0.22" depth="0.06" material="color: #1c1938; emissive: #7b2cbf; emissiveIntensity: 0.35"></a-box>
+        <a-plane width="0.54" height="0.18" position="0 0 0.032" material="shader: flat; transparent: true"></a-plane>
+      </a-entity>
+
+      <!-- 床高さ補正ボタン（下 / 上） -->
+      <a-entity id="btn-height-down" class="clickable vr-btn" position="0.52 -0.74 0.04" vr-button="action: heightDown; label: 床 -10cm">
+        <a-box width="0.36" height="0.22" depth="0.06" material="color: #12263a; emissive: #00b4d8; emissiveIntensity: 0.3"></a-box>
+        <a-plane width="0.33" height="0.18" position="0 0 0.032" material="shader: flat; transparent: true"></a-plane>
+      </a-entity>
+      <a-entity id="btn-height-up" class="clickable vr-btn" position="0.92 -0.74 0.04" vr-button="action: heightUp; label: 床 +10cm">
+        <a-box width="0.36" height="0.22" depth="0.06" material="color: #12263a; emissive: #00b4d8; emissiveIntensity: 0.3"></a-box>
+        <a-plane width="0.33" height="0.18" position="0 0 0.032" material="shader: flat; transparent: true"></a-plane>
+      </a-entity>
+    </a-entity>
+
+    <!-- プレイ中HUD（上方2.5m先に固定配置・カメラ追従酔い防止） -->
+    <a-entity id="hud-group" position="0 2.35 -2.6" rotation="12 0 0" visible="false">
+      <a-plane id="hud-board" width="2.0" height="0.45" material="shader: flat; transparent: true; opacity: 0.9"></a-plane>
+    </a-entity>
+
+    <!-- いつでもアクセスできるポーズ＆終了コントロール（足元斜め前方1.6m・視界を遮らない位置） -->
+    <a-entity id="quick-controls" position="0 0.68 -1.55" rotation="-28 0 0">
+      <a-entity id="btn-pause" class="clickable vr-btn" position="-0.36 0 0" vr-button="action: togglePause; label: ポーズ">
+        <a-box width="0.62" height="0.2" depth="0.05" material="color: #1e293b; emissive: #38bdf8; emissiveIntensity: 0.35"></a-box>
+        <a-plane width="0.58" height="0.17" position="0 0 0.028" material="shader: flat; transparent: true"></a-plane>
+      </a-entity>
+      <a-entity id="btn-quit" class="clickable vr-btn" position="0.36 0 0" vr-button="action: quitToTitle; label: 終了する">
+        <a-box width="0.62" height="0.2" depth="0.05" material="color: #3b0d1e; emissive: #ff2a85; emissiveIntensity: 0.35"></a-box>
+        <a-plane width="0.58" height="0.17" position="0 0 0.028" material="shader: flat; transparent: true"></a-plane>
+      </a-entity>
+    </a-entity>
+
+    <!-- ポーズ中オーバーレイメニュー -->
+    <a-entity id="pause-menu" position="0 1.45 -2.0" visible="false">
+      <a-plane width="1.8" height="0.95" material="color: #070d1f; shader: flat; opacity: 0.95"></a-plane>
+      <a-plane id="pause-text-plane" width="1.7" height="0.42" position="0 0.22 0.01" material="shader: flat; transparent: true"></a-plane>
+      <a-entity id="btn-resume" class="clickable vr-btn" position="-0.45 -0.22 0.04" vr-button="action: resume; label: 再開する">
+        <a-box width="0.75" height="0.24" depth="0.06" material="color: #003847; emissive: #00f3ff; emissiveIntensity: 0.4"></a-box>
+        <a-plane width="0.7" height="0.2" position="0 0 0.032" material="shader: flat; transparent: true"></a-plane>
+      </a-entity>
+      <a-entity id="btn-pause-quit" class="clickable vr-btn" position="0.45 -0.22 0.04" vr-button="action: quitToTitle; label: タイトルへ">
+        <a-box width="0.75" height="0.24" depth="0.06" material="color: #3b0d1e; emissive: #ff2a85; emissiveIntensity: 0.4"></a-box>
+        <a-plane width="0.7" height="0.2" position="0 0 0.032" material="shader: flat; transparent: true"></a-plane>
+      </a-entity>
+    </a-entity>
+
+    <!-- 実績解除トースト通知 -->
+    <a-entity id="achievement-toast" position="0 2.05 -2.1" visible="false">
+      <a-plane id="toast-board" width="1.8" height="0.38" material="shader: flat; transparent: true; opacity: 0.96"></a-plane>
+    </a-entity>
+
+    <!-- ターゲット＆パーティクルプール用コンテナ -->
+    <a-entity id="pool-container"></a-entity>
+  </a-scene>
+
+  <script>
+    (function () {
+      'use strict';
+
+      // ==========================================
+      // 1. 純関数ロジック（単体テスト可能なゲームルール）
+      // ==========================================
+      const STORAGE_KEY_HIGHSCORE = 'neon_slash_360_highscore_v1';
+      const STORAGE_KEY_ACHIEVEMENTS = 'neon_slash_360_achievements_v1';
+      const STORAGE_KEY_RIG_Y = 'neon_slash_360_rig_y_v1';
+
+      const ACHIEVEMENT_DEFS = [
+        { id: 'first_slash', title: 'ファーストスラッシュ', desc: '初めてターゲットを1個斬る' },
+        { id: 'combo_10', title: 'ネオンダンサー', desc: '10コンボを達成する' },
+        { id: 'combo_25', title: 'ブレードマスター', desc: '25コンボを達成する' },
+        { id: 'score_1000', title: 'サイバーハンター', desc: 'スコア1,000点を突破する' },
+        { id: 'score_3000', title: 'ライトスピード', desc: 'スコア3,000点を突破する' },
+        { id: 'survive_120', title: 'アイアンガード', desc: '1プレイで120秒生き残る' }
+      ];
+
+      function computeSlashScore(combo, swingSpeed) {
+        const safeCombo = Math.max(0, Math.floor(combo));
+        const multiplier = Math.min(4, 1 + Math.floor(safeCombo / 5) * 0.5);
+        const speedBonus = swingSpeed >= 3.2 ? 30 : 0;
+        return Math.round((100 + speedBonus) * multiplier);
+      }
+
+      function computeDifficultyParams(elapsedSec) {
+        const t = Math.max(0, elapsedSec);
+        // 0秒 -> 180秒（3分）にかけて徐々に難易度が上昇
+        const progress = Math.min(1, t / 180);
+        const spawnInterval = 1.55 - progress * 0.85; // 1.55s -> 0.70s
+        const targetSpeed = 2.4 + progress * 2.1;     // 2.4m/s -> 4.5m/s
+        const hazardRatio = Math.min(0.35, 0.14 + progress * 0.21); // 14% -> 35%
+        // 序盤は正面寄り(±65度)、進むと全周囲(±180度)へ拡大
+        const maxAngleRad = (Math.PI * 0.36) + progress * (Math.PI * 0.64);
+        return {
+          spawnInterval: Number(spawnInterval.toFixed(3)),
+          targetSpeed: Number(targetSpeed.toFixed(3)),
+          hazardRatio: Number(hazardRatio.toFixed(3)),
+          maxAngleRad: Number(maxAngleRad.toFixed(3))
+        };
+      }
+
+      function evaluateNewAchievements(stats, unlockedMap) {
+        const newlyUnlocked = [];
+        const check = (id, cond) => {
+          if (cond && !unlockedMap[id]) {
+            newlyUnlocked.push(id);
+          }
+        };
+        check('first_slash', stats.totalKills >= 1);
+        check('combo_10', stats.maxCombo >= 10);
+        check('combo_25', stats.maxCombo >= 25);
+        check('score_1000', stats.score >= 1000);
+        check('score_3000', stats.score >= 3000);
+        check('survive_120', stats.elapsed >= 120);
+        return newlyUnlocked;
+      }
+
+      function safeLoadJSON(key, fallback) {
+        try {
+          const raw = window.localStorage.getItem(key);
+          return raw ? JSON.parse(raw) : fallback;
+        } catch (e) {
+          return fallback;
+        }
+      }
+
+      function safeSaveJSON(key, value) {
+        try {
+          window.localStorage.setItem(key, JSON.stringify(value));
+          return true;
+        } catch (e) {
+          return false;
+        }
+      }
+
+      // テスト用エクスポート
+      window.NeonSlashLogic = {
+        computeSlashScore,
+        computeDifficultyParams,
+        evaluateNewAchievements,
+        ACHIEVEMENT_DEFS
+      };
+
+      // ==========================================
+      // 2. 一元管理されたゲーム状態オブジェクト
+      // ==========================================
+      const state = {
+        phase: 'title', // 'title' | 'playing' | 'result'
+        paused: false,
+        uiPage: 'main', // 'main' | 'tutorial' | 'achievements'
+        score: 0,
+        highScore: Number(safeLoadJSON(STORAGE_KEY_HIGHSCORE, 0)) || 0,
+        combo: 0,
+        maxCombo: 0,
+        kills: 0,
+        elapsed: 0,
+        spawnTimer: 0,
+        gameOverReason: '',
+        rigY: Number(safeLoadJSON(STORAGE_KEY_RIG_Y, 0)) || 0,
+        unlockedAchievements: safeLoadJSON(STORAGE_KEY_ACHIEVEMENTS, {}),
+        toastQueue: [],
+        toastTimer: 0
+      };
+
+      // ==========================================
+      // 3. WebAudio 効果音シンセサイザー
+      // ==========================================
+      class CyberAudio {
+        constructor() {
+          this.ctx = null;
+          this.unlocked = false;
+        }
+
+        unlock() {
+          if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) {
+              this.ctx = new AudioCtx();
+            }
+          }
+          if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume().catch(() => {});
+          }
+          this.unlocked = true;
+        }
+
+        playTone(freqStart, freqEnd, duration, type = 'sine', gainVal = 0.16) {
+          if (!this.ctx || !this.unlocked) return;
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const gain = this.ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freqStart, now);
+          osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + duration);
+
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.linearRampToValueAtTime(gainVal, now + 0.012);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+          osc.connect(gain);
+          gain.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + duration + 0.02);
+        }
+
+        playSlash(combo = 1) {
+          const pitchBoost = Math.min(400, combo * 14);
+          this.playTone(440 + pitchBoost, 1180 + pitchBoost, 0.14, 'triangle', 0.18);
+          this.playTone(220, 90, 0.1, 'sawtooth', 0.08);
+        }
+
+        playSwing() {
+          this.playTone(190, 95, 0.09, 'sine', 0.05);
+        }
+
+        playButton() {
+          this.playTone(620, 920, 0.08, 'sine', 0.12);
+        }
+
+        playAchievement() {
+          this.playTone(523.25, 659.25, 0.15, 'triangle', 0.16);
+          setTimeout(() => this.playTone(659.25, 1046.5, 0.25, 'triangle', 0.18), 110);
+        }
+
+        playGameOver() {
+          this.playTone(240, 55, 0.45, 'sawtooth', 0.2);
+          this.playTone(180, 42, 0.5, 'square', 0.12);
+        }
+      }
+
+      const sound = new CyberAudio();
+
+      // ==========================================
+      // 4. 日本語Canvasテキストレンダラー（高コントラスト）
+      // ==========================================
+      function drawRoundedRect(ctx, x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        ctx.arcTo(x, y + h, x, y, r);
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+      }
+
+      function renderButtonLabel(planeEl, text, bgColor = 'rgba(0,0,0,0)', textColor = '#ffffff') {
+        if (!planeEl) return;
+        let mesh = planeEl.getObject3D('mesh');
+        if (!mesh) return;
+        let tex = mesh.material.map;
+        if (!tex) {
+          const c = document.createElement('canvas');
+          c.width = 512;
+          c.height = 128;
+          tex = new THREE.CanvasTexture(c);
+          mesh.material.map = tex;
+          mesh.material.needsUpdate = true;
+        }
+        const canvas = tex.image;
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        if (bgColor !== 'rgba(0,0,0,0)') {
+          ctx.fillStyle = bgColor;
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        ctx.fillStyle = textColor;
+        ctx.font = 'bold 46px "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+        tex.needsUpdate = true;
+      }
+
+      function renderMainBoard() {
+        const canvas = document.getElementById('ui-panel-tex');
+        const ctx = canvas.getContext('2d');
+        const w = canvas.width;
+        const h = canvas.height;
+
+        ctx.clearRect(0, 0, w, h);
+        drawRoundedRect(ctx, 12, 12, w - 24, h - 24, 28);
+        ctx.fillStyle = 'rgba(6, 12, 28, 0.94)';
+        ctx.fill();
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = state.phase === 'result' ? '#ff2a85' : '#00f3ff';
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+
+        if (state.uiPage === 'tutorial') {
+          ctx.fillStyle = '#00f3ff';
+          ctx.font = 'bold 44px sans-serif';
+          ctx.fillText('あそびかた・操作ガイド', w / 2, 68);
+
+          ctx.textAlign = 'left';
+          ctx.font = 'bold 30px sans-serif';
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText('1. 両手の剣を振って「青い八面体」を斬り壊そう！', 72, 145);
+          ctx.fillStyle = '#ff6b9d';
+          ctx.fillText('2.「赤いトゲ機雷」は危険！剣で斬っても体で触れても即終了', 72, 205);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText('3. 青い的に体当たりされてもゲームオーバー！全周囲に注意', 72, 265);
+          ctx.fillStyle = '#7dd3fc';
+          ctx.fillText('・B / Yボタン：ポーズ　・左スティック上下：床の高さ調整', 72, 335);
+          ctx.fillStyle = '#fde047';
+          ctx.fillText('※ 周りを確認して、ガーディアン（境界）を設定して遊んでね', 72, 415);
+        } else if (state.uiPage === 'achievements') {
+          ctx.fillStyle = '#fde047';
+          ctx.font = 'bold 42px sans-serif';
+          ctx.fillText('実績一覧（達成状況）', w / 2, 60);
+
+          ctx.textAlign = 'left';
+          ACHIEVEMENT_DEFS.forEach((ach, idx) => {
+            const unlocked = Boolean(state.unlockedAchievements[ach.id]);
+            const y = 128 + idx * 60;
+            ctx.fillStyle = unlocked ? '#22c55e' : '#64748b';
+            ctx.font = 'bold 28px sans-serif';
+            ctx.fillText(unlocked ? '★ 解除済' : '・ 未解除', 65, y);
+
+            ctx.fillStyle = unlocked ? '#ffffff' : '#94a3b8';
+            ctx.fillText(`${ach.title}：${ach.desc}`, 235, y);
+          });
+        } else if (state.phase === 'result') {
+          ctx.fillStyle = '#ff2a85';
+          ctx.font = 'bold 54px sans-serif';
+          ctx.fillText('GAME OVER', w / 2, 74);
+
+          ctx.fillStyle = '#ffd6e7';
+          ctx.font = 'bold 30px sans-serif';
+          ctx.fillText(state.gameOverReason || 'ターゲットに接触した！', w / 2, 132);
+
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 46px sans-serif';
+          ctx.fillText(`スコア: ${state.score.toLocaleString()} 点`, w / 2, 212);
+
+          ctx.fillStyle = '#00f3ff';
+          ctx.font = 'bold 34px sans-serif';
+          ctx.fillText(`ハイスコア: ${state.highScore.toLocaleString()} 点`, w / 2, 278);
+
+          ctx.fillStyle = '#cbd5e1';
+          ctx.font = 'bold 28px sans-serif';
+          ctx.fillText(
+            `撃破数: ${state.kills}体  /  最大コンボ: ${state.maxCombo}  /  生存: ${Math.floor(state.elapsed)}秒`,
+            w / 2,
+            345
+          );
+
+          ctx.fillStyle = '#7dd3fc';
+          ctx.font = '26px sans-serif';
+          ctx.fillText(`現在の床高さ補正: ${(state.rigY >= 0 ? '+' : '') + Math.round(state.rigY * 100)} cm`, w / 2, 425);
+        } else {
+          // タイトル画面
+          ctx.fillStyle = '#00f3ff';
+          ctx.font = 'bold 62px sans-serif';
+          ctx.fillText('NEON SLASH 360', w / 2, 84);
+
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 30px sans-serif';
+          ctx.fillText('四方八方から迫る青い的を斬り、赤い機雷を避けろ！', w / 2, 162);
+
+          ctx.fillStyle = '#fde047';
+          ctx.font = 'bold 36px sans-serif';
+          ctx.fillText(`ハイスコア: ${state.highScore.toLocaleString()} 点`, w / 2, 238);
+
+          ctx.fillStyle = '#93c5fd';
+          ctx.font = 'bold 26px sans-serif';
+          ctx.fillText('操作: レーザーで狙ってトリガー、または剣でボタンにタッチ', w / 2, 315);
+          ctx.fillText(`座り/立ち高さ補正: ${(state.rigY >= 0 ? '+' : '') + Math.round(state.rigY * 100)} cm（左スティック上下でも調整可）`, w / 2, 362);
+
+          ctx.fillStyle = '#fca5a5';
+          ctx.font = 'bold 25px sans-serif';
+          ctx.fillText('安全注意: 周りを確認して、ガーディアン（境界）を設定してください', w / 2, 434);
+        }
+
+        const board = document.getElementById('main-board');
+        const mesh = board && board.getObject3D('mesh');
+        if (mesh) {
+          if (!mesh.material.map) {
+            mesh.material.map = new THREE.CanvasTexture(canvas);
+            mesh.material.needsUpdate = true;
+          } else {
+            mesh.material.map.needsUpdate = true;
+          }
+        }
+      }
+
+      function renderHudBoard() {
+        const canvas = document.getElementById('hud-tex');
+        const ctx = canvas.getContext('2d');
+        const w = canvas.width;
+        const h = canvas.height;
+
+        ctx.clearRect(0, 0, w, h);
+        drawRoundedRect(ctx, 10, 10, w - 20, h - 20, 22);
+        ctx.fillStyle = 'rgba(5, 11, 26, 0.86)';
+        ctx.fill();
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = '#00f3ff';
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#00f3ff';
+        ctx.font = 'bold 34px sans-serif';
+        ctx.fillText(`SCORE: ${state.score.toLocaleString()}`, w * 0.25, 85);
+
+        ctx.fillStyle = '#ff6b9d';
+        ctx.fillText(`COMBO: ${state.combo}`, w * 0.62, 85);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(`TIME: ${Math.floor(state.elapsed)}s`, w * 0.88, 85);
+
+        ctx.fillStyle = '#bae6fd';
+        ctx.font = 'bold 28px sans-serif';
+        ctx.fillText('青い八面体を斬れ！ ／ 赤いトゲ機雷は触るな！', w * 0.5, 175);
+
+        const board = document.getElementById('hud-board');
+        const mesh = board && board.getObject3D('mesh');
+        if (mesh) {
+          if (!mesh.material.map) {
+            mesh.material.map = new THREE.CanvasTexture(canvas);
+            mesh.material.needsUpdate = true;
+          } else {
+            mesh.material.map.needsUpdate = true;
+          }
+        }
+      }
+
+      function renderToastBoard(title, desc) {
+        const canvas = document.getElementById('toast-tex');
+        const ctx = canvas.getContext('2d');
+        const w = canvas.width;
+        const h = canvas.height;
+
+        ctx.clearRect(0, 0, w, h);
+        drawRoundedRect(ctx, 10, 10, w - 20, h - 20, 24);
+        ctx.fillStyle = 'rgba(20, 16, 42, 0.96)';
+        ctx.fill();
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = '#fde047';
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#fde047';
+        ctx.font = 'bold 34px sans-serif';
+        ctx.fillText(`★ 実績解除: ${title}`, w / 2, 86);
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = 'bold 28px sans-serif';
+        ctx.fillText(desc, w / 2, 168);
+
+        const board = document.getElementById('toast-board');
+        const mesh = board && board.getObject3D('mesh');
+        if (mesh) {
+          if (!mesh.material.map) {
+            mesh.material.map = new THREE.CanvasTexture(canvas);
+            mesh.material.needsUpdate = true;
+          } else {
+            mesh.material.map.needsUpdate = true;
+          }
+        }
+      }
+
+      // ==========================================
+      // 5. A-Frame カスタムコンポーネント群
+      // ==========================================
+
+      // 3D空間ボタンコンポーネント（レーザーのclick と 剣先の直接タッチ両対応）
+      AFRAME.registerComponent('vr-button', {
+        schema: {
+          action: { type: 'string' },
+          label: { type: 'string' }
+        },
+        init: function () {
+          this.cooldown = 0;
+          this.el.addEventListener('loaded', () => {
+            const plane = this.el.querySelector('a-plane');
+            renderButtonLabel(plane, this.data.label);
+          });
+          this.el.addEventListener('click', () => {
+            this.triggerAction();
+          });
+          this.el.addEventListener('mouseenter', () => {
+            this.el.setAttribute('scale', '1.06 1.06 1.06');
+          });
+          this.el.addEventListener('mouseleave', () => {
+            this.el.setAttribute('scale', '1 1 1');
+          });
+        },
+        setLabel: function (newLabel) {
+          this.data.label = newLabel;
+          const plane = this.el.querySelector('a-plane');
+          renderButtonLabel(plane, newLabel);
+        },
+        triggerAction: function () {
+          const now = performance.now();
+          if (now - this.cooldown < 300) return;
+          // 非表示中のボタンは反応させない
+          let obj = this.el.object3D;
+          while (obj) {
+            if (!obj.visible) return;
+            obj = obj.parent;
+          }
+          this.cooldown = now;
+          sound.unlock();
+          sound.playButton();
+          const mgr = this.el.sceneEl.components['game-manager'];
+          if (mgr) mgr.handleAction(this.data.action);
+        }
+      });
+
+      // 両手剣コントローラーコンポーネント
+      AFRAME.registerComponent('sword-controller', {
+        schema: {
+          hand: { type: 'string', default: 'right' },
+          color: { type: 'color', default: '#00f3ff' }
+        },
+        init: function () {
+          this.prevTipWorld = new THREE.Vector3();
+          this.currTipWorld = new THREE.Vector3();
+          this.hiltWorld = new THREE.Vector3();
+          this.initialized = false;
+          this.swingSpeed = 0;
+          this.swingSoundCooldown = 0;
+          this.stickCooldown = 0;
+
+          // ボタン・スティック入力イベント
+          this.el.addEventListener('triggerdown', () => sound.unlock());
+          this.el.addEventListener('gripdown', () => sound.unlock());
+
+          // Bボタン(右手) / Yボタン(左手) でポーズ切替
+          this.el.addEventListener('bbuttondown', () => {
+            sound.unlock();
+            const mgr = this.el.sceneEl.components['game-manager'];
+            if (mgr && state.phase === 'playing') mgr.handleAction('togglePause');
+          });
+          this.el.addEventListener('ybuttondown', () => {
+            sound.unlock();
+            const mgr = this.el.sceneEl.components['game-manager'];
+            if (mgr && state.phase === 'playing') mgr.handleAction('togglePause');
+          });
+
+          // 左スティック上下で床の高さ補正（座り/立ち対応）
+          this.el.addEventListener('thumbstickmoved', (evt) => {
+            if (this.data.hand !== 'left') return;
+            const now = performance.now();
+            if (now - this.stickCooldown < 220) return;
+            if (evt.detail.y < -0.65) {
+              this.stickCooldown = now;
+              const mgr = this.el.sceneEl.components['game-manager'];
+              if (mgr) mgr.adjustRigHeight(0.05);
+            } else if (evt.detail.y > 0.65) {
+              this.stickCooldown = now;
+              const mgr = this.el.sceneEl.components['game-manager'];
+              if (mgr) mgr.adjustRigHeight(-0.05);
+            }
+          });
+        },
+        pulseHaptic: function (intensity, durationMs) {
+          const tracked = this.el.components['tracked-controls'];
+          const controller = tracked && tracked.controller;
+          if (controller && controller.gamepad && controller.gamepad.hapticActuators && controller.gamepad.hapticActuators.length > 0) {
+            controller.gamepad.hapticActuators[0].pulse(intensity, durationMs).catch(() => {});
+          }
+        },
+        tick: function (time, delta) {
+          if (!delta || delta <= 0) return;
+          const dt = Math.min(0.1, delta / 1000);
+          const obj = this.el.object3D;
+
+          // ローカル座標での柄元(0,0,-0.05)と剣先(0,0,-0.83)をワールド変換
+          this.hiltWorld.set(0, 0, -0.05);
+          this.currTipWorld.set(0, 0, -0.83);
+          obj.localToWorld(this.hiltWorld);
+          obj.localToWorld(this.currTipWorld);
+
+          if (!this.initialized) {
+            this.prevTipWorld.copy(this.currTipWorld);
+            this.initialized = true;
+            return;
+          }
+
+          const dist = this.currTipWorld.distanceTo(this.prevTipWorld);
+          this.swingSpeed = dist / dt;
+
+          if (this.swingSpeed > 4.2 && time - this.swingSoundCooldown > 260) {
+            this.swingSoundCooldown = time;
+            sound.playSwing();
+          }
+
+          this.prevTipWorld.copy(this.currTipWorld);
+        }
+      });
+
+      // メインゲームマネージャー（オブジェクトプール＋状態遷移）
+      AFRAME.registerComponent('game-manager', {
+        init: function () {
+          this.poolSize = 24;
+          this.particlePoolSize = 36;
+          this.targets = [];
+          this.particles = [];
+          this.tmpVecA = new THREE.Vector3();
+          this.tmpVecB = new THREE.Vector3();
+          this.playerHeadPos = new THREE.Vector3(0, 1.5, 0);
+
+          this.rigEl = document.getElementById('rig');
+          this.cameraEl = document.getElementById('player-camera');
+          this.leftSwordEl = document.getElementById('left-hand');
+          this.rightSwordEl = document.getElementById('right-hand');
+          this.mainUiEl = document.getElementById('main-ui-group');
+          this.hudGroupEl = document.getElementById('hud-group');
+          this.pauseMenuEl = document.getElementById('pause-menu');
+          this.toastEl = document.getElementById('achievement-toast');
+
+          this.applyRigHeight();
+          this.createPools();
+
+          // Enter VR時にPCオーバーレイを隠し、オーディオを有効化
+          this.el.addEventListener('enter-vr', () => {
+            const overlay = document.getElementById('pc-overlay');
+            if (overlay) overlay.style.display = 'none';
+            sound.unlock();
+          });
+
+          this.el.addEventListener('loaded', () => {
+            const pauseTextPlane = document.getElementById('pause-text-plane');
+            renderButtonLabel(pauseTextPlane, 'ポーズ中（一時停止）', 'rgba(0,0,0,0)', '#00f3ff');
+            this.syncUiVisibility();
+            renderMainBoard();
+            renderHudBoard();
+          });
+        },
+
+        createPools: function () {
+          const container = document.getElementById('pool-container');
+
+          // ターゲットプール（プリミティブを事前生成して使い回す）
+          for (let i = 0; i < this.poolSize; i++) {
+            const el = document.createElement('a-entity');
+            el.setAttribute('visible', false);
+
+            // 青い斬るべき的（八面体）
+            const goodMesh = document.createElement('a-octahedron');
+            goodMesh.setAttribute('radius', '0.24');
+            goodMesh.setAttribute('material', 'color: #00f3ff; emissive: #0077ff; emissiveIntensity: 0.75; metalness: 0.3; roughness: 0.2');
+            el.appendChild(goodMesh);
+
+            // 赤い避けるべき機雷（球体＋スパイクバー）
+            const badGroup = document.createElement('a-entity');
+            badGroup.setAttribute('visible', false);
+            const core = document.createElement('a-sphere');
+            core.setAttribute('radius', '0.20');
+            core.setAttribute('segments-width', '12');
+            core.setAttribute('segments-height', '10');
+            core.setAttribute('material', 'color: #ff1744; emissive: #b71c1c; emissiveIntensity: 0.9');
+            badGroup.appendChild(core);
+
+            const spike1 = document.createElement('a-box');
+            spike1.setAttribute('width', '0.52');
+            spike1.setAttribute('height', '0.05');
+            spike1.setAttribute('depth', '0.05');
+            spike1.setAttribute('material', 'color: #ff8a80; emissive: #ff1744; emissiveIntensity: 0.9; shader: flat');
+            badGroup.appendChild(spike1);
+
+            const spike2 = document.createElement('a-box');
+            spike2.setAttribute('width', '0.05');
+            spike2.setAttribute('height', '0.52');
+            spike2.setAttribute('depth', '0.05');
+            spike2.setAttribute('material', 'color: #ff8a80; emissive: #ff1744; emissiveIntensity: 0.9; shader: flat');
+            badGroup.appendChild(spike2);
+
+            el.appendChild(badGroup);
+            container.appendChild(el);
+
+            this.targets.push({
+              active: false,
+              type: 'good', // 'good' | 'hazard'
+              el: el,
+              goodMesh: goodMesh,
+              badGroup: badGroup,
+              pos: new THREE.Vector3(),
+              vel: new THREE.Vector3(),
+              rotSpeed: new THREE.Vector3(),
+              radius: 0.26
+            });
+          }
+
+          // 撃破エフェクト用パーティクルプール
+          for (let i = 0; i < this.particlePoolSize; i++) {
+            const pEl = document.createElement('a-box');
+            pEl.setAttribute('width', '0.06');
+            pEl.setAttribute('height', '0.06');
+            pEl.setAttribute('depth', '0.06');
+            pEl.setAttribute('material', 'color: #00f3ff; emissive: #00f3ff; emissiveIntensity: 1.0; shader: flat');
+            pEl.setAttribute('visible', false);
+            container.appendChild(pEl);
+
+            this.particles.push({
+              active: false,
+              el: pEl,
+              pos: new THREE.Vector3(),
+              vel: new THREE.Vector3(),
+              life: 0
+            });
+          }
+        },
+
+        applyRigHeight: function () {
+          if (this.rigEl) {
+            this.rigEl.object3D.position.y = state.rigY;
+          }
+        },
+
+        adjustRigHeight: function (deltaY) {
+          state.rigY = Math.max(-0.6, Math.min(0.6, Number((state.rigY + deltaY).toFixed(2))));
+          safeSaveJSON(STORAGE_KEY_RIG_Y, state.rigY);
+          this.applyRigHeight();
+          if (state.phase !== 'playing') {
+            renderMainBoard();
+          }
+        },
+
+        handleAction: function (action) {
+          switch (action) {
+            case 'start':
+              this.startGame();
+              break;
+            case 'tutorial':
+              state.uiPage = state.uiPage === 'tutorial' ? 'main' : 'tutorial';
+              renderMainBoard();
+              break;
+            case 'achievements':
+              state.uiPage = state.uiPage === 'achievements' ? 'main' : 'achievements';
+              renderMainBoard();
+              break;
+            case 'heightDown':
+              this.adjustRigHeight(-0.1);
+              break;
+            case 'heightUp':
+              this.adjustRigHeight(0.1);
+              break;
+            case 'togglePause':
+              if (state.phase === 'playing') {
+                state.paused = !state.paused;
+                this.syncUiVisibility();
+              }
+              break;
+            case 'resume':
+              if (state.phase === 'playing') {
+                state.paused = false;
+                this.syncUiVisibility();
+              }
+              break;
+            case 'quitToTitle':
+              this.quitToTitle();
+              break;
+          }
+        },
+
+        clearAllActiveEntities: function () {
+          for (let i = 0; i < this.targets.length; i++) {
+            this.targets[i].active = false;
+            this.targets[i].el.object3D.visible = false;
+          }
+          for (let i = 0; i < this.particles.length; i++) {
+            this.particles[i].active = false;
+            this.particles[i].el.object3D.visible = false;
+          }
+        },
+
+        startGame: function () {
+          this.clearAllActiveEntities();
+          state.phase = 'playing';
+          state.paused = false;
+          state.uiPage = 'main';
+          state.score = 0;
+          state.combo = 0;
+          state.maxCombo = 0;
+          state.kills = 0;
+          state.elapsed = 0;
+          state.spawnTimer = 0.6;
+          state.gameOverReason = '';
+
+          this.syncUiVisibility();
+          renderHudBoard();
+        },
+
+        quitToTitle: function () {
+          this.clearAllActiveEntities();
+          state.phase = 'title';
+          state.paused = false;
+          state.uiPage = 'main';
+          const startBtn = document.getElementById('btn-start');
+          if (startBtn && startBtn.components['vr-button']) {
+            startBtn.components['vr-button'].setLabel('ゲームスタート');
+          }
+          this.syncUiVisibility();
+          renderMainBoard();
+        },
+
+        triggerGameOver: function (reason) {
+          if (state.phase !== 'playing') return;
+          state.phase = 'result';
+          state.paused = false;
+          state.uiPage = 'main';
+          state.gameOverReason = reason;
+
+          if (state.score > state.highScore) {
+            state.highScore = state.score;
+            safeSaveJSON(STORAGE_KEY_HIGHSCORE, state.highScore);
+          }
+
+          this.checkAchievements();
+          this.clearAllActiveEntities();
+          sound.playGameOver();
+
+          const startBtn = document.getElementById('btn-start');
+          if (startBtn && startBtn.components['vr-button']) {
+            startBtn.components['vr-button'].setLabel('もう一度プレイ');
+          }
+          this.syncUiVisibility();
+          renderMainBoard();
+        },
+
+        syncUiVisibility: function () {
+          const isPlaying = state.phase === 'playing';
+          this.mainUiEl.object3D.visible = !isPlaying;
+          this.hudGroupEl.object3D.visible = isPlaying;
+          this.pauseMenuEl.object3D.visible = isPlaying && state.paused;
+
+          const pauseBtn = document.getElementById('btn-pause');
+          if (pauseBtn) {
+            pauseBtn.object3D.visible = isPlaying;
+            if (pauseBtn.components['vr-button']) {
+              pauseBtn.components['vr-button'].setLabel(state.paused ? '再開する' : 'ポーズ');
+            }
+          }
+        },
+
+        spawnTarget: function (params) {
+          let slot = null;
+          for (let i = 0; i < this.targets.length; i++) {
+            if (!this.targets[i].active) {
+              slot = this.targets[i];
+              break;
+            }
+          }
+          if (!slot) return;
+
+          const isHazard = Math.random() < params.hazardRatio;
+          slot.active = true;
+          slot.type = isHazard ? 'hazard' : 'good';
+          slot.goodMesh.object3D.visible = !isHazard;
+          slot.badGroup.object3D.visible = isHazard;
+          slot.el.object3D.visible = true;
+
+          // 四方八方（距離7.5〜9.0m、高さ0.85〜2.05m）から出現
+          const angle = (Math.random() * 2 - 1) * params.maxAngleRad;
+          const dist = 7.5 + Math.random() * 1.5;
+          const spawnY = 0.85 + Math.random() * 1.2 + state.rigY;
+
+          slot.pos.set(Math.sin(angle) * dist, spawnY, -Math.cos(angle) * dist);
+          slot.el.object3D.position.copy(slot.pos);
+
+          // プレイヤーの胸〜肩付近を狙って直進
+          this.tmpVecA.set(
+            (Math.random() - 0.5) * 0.45,
+            this.playerHeadPos.y - 0.25 + (Math.random() - 0.5) * 0.35,
+            0
+          );
+          slot.vel.subVectors(this.tmpVecA, slot.pos).normalize().multiplyScalar(params.targetSpeed);
+          slot.rotSpeed.set(
+            (Math.random() - 0.5) * 4,
+            (Math.random() - 0.5) * 4,
+            (Math.random() - 0.5) * 4
+          );
+        },
+
+        spawnBurstParticles: function (originPos, colorHex) {
+          let spawned = 0;
+          for (let i = 0; i < this.particles.length && spawned < 6; i++) {
+            const p = this.particles[i];
+            if (!p.active) {
+              p.active = true;
+              p.life = 0.35;
+              p.pos.copy(originPos);
+              p.el.object3D.position.copy(originPos);
+              p.el.setAttribute('material', 'color', colorHex);
+              p.el.setAttribute('material', 'emissive', colorHex);
+              p.el.object3D.visible = true;
+              p.vel.set(
+                (Math.random() - 0.5) * 4.5,
+                (Math.random() - 0.3) * 4.5,
+                (Math.random() - 0.5) * 4.5
+              );
+              spawned++;
+            }
+          }
+        },
+
+        checkAchievements: function () {
+          const newly = evaluateNewAchievements(
+            {
+              totalKills: state.kills,
+              maxCombo: state.maxCombo,
+              score: state.score,
+              elapsed: state.elapsed
+            },
+            state.unlockedAchievements
+          );
+          if (newly.length > 0) {
+            newly.forEach((id) => {
+              state.unlockedAchievements[id] = true;
+              const def = ACHIEVEMENT_DEFS.find((d) => d.id === id);
+              if (def) state.toastQueue.push(def);
+            });
+            safeSaveJSON(STORAGE_KEY_ACHIEVEMENTS, state.unlockedAchievements);
+          }
+        },
+
+        // 線分（剣の柄〜剣先）と球（的）の最短距離判定
+        segmentSphereHit: function (segA, segB, center, radius) {
+          this.tmpVecA.subVectors(segB, segA);
+          this.tmpVecB.subVectors(center, segA);
+          const segLenSq = this.tmpVecA.lengthSq();
+          let t = 0;
+          if (segLenSq > 0.00001) {
+            t = Math.max(0, Math.min(1, this.tmpVecB.dot(this.tmpVecA) / segLenSq));
+          }
+          this.tmpVecA.multiplyScalar(t).add(segA);
+          return this.tmpVecA.distanceToSquared(center) <= radius * radius;
+        },
+
+        checkSwordVsButtons: function (swordComp) {
+          if (!swordComp || !swordComp.initialized) return;
+          const btns = document.querySelectorAll('.vr-btn');
+          for (let i = 0; i < btns.length; i++) {
+            const btnEl = btns[i];
+            if (!btnEl.object3D.visible) continue;
+            btnEl.object3D.getWorldPosition(this.tmpVecA);
+            if (swordComp.currTipWorld.distanceToSquared(this.tmpVecA) < 0.045) {
+              const comp = btnEl.components['vr-button'];
+              if (comp) comp.triggerAction();
+            }
+          }
+        },
+
+        tick: function (time, delta) {
+          if (!delta || delta <= 0) return;
+          const dt = Math.min(0.05, delta / 1000);
+
+          // 実績トースト通知の更新
+          if (state.toastTimer > 0) {
+            state.toastTimer -= dt;
+            if (state.toastTimer <= 0) {
+              this.toastEl.object3D.visible = false;
+            }
+          } else if (state.toastQueue.length > 0) {
+            const nextToast = state.toastQueue.shift();
+            renderToastBoard(nextToast.title, nextToast.desc);
+            this.toastEl.object3D.visible = true;
+            state.toastTimer = 3.2;
+            sound.playAchievement();
+          }
+
+          // カメラの現在ワールド座標取得
+          if (this.cameraEl) {
+            this.cameraEl.object3D.getWorldPosition(this.playerHeadPos);
+          }
+
+          const leftSword = this.leftSwordEl && this.leftSwordEl.components['sword-controller'];
+          const rightSword = this.rightSwordEl && this.rightSwordEl.components['sword-controller'];
+
+          // 剣先での3Dボタン直接タッチ判定
+          if (state.phase !== 'playing' || state.paused) {
+            this.checkSwordVsButtons(leftSword);
+            this.checkSwordVsButtons(rightSword);
+          }
+
+          // パーティクルの更新
+          for (let i = 0; i < this.particles.length; i++) {
+            const p = this.particles[i];
+            if (!p.active) continue;
+            p.life -= dt;
+            if (p.life <= 0) {
+              p.active = false;
+              p.el.object3D.visible = false;
+            } else {
+              p.pos.addScaledVector(p.vel, dt);
+              p.el.object3D.position.copy(p.pos);
+              const s = Math.max(0.01, p.life / 0.35);
+              p.el.object3D.scale.set(s, s, s);
+            }
+          }
+
+          if (state.phase !== 'playing' || state.paused) return;
+
+          // プレイ進行・難易度上昇
+          state.elapsed += dt;
+          const diff = computeDifficultyParams(state.elapsed);
+
+          state.spawnTimer -= dt;
+          if (state.spawnTimer <= 0) {
+            this.spawnTarget(diff);
+            state.spawnTimer = diff.spawnInterval;
+          }
+
+          let hudDirty = false;
+
+          // ターゲットの移動・当たり判定
+          for (let i = 0; i < this.targets.length; i++) {
+            const t = this.targets[i];
+            if (!t.active) continue;
+
+            t.pos.addScaledVector(t.vel, dt);
+            t.el.object3D.position.copy(t.pos);
+            t.el.object3D.rotation.x += t.rotSpeed.x * dt;
+            t.el.object3D.rotation.y += t.rotSpeed.y * dt;
+
+            // 1. 両手の剣との当たり判定
+            const hitLeft = leftSword && leftSword.initialized &&
+              this.segmentSphereHit(leftSword.hiltWorld, leftSword.currTipWorld, t.pos, t.radius + 0.04);
+            const hitRight = rightSword && rightSword.initialized &&
+              this.segmentSphereHit(rightSword.hiltWorld, rightSword.currTipWorld, t.pos, t.radius + 0.04);
+
+            if (hitLeft || hitRight) {
+              if (t.type === 'hazard') {
+                // 当ててはいけない赤い機雷を斬った -> 即ゲームオーバー
+                if (hitLeft) leftSword.pulseHaptic(0.9, 250);
+                if (hitRight) rightSword.pulseHaptic(0.9, 250);
+                this.triggerGameOver('赤いトゲ機雷を斬ってしまった！');
+                return;
+              } else {
+                // 青い的を撃破
+                const swingSpd = hitLeft ? leftSword.swingSpeed : rightSword.swingSpeed;
+                state.combo += 1;
+                state.kills += 1;
+                if (state.combo > state.maxCombo) state.maxCombo = state.combo;
+                state.score += computeSlashScore(state.combo, swingSpd);
+
+                if (hitLeft) leftSword.pulseHaptic(0.65, 70);
+                if (hitRight) rightSword.pulseHaptic(0.65, 70);
+                sound.playSlash(state.combo);
+                this.spawnBurstParticles(t.pos, '#00f3ff');
+
+                t.active = false;
+                t.el.object3D.visible = false;
+                this.checkAchievements();
+                hudDirty = true;
+                continue;
+              }
+            }
+
+            // 2. プレイヤー本体（距離0.42m以内）への接触判定
+            const dx = t.pos.x - this.playerHeadPos.x;
+            const dz = t.pos.z - this.playerHeadPos.z;
+            const horizDistSq = dx * dx + dz * dz;
+            if (horizDistSq < 0.42 * 0.42) {
+              if (t.type === 'hazard') {
+                this.triggerGameOver('赤いトゲ機雷に接触した！');
+              } else {
+                this.triggerGameOver('青いターゲットに体当たりされた！');
+              }
+              return;
+            }
+
+            // プレイヤーを通過して後方1.8m以上離れた場合（赤い機雷は消滅、青い的はコンボ途切れで消滅）
+            if (t.pos.lengthSq() > 11 * 11) {
+              if (t.type === 'good' && state.combo > 0) {
+                state.combo = 0;
+                hudDirty = true;
+              }
+              t.active = false;
+              t.el.object3D.visible = false;
+            }
+          }
+
+          if (hudDirty || Math.floor(state.elapsed) !== Math.floor(state.elapsed - dt)) {
+            renderHudBoard();
+          }
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
