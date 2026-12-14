@@ -3,916 +3,847 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>VR射撃訓練場</title>
-<!-- A-Frame 1.8.0 (WebXR専用)。HTTPS(またはlocalhost)で開くこと -->
+<title>VRダーツ</title>
+<!-- A-Frame 1.8.0 固定（WebXR専用・HTTPS前提）。授業で多数台に配る場合は aframe.min.js を同じ場所に置いて src を書き換えると、回線に依存しません。 -->
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<style>
-  html, body { margin: 0; height: 100%; background: #0b1020; }
-  #fatal { display: none; color: #fff; font: 16px sans-serif; padding: 24px; }
-</style>
-</head>
-<body>
-<div id="fatal">A-Frameの読み込みに失敗しました。ネットワーク接続とHTTPSで開いているかを確認してください。</div>
 
-<a-scene id="scene" shooting-game
-         renderer="antialias: false; foveationLevel: 1; highRefreshRate: true"
-         webxr="optionalFeatures: local-floor, bounded-floor"
-         xr-mode-ui="enabled: true"
-         device-orientation-permission-ui="enabled: false"
-         background="color: #0b1020">
-  <a-entity id="rig" position="0 0 0">
-    <a-entity id="cam" camera="near: 0.05; far: 120" look-controls="pointerLockEnabled: false" position="0 1.6 0"></a-entity>
-  </a-entity>
-  <a-entity light="type: ambient; color: #b8c4e0; intensity: 0.8"></a-entity>
-  <a-entity light="type: directional; color: #ffffff; intensity: 0.7" position="2 6 4"></a-entity>
-</a-scene>
+<!-- ============================================================
+     コア（THREE/A-Frame に依存しない純粋ロジック：得点・投てき・ラウンド進行）
+     ============================================================ -->
+<script id="core">
+const Core = (function () {
+  'use strict';
+  const G = 1.6;          // 重力(m/s^2)。実物よりかなり弱くして、狙った方向にまっすぐ飛ぶ自然な感覚に
+  const GAIN = 1.6;         // 手の速さ→ダーツの速さの倍率
+  const MIN_SPEED = 2.0;    // これ未満は「弱すぎ」で投げ扱いにしない
+  const MAX_SPEED = 13;
+  const ROUNDS = 10, THROWS = 3;
+  const ORDER = [20,1,18,4,13,6,10,15,2,17,3,19,7,16,8,11,14,9,12,5];
+  // ボード半径Rに対する比率（VR向けに実物よりブル・リングを太めにしてある）
+  const RING = { bullIn: 0.07, bullOut: 0.15, trebIn: 0.52, trebOut: 0.62, dblIn: 0.90, dblOut: 1.0 };
+  const SURR = 1.3;         // 数字が書かれた黒い縁の半径比
+  const CAB = 1.45;         // 木枠の半径比（ここまでは「ふち」に刺さる）
+  const DIFF = {
+    easy:   { key: 'easy',   name: 'やさしい',   R: 0.34, dist: 1.9, assist: 0.70, sway: 0,    desc: 'ボードが大きく近い。投げの補正が強い' },
+    normal: { key: 'normal', name: 'ふつう',     R: 0.26, dist: 2.4, assist: 0.40, sway: 0,    desc: '標準の大きさと距離。投げの補正はふつう' },
+    hard:   { key: 'hard',   name: 'むずかしい', R: 0.22, dist: 2.8, assist: 0.20, sway: 0.25, desc: 'ボードが小さく遠く、ゆっくり左右に動く' }
+  };
 
-<!-- ============ 純粋ロジック(テスト対象。A-Frame/THREEに依存しない) ============ -->
-<script id="logic">
-// <logic>
-const GUNS = [
-  { id: 'pistol',     name: 'ピストル',     desc: '単発・正確',     interval: 0.25,  mag: 12, reload: 1.1, pellets: 1, spread: 0,   auto: false, haptic: 0.6, hapMs: 30 },
-  { id: 'machinegun', name: 'マシンガン',   desc: '連射・ばらつき', interval: 0.085, mag: 30, reload: 1.8, pellets: 1, spread: 0.9, auto: true,  haptic: 0.3, hapMs: 15 },
-  { id: 'shotgun',    name: 'ショットガン', desc: '散弾・近距離向け', interval: 0.85, mag: 6,  reload: 2.2, pellets: 8, spread: 3.5, auto: false, haptic: 1.0, hapMs: 80 }
-];
-
-const DIFFS = [
-  { key: 'easy',   label: 'EASY',   desc: 'ゆっくり・大きい的・照準ドットあり', time: 60, radius: 0.40, life: 7.0, maxActive: 4, spawn: 0.9, moveRatio: 0.15, moveSpeed: 0.8, zmin: 5, zmax: 12, aimDot: true,  bob: false },
-  { key: 'normal', label: 'NORMAL', desc: '標準・動く的が増える・照準ドットあり', time: 60, radius: 0.30, life: 4.5, maxActive: 5, spawn: 0.7, moveRatio: 0.40, moveSpeed: 1.6, zmin: 6, zmax: 16, aimDot: true,  bob: false },
-  { key: 'hard',   label: 'HARD',   desc: '小さく速い・遠い・照準ドットなし', time: 60, radius: 0.22, life: 3.0, maxActive: 6, spawn: 0.5, moveRatio: 0.60, moveSpeed: 2.6, zmin: 8, zmax: 20, aimDot: false, bob: true }
-];
-
-function ringScore(ratio) { // ratio = 中心からの距離 / 的の半径
-  if (ratio <= 0.25) return 100;
-  if (ratio <= 0.55) return 50;
-  return 20;
-}
-function comboMult(combo) { return 1 + Math.min(combo, 10) * 0.1; }
-
-function createGunState(g) { return { ammo: g.mag, nextFire: 0, reloadEnd: 0, pending: false }; }
-function isReloading(s, now) { return s.pending && s.reloadEnd > now; }
-// 戻り値: 'fire' | 'empty' | 'reloading' | 'wait'
-function tryFire(s, g, now) {
-  if (s.pending) return 'reloading';
-  if (s.ammo <= 0) return 'empty';
-  if (now < s.nextFire) return 'wait';
-  s.ammo -= 1;
-  s.nextFire = now + g.interval * 1000;
-  return 'fire';
-}
-function tryReload(s, g, now) {
-  if (s.pending) return false;
-  if (s.ammo >= g.mag) return false;
-  s.pending = true;
-  s.reloadEnd = now + g.reload * 1000;
-  return true;
-}
-function updateReload(s, g, now) { // 完了したら true
-  if (s.pending && now >= s.reloadEnd) { s.pending = false; s.ammo = g.mag; return true; }
-  return false;
-}
-function cancelReload(s) { s.pending = false; s.reloadEnd = 0; }
-function reloadProgress(s, g, now) {
-  if (!s.pending) return 0;
-  return Math.max(0, Math.min(1, 1 - (s.reloadEnd - now) / (g.reload * 1000)));
-}
-
-function dist3(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); }
-function isNear(a, b, r) { return dist3(a, b) <= r; }
-
-// 的の出現位置を決める。rand は 0..1 を返す関数。existing は [{x,y,z}]
-function pickSpawn(rand, d, existing) {
-  let best = null;
-  for (let i = 0; i < 24; i++) {
-    const z = -(d.zmin + rand() * (d.zmax - d.zmin));
-    const xlim = Math.min(7, Math.abs(z) * 0.55);
-    const x = (rand() * 2 - 1) * xlim;
-    const y = 0.7 + rand() * 2.0;
-    const ok = existing.every(e => Math.hypot(e.x - x, e.y - y, (e.z - z) * 0.3) >= 1.2);
-    const cand = { x, y, z, xlim };
-    if (!best) best = cand;
-    if (ok) { best = cand; break; }
+  // dx,dy: ボード中心からのずれ(m, 右と上が+)。R: ボード半径(m)
+  function scoreAt(dx, dy, R) {
+    const r = Math.hypot(dx, dy) / R;
+    if (r > RING.dblOut) return { points: 0, label: 'ふち', type: 'frame', seg: 0 };
+    if (r <= RING.bullIn) return { points: 50, label: 'ブルズアイ', type: 'bull', seg: 0 };
+    if (r <= RING.bullOut) return { points: 25, label: 'アウターブル', type: 'obull', seg: 0 };
+    let th = Math.atan2(dx, dy); if (th < 0) th += 2 * Math.PI;   // 真上から時計回り
+    const idx = Math.floor((th + Math.PI / 20) / (Math.PI / 10)) % 20;
+    const n = ORDER[idx];
+    if (r >= RING.trebIn && r <= RING.trebOut) return { points: n * 3, label: 'トリプル' + n, type: 'triple', seg: n };
+    if (r >= RING.dblIn) return { points: n * 2, label: 'ダブル' + n, type: 'double', seg: n };
+    return { points: n, label: String(n), type: 'single', seg: n };
   }
-  const moving = rand() < d.moveRatio;
-  const speed = d.moveSpeed * (0.6 + 0.8 * rand());
-  best.moving = moving;
-  best.vx = moving ? (rand() < 0.5 ? -1 : 1) * speed : 0;
-  return best;
-}
 
-function highScoreUpdate(prev, score) {
-  const p = Number(prev) || 0;
-  return score > p ? { best: score, isNew: true } : { best: p, isNew: false };
-}
-function accuracyPct(shots, hits) { return shots > 0 ? Math.round(hits / shots * 100) : 0; }
-// </logic>
+  function rankOf(total) {
+    if (total >= 900) return 'S';
+    if (total >= 650) return 'A';
+    if (total >= 450) return 'B';
+    if (total >= 250) return 'C';
+    return 'D';
+  }
+
+  // samples: [{t(ms),x,y,z}] 新しい順に末尾。直近約100msの平均速度(m/s)
+  function estimateVelocity(samples) {
+    const n = samples.length;
+    if (n < 2) return { x: 0, y: 0, z: 0 };
+    const last = samples[n - 1];
+    let first = samples[n - 2];
+    for (let i = n - 2; i >= 0; i--) { if (last.t - samples[i].t <= 100) first = samples[i]; else break; }
+    const dt = Math.max(0.016, (last.t - first.t) / 1000);
+    return { x: (last.x - first.x) / dt, y: (last.y - first.y) / dt, z: (last.z - first.z) / dt };
+  }
+
+  // 目標に向かう理想速度へ、ずれの大きさに応じて近づける（やさしいほど強い）
+  function assist(v, p, b, k) {
+    if (k <= 0 || v.z > -1.0) return v;
+    const dz = b.z - p.z; if (dz >= 0) return v;
+    const t = dz / v.z;
+    const lx = p.x + v.x * t, ly = p.y + v.y * t - 0.5 * G * t * t;
+    const err = Math.hypot(lx - b.x, ly - b.y);
+    const w = k * Math.max(0, 1 - err / 1.6);
+    if (w <= 0) return v;
+    const ivx = (b.x - p.x) / t, ivy = (b.y - p.y + 0.5 * G * t * t) / t;
+    return { x: v.x + (ivx - v.x) * w, y: v.y + (ivy - v.y) * w, z: v.z };
+  }
+
+  // vel: 手(ダーツ先端)の速度 / fwd: コントローラーの向き / start: 先端位置 / board: {x,y,z(前面)}
+  function makeThrow(vel, fwd, start, board, diff) {
+    const raw = Math.hypot(vel.x, vel.y, vel.z);
+    let sp = raw * GAIN;
+    if (sp < MIN_SPEED) return { weak: true, trivial: raw < 0.4 };
+    sp = Math.min(sp, MAX_SPEED);
+    let dx = vel.x / raw, dy = vel.y / raw, dz = vel.z / raw;
+    if (dx * fwd.x + dy * fwd.y + dz * fwd.z > 0.2) {   // 振った方向7割＋向き3割
+      dx = dx * 0.7 + fwd.x * 0.3; dy = dy * 0.7 + fwd.y * 0.3; dz = dz * 0.7 + fwd.z * 0.3;
+      const l = Math.hypot(dx, dy, dz); dx /= l; dy /= l; dz /= l;
+    }
+    let v = { x: dx * sp, y: dy * sp, z: dz * sp };
+    v = assist(v, start, board, diff.assist);
+    return { weak: false, vel: v };
+  }
+
+  // 1ステップ進める（THREE.Vector3でも素のオブジェクトでも動く）
+  function step(pos, vel, dt) {
+    vel.y -= G * dt;
+    pos.x += vel.x * dt; pos.y += vel.y * dt; pos.z += vel.z * dt;
+  }
+  // 面 z=planeZ を手前→奥へ横切ったら 0..1 の補間値、でなければ -1
+  function crossing(prev, pos, planeZ) {
+    if (prev.z > planeZ && pos.z <= planeZ) return (prev.z - planeZ) / (prev.z - pos.z);
+    return -1;
+  }
+
+  // ---- ラウンド進行 ----
+  function newRules() { return { round: 1, thrown: 0, roundScore: 0, total: 0, rounds: [], unresolved: 0, busy: false }; }
+  function canThrow(r) { return !r.busy && r.thrown < THROWS && r.unresolved === 0; }
+  function onThrow(r) { r.thrown++; r.unresolved++; }
+  function onResolve(r, points) {
+    r.unresolved--; r.total += points; r.roundScore += points;
+    return (r.thrown >= THROWS && r.unresolved === 0) ? 'roundEnd' : '';
+  }
+  function endRound(r) { r.rounds.push(r.roundScore); r.busy = true; }
+  function nextRound(r) {
+    if (r.round >= ROUNDS) return 'finished';
+    r.round++; r.thrown = 0; r.roundScore = 0; r.busy = false; return 'next';
+  }
+
+  return { G, GAIN, MIN_SPEED, MAX_SPEED, ROUNDS, THROWS, ORDER, RING, SURR, CAB, DIFF,
+           scoreAt, rankOf, estimateVelocity, assist, makeThrow, step, crossing,
+           newRules, canThrow, onThrow, onResolve, endRound, nextRound };
+})();
 </script>
 
-<!-- ============ ゲーム本体 ============ -->
-<script>
-if (!window.AFRAME) {
-  document.getElementById('fatal').style.display = 'block';
-} else {
-AFRAME.registerComponent('shooting-game', {
+<!-- ============================================================
+     ゲーム本体（A-Frameコンポーネント・UI・演出・音）
+     ============================================================ -->
+<script id="game">
+(function () {
+'use strict';
+if (!window.AFRAME) { document.addEventListener('DOMContentLoaded', function () { var f = document.getElementById('fallback'); if (f) f.style.display = 'block'; }); return; }
+const THREE = AFRAME.THREE, C = Core;
+const FONT = '"Hiragino Kaku Gothic ProN","Hiragino Sans","Noto Sans JP","Noto Sans CJK JP","Yu Gothic","Meiryo",sans-serif';
+const BOARD_Y = 1.55;
+
+/* ---------- 文字つき板（日本語はA-Frameの標準フォントに無いのでCanvasで描く） ---------- */
+function rr(g, x, y, w, h, r) {
+  g.beginPath(); g.moveTo(x + r, y);
+  g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+  g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+function drawLabel(cv, o) {
+  const W = cv.width, H = cv.height, g = cv.getContext('2d');
+  g.clearRect(0, 0, W, H);
+  const r = Math.min(o.radius * o.ppm, H / 2);
+  if (o.bg && o.bg !== 'none') { g.fillStyle = o.bg; rr(g, 0, 0, W, H, r); g.fill(); }
+  if (o.hover) { g.fillStyle = 'rgba(255,255,255,0.20)'; rr(g, 0, 0, W, H, r); g.fill(); }
+  if (o.border) {
+    const lw = Math.max(2, o.ppm * 0.008);
+    g.lineWidth = lw; g.strokeStyle = o.hover ? '#ffffff' : o.border;
+    rr(g, lw / 2, lw / 2, W - lw, H - lw, r); g.stroke();
+  }
+  const text = String(o.text || '');
+  if (!text) return;
+  const lines = text.split('\n');
+  let px = o.size * o.ppm;
+  g.font = 'bold ' + px + 'px ' + FONT;
+  let maxW = 0; lines.forEach(function (l) { maxW = Math.max(maxW, g.measureText(l).width); });
+  const avail = W * 0.94;
+  if (maxW > avail) { px *= avail / maxW; g.font = 'bold ' + px + 'px ' + FONT; }
+  const lh = px * 1.32, y0 = (H - lh * lines.length) / 2 + lh / 2;
+  g.textBaseline = 'middle'; g.textAlign = o.align === 'left' ? 'left' : 'center';
+  const x = o.align === 'left' ? W * 0.04 : W / 2;
+  g.fillStyle = o.fg;
+  lines.forEach(function (l, i) { g.fillText(l, x, y0 + i * lh); });
+}
+function mkTex(cv) {
+  const t = new THREE.CanvasTexture(cv);
+  if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4; return t;
+}
+AFRAME.registerComponent('ui-label', {
+  schema: { text: { default: '' }, w: { default: 0.5 }, h: { default: 0.15 }, size: { default: 0.06 },
+            fg: { default: '#ffffff' }, bg: { default: '#223355' }, border: { default: '' },
+            radius: { default: 0.02 }, align: { default: 'center' }, hover: { default: false }, ppm: { default: 640 } },
+  update: function () {
+    const d = this.data;
+    if (!this.mesh) {
+      this.cv = document.createElement('canvas');
+      this.cv.width = Math.max(16, Math.round(d.w * d.ppm));   // 大きさは最初に固定（途中で変えない）
+      this.cv.height = Math.max(16, Math.round(d.h * d.ppm));
+      drawLabel(this.cv, d);
+      this.tex = mkTex(this.cv);
+      this.mat = new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, toneMapped: false });
+      this.geo = new THREE.PlaneGeometry(d.w, d.h);
+      this.mesh = new THREE.Mesh(this.geo, this.mat);
+      this.el.setObject3D('mesh', this.mesh);
+    } else {
+      drawLabel(this.cv, d); this.tex.needsUpdate = true;
+    }
+  },
+  remove: function () {
+    if (this.mesh) { this.el.removeObject3D('mesh'); this.geo.dispose(); this.mat.dispose(); this.tex.dispose(); this.mesh = null; }
+  }
+});
+AFRAME.registerComponent('dart-game', { tick: function (t, dt) { if (window.__dartTick) window.__dartTick(t, dt); } });
+
+/* ---------- 効果音（WebAudioで合成。外部音源なし） ---------- */
+const Snd = {
+  ctx: null, master: null, nbuf: null,
   init: function () {
-    this.T = AFRAME.THREE;
-    this.ready = false;
-    this.state = 'title';       // title | countdown | playing | result
-    this.diffIdx = Number(this.load('fpsRange.diff', '1')) || 0;
-    if (this.diffIdx < 0 || this.diffIdx > 2) this.diffIdx = 1;
-    this.gunIdx = 0;
-    this.clock = 0;
-    this.targets = [];
-    this.score = 0; this.combo = 0; this.shots = 0; this.hits = 0; this.kills = 0; this.escaped = 0;
-    this.timeLeft = 0; this.countdown = 0; this.spawnTimer = 0;
-    this.result = null;
-    this.toastUntil = 0;
-    this.recoil = 0; this.flashUntil = 0;
-    this.mouse = { x: 0, y: 0, down: false, sx: 0, sy: 0 };
-    this.lastClick = 0; this.lastAdj = 0;
-    const self = this;
-    const go = function () { self.setup(); };
-    if (this.el.hasLoaded) go(); else this.el.addEventListener('loaded', go);
-  },
-
-  // ---------- 保存 ----------
-  load: function (k, d) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
-  save: function (k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} },
-
-  // ---------- セットアップ ----------
-  setup: function () {
-    const T = this.T, sceneEl = this.el;
-    this.scene3 = sceneEl.object3D;
-    this.renderer = sceneEl.renderer;
-    this.camEl = document.getElementById('cam');
-    this.rigObj = document.getElementById('rig').object3D;
-    this.camObj = this.camEl.object3D;
-    this.v1 = new T.Vector3(); this.v2 = new T.Vector3(); this.v3 = new T.Vector3();
-    this.q1 = new T.Quaternion();
-    this.ray = new T.Raycaster();
-
-    this.buildEnv();
-    this.buildTargetAssets();
-    this.buildGuns();
-    this.buildPools();
-    this.buildUI();
-    this.setupControllers();
-    this.setupDesktopInput();
-    this.resetGunStates();
-    this.setGun(0, true);
-    this.showTitle();
-
-    const self = this;
-    sceneEl.addEventListener('enter-vr', function () { self.ensureAudio(); });
-    this.ready = true;
-  },
-
-  // ---------- 環境 ----------
-  buildEnv: function () {
-    const T = this.T, s = this.scene3;
-    const L = (c) => new T.MeshLambertMaterial({ color: c });
-    const B = (c) => new T.MeshBasicMaterial({ color: c });
-    this.envMeshes = [];
-
-    const floor = new T.Mesh(new T.PlaneGeometry(22, 40), L(0x2a3350));
-    floor.rotation.x = -Math.PI / 2; floor.position.set(0, 0, -16);
-    s.add(floor); this.envMeshes.push(floor);
-
-    const back = new T.Mesh(new T.PlaneGeometry(22, 10), L(0x1a2036));
-    back.position.set(0, 5, -26); s.add(back); this.envMeshes.push(back);
-
-    const lw = new T.Mesh(new T.PlaneGeometry(40, 10), L(0x1f2640));
-    lw.rotation.y = Math.PI / 2; lw.position.set(-11, 5, -16); s.add(lw); this.envMeshes.push(lw);
-    const rw = new T.Mesh(new T.PlaneGeometry(40, 10), L(0x1f2640));
-    rw.rotation.y = -Math.PI / 2; rw.position.set(11, 5, -16); s.add(rw); this.envMeshes.push(rw);
-
-    const ceil = new T.Mesh(new T.PlaneGeometry(22, 40), B(0x0d1224));
-    ceil.rotation.x = Math.PI / 2; ceil.position.set(0, 6, -16); s.add(ceil);
-
-    // 天井ライト(発光ストリップ)
-    for (let i = 0; i < 6; i++) {
-      const strip = new T.Mesh(new T.BoxGeometry(6, 0.05, 0.3), B(0xdfe8ff));
-      strip.position.set(0, 5.95, -3 - i * 4); s.add(strip);
-    }
-    // 床の距離ライン + ラベル
-    const dists = [5, 10, 15, 20];
-    for (let i = 0; i < dists.length; i++) {
-      const d = dists[i];
-      const line = new T.Mesh(new T.PlaneGeometry(14, 0.08), B(0x4a77c9));
-      line.rotation.x = -Math.PI / 2; line.position.set(0, 0.005, -d); s.add(line);
-      const lab = this.makeLabel(1.2, 0.5, 256, 106);
-      lab.userData.draw((c, W, H) => { this.txt(c, d + 'm', W / 2, H / 2, 70, '#7fb0ff'); });
-      lab.rotation.x = -Math.PI / 2; lab.position.set(-5.2, 0.01, -d + 0.4); s.add(lab);
-    }
-    // プレイヤーのマット
-    const mat = new T.Mesh(new T.CircleGeometry(0.9, 32), L(0x3a4a78));
-    mat.rotation.x = -Math.PI / 2; mat.position.set(0, 0.01, 0); s.add(mat);
-
-    // 手すり(カウンター)とスコア表示台
-    const rail = new T.Mesh(new T.BoxGeometry(2.4, 0.08, 0.45), L(0x3b3f4d));
-    rail.position.set(0, 0.98, -1.15); s.add(rail);
-    for (const x of [-1.1, 1.1]) {
-      const leg = new T.Mesh(new T.BoxGeometry(0.06, 0.98, 0.06), L(0x2b2f3a));
-      leg.position.set(x, 0.49, -1.15); s.add(leg);
-    }
-    this.hud = this.makeLabel(1.4, 0.35, 1260, 315);
-    this.hud.rotation.x = -Math.PI / 3; this.hud.position.set(0, 1.08, -1.12);
-    s.add(this.hud);
-
-    // 中央トースト
-    this.toastLabel = this.makeLabel(1.6, 0.4, 1280, 320);
-    this.toastLabel.position.set(0, 2.0, -3.0); this.toastLabel.visible = false;
-    s.add(this.toastLabel);
-  },
-
-  // ---------- 的の素材 ----------
-  buildTargetAssets: function () {
-    const T = this.T;
-    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
-    const c = cv.getContext('2d'); const r = 128;
-    const ring = (rad, col) => { c.beginPath(); c.arc(r, r, rad, 0, Math.PI * 2); c.fillStyle = col; c.fill(); };
-    ring(128, '#111'); ring(122, '#f4f4f4'); ring(70, '#e53935'); ring(66, '#e53935');
-    // 比率 0.55 = 70/128, 0.25 = 32/128
-    ring(35, '#f4f4f4'); ring(32, '#fdd835');
-    c.strokeStyle = '#111'; c.lineWidth = 3;
-    c.beginPath(); c.arc(r, r, 70, 0, Math.PI * 2); c.stroke();
-    c.beginPath(); c.arc(r, r, 32, 0, Math.PI * 2); c.stroke();
-    this.targetTex = new T.CanvasTexture(cv);
-    if (T.SRGBColorSpace) this.targetTex.colorSpace = T.SRGBColorSpace;
-    this.targetMat = new T.MeshBasicMaterial({ map: this.targetTex, side: T.DoubleSide });
-    this.targetHitMat = new T.MeshBasicMaterial({ map: this.targetTex, color: 0x66ff88, side: T.DoubleSide });
-    this.targetGeo = new T.CircleGeometry(1, 40);
-    this.poleGeo = new T.CylinderGeometry(0.025, 0.025, 6, 6);
-    this.poleMat = new T.MeshLambertMaterial({ color: 0x555b6e });
-  },
-
-  // ---------- 銃モデル ----------
-  buildGuns: function () {
-    const T = this.T;
-    const lamb = (c) => new T.MeshLambertMaterial({ color: c });
-    const box = (w, h, d, x, y, z, m) => { const o = new T.Mesh(new T.BoxGeometry(w, h, d), m); o.position.set(x, y, z); return o; };
-    const cyl = (r, len, x, y, z, m) => { const o = new T.Mesh(new T.CylinderGeometry(r, r, len, 10), m); o.rotation.x = Math.PI / 2; o.position.set(x, y, z); return o; };
-    const dark = lamb(0x2b2f3a), metal = lamb(0x9aa3b8), wood = lamb(0x7a4b2a), orange = lamb(0xd9822b);
-
-    this.gunRoot = new T.Group();
-    this.gunVis = new T.Group();
-    this.gunRoot.add(this.gunVis);
-    this.gunModels = []; this.muzzles = []; this.flashes = [];
-
-    const pistol = new T.Group();
-    pistol.add(box(0.035, 0.05, 0.16, 0, 0, -0.04, metal));
-    pistol.add(box(0.03, 0.09, 0.04, 0, -0.07, 0.03, dark));
-    pistol.add(box(0.036, 0.012, 0.05, 0, 0.03, -0.11, orange));
-    const mg = new T.Group();
-    mg.add(box(0.04, 0.06, 0.28, 0, 0, -0.08, dark));
-    mg.add(box(0.03, 0.12, 0.05, 0, -0.09, -0.06, metal));
-    mg.add(box(0.03, 0.08, 0.04, 0, -0.06, 0.05, dark));
-    mg.add(cyl(0.012, 0.18, 0, 0.005, -0.30, metal));
-    const sg = new T.Group();
-    sg.add(cyl(0.018, 0.5, 0, 0.01, -0.25, metal));
-    sg.add(cyl(0.015, 0.36, 0, -0.022, -0.22, dark));
-    sg.add(box(0.046, 0.04, 0.12, 0, -0.02, -0.26, wood));
-    sg.add(box(0.04, 0.07, 0.22, 0, -0.005, 0.0, wood));
-    const mz = [-0.125, -0.40, -0.52];
-    [pistol, mg, sg].forEach((g, i) => {
-      this.gunVis.add(g); this.gunModels.push(g);
-      const m = new T.Object3D(); m.position.set(0, 0.01, mz[i]); this.gunRoot.add(m); this.muzzles.push(m);
-      const f = new T.Mesh(new T.SphereGeometry(i === 2 ? 0.06 : 0.035, 8, 6), new T.MeshBasicMaterial({ color: 0xffd36b }));
-      f.visible = false; m.add(f); this.flashes.push(f);
-    });
-    // 弾数ラベル(銃の上)
-    this.ammoLabel = this.makeLabel(0.14, 0.07, 280, 140);
-    this.ammoLabel.rotation.x = -65 * Math.PI / 180; this.ammoLabel.position.set(0, 0.085, -0.03);
-    this.gunRoot.add(this.ammoLabel);
-    // 左手が近づいたときのリロード用ハロー
-    this.reloadHint = new T.Mesh(new T.SphereGeometry(0.13, 12, 8), new T.MeshBasicMaterial({ color: 0x44aaff, transparent: true, opacity: 0.22, depthWrite: false }));
-    this.reloadHint.position.set(0, 0, -0.05); this.reloadHint.visible = false;
-    this.gunRoot.add(this.reloadHint);
-    this.scene3.add(this.gunRoot);
-
-    // 左手モデル
-    this.leftModel = new T.Group();
-    this.leftModel.add(box(0.045, 0.045, 0.14, 0, 0, 0.03, dark));
-    this.leftModel.add(box(0.05, 0.012, 0.05, 0, 0.03, 0.0, orange));
-    this.leftModel.visible = false;
-    this.scene3.add(this.leftModel);
-  },
-
-  // ---------- プール(弾道/弾痕/スコア表示) ----------
-  buildPools: function () {
-    const T = this.T, s = this.scene3;
-    this.tracers = [];
-    for (let i = 0; i < 24; i++) {
-      const m = new T.Mesh(new T.BoxGeometry(0.012, 0.012, 1), new T.MeshBasicMaterial({ color: 0xffe9a0, transparent: true, opacity: 0.8 }));
-      m.visible = false; s.add(m); this.tracers.push({ mesh: m, until: 0 });
-    }
-    this.tracerIdx = 0;
-    this.decals = []; this.decalIdx = 0;
-    const dg = new T.CircleGeometry(0.05, 10), dm = new T.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.65, depthWrite: false });
-    for (let i = 0; i < 32; i++) { const m = new T.Mesh(dg, dm); m.visible = false; s.add(m); this.decals.push(m); }
-    this.pops = []; this.popIdx = 0;
-    for (let i = 0; i < 6; i++) {
-      const l = this.makeLabel(0.5, 0.2, 256, 100); l.visible = false; s.add(l);
-      this.pops.push({ mesh: l, until: 0, start: 0, base: 0 });
-    }
-  },
-
-  // ---------- 汎用: キャンバス文字ラベル ----------
-  makeLabel: function (w, h, pw, ph) {
-    const T = this.T;
-    const cv = document.createElement('canvas'); cv.width = pw; cv.height = ph;
-    const ctx = cv.getContext('2d');
-    const tex = new T.CanvasTexture(cv);
-    if (T.SRGBColorSpace) tex.colorSpace = T.SRGBColorSpace;
-    const mat = new T.MeshBasicMaterial({ map: tex, transparent: true, side: T.DoubleSide });
-    const mesh = new T.Mesh(new T.PlaneGeometry(w, h), mat);
-    mesh.userData.draw = function (fn) { ctx.clearRect(0, 0, pw, ph); fn(ctx, pw, ph); tex.needsUpdate = true; };
-    return mesh;
-  },
-  txt: function (c, str, x, y, size, color, align, weight) {
-    c.font = (weight || 'bold') + ' ' + size + 'px "Hiragino Sans","Noto Sans JP","Noto Sans CJK JP","Meiryo",sans-serif';
-    c.fillStyle = color || '#fff'; c.textAlign = align || 'center'; c.textBaseline = 'middle';
-    c.fillText(str, x, y);
-  },
-  rr: function (c, x, y, w, h, r) {
-    c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
-    c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
-  },
-
-  // ---------- メニューUI ----------
-  buildUI: function () {
-    const T = this.T, self = this;
-    this.PPM = 800;
-    this.menu = new T.Group(); this.menu.position.set(0, 1.45, -2.2);
-    this.panel = this.makeLabel(1.6, 1.5, 1280, 1200);
-    this.menu.add(this.panel);
-    this.buttons = [];
-    const addBtn = (text, x, y, w, h, onClick, selFn) => {
-      const mesh = this.makeLabel(w, h, Math.round(w * this.PPM), Math.round(h * this.PPM));
-      mesh.position.set(x, y, 0.01); this.menu.add(mesh);
-      const b = { mesh, text, onClick, selFn: selFn || null, hov: false, key: '', group: '' };
-      this.buttons.push(b); return b;
-    };
-    this.diffBtns = DIFFS.map((d, i) => {
-      const b = addBtn(d.label, (i - 1) * 0.52, 0.32, 0.46, 0.17, function () { self.diffIdx = i; self.save('fpsRange.diff', i); self.sfx('click'); self.drawTitle(); }, function () { return self.diffIdx === i; });
-      b.group = 'title'; return b;
-    });
-    this.startBtn = addBtn('スタート', 0, -0.58, 0.8, 0.2, function () { self.startGame(); });
-    this.startBtn.group = 'title';
-    this.againBtn = addBtn('もう一度', -0.4, -0.5, 0.7, 0.2, function () { self.startGame(); });
-    this.againBtn.group = 'result';
-    this.toTitleBtn = addBtn('タイトルへ', 0.4, -0.5, 0.7, 0.2, function () { self.toTitle(); });
-    this.toTitleBtn.group = 'result';
-    this.scene3.add(this.menu);
-  },
-  drawBtn: function (b) {
-    const key = b.text + '|' + (b.selFn && b.selFn() ? 1 : 0) + '|' + (b.hov ? 1 : 0);
-    if (b.key === key) return; b.key = key;
-    const sel = b.selFn && b.selFn();
-    const self = this;
-    b.mesh.userData.draw(function (c, W, H) {
-      c.fillStyle = sel ? (b.hov ? '#42a5f5' : '#1e88e5') : (b.hov ? '#3a4d7a' : '#243252');
-      self.rr(c, 4, 4, W - 8, H - 8, 26); c.fill();
-      c.lineWidth = b.hov ? 8 : 4; c.strokeStyle = b.hov ? '#ffffff' : '#5c7bbd'; c.stroke();
-      self.txt(c, b.text, W / 2, H / 2 + 2, Math.round(H * 0.42), '#fff');
-    });
-  },
-  panelBg: function (c, W, H) {
-    c.fillStyle = 'rgba(10,18,40,0.93)'; this.rr(c, 6, 6, W - 12, H - 12, 40); c.fill();
-    c.lineWidth = 6; c.strokeStyle = '#3aa0ff'; c.stroke();
-  },
-  drawTitle: function () {
-    const self = this, P = this.PPM, d = DIFFS[this.diffIdx];
-    const hi = Number(this.load('fpsRange.hi.' + d.key, '0')) || 0;
-    const hgt = this.rigObj ? this.rigObj.position.y : 0;
-    this.panel.userData.draw(function (c, W, H) {
-      const y = (m) => H / 2 - m * P;
-      self.panelBg(c, W, H);
-      self.txt(c, 'VR射撃訓練場', W / 2, y(0.62), 92, '#ffffff');
-      self.txt(c, '制限時間60秒。的を撃ってスコアを稼ごう', W / 2, y(0.49), 42, '#9ec8ff');
-      self.txt(c, d.desc, W / 2, y(0.19), 38, '#ffd27a');
-      self.txt(c, 'ハイスコア(' + d.label + '): ' + hi, W / 2, y(0.09), 42, '#ffffff');
-      self.txt(c, 'ピストル / マシンガン / ショットガン', W / 2, y(-0.02), 42, '#9ec8ff');
-      self.txt(c, '右トリガー:発射   Aボタン:銃を切り替え', W / 2, y(-0.12), 40, '#ffffff');
-      self.txt(c, '左手を銃に近づけてトリガー:リロード', W / 2, y(-0.20), 40, '#ffffff');
-      self.txt(c, '左Yボタン:やめる   左スティック上下:高さ補正', W / 2, y(-0.28), 36, '#cfd8ee');
-      self.txt(c, '高さ補正: ' + (hgt >= 0 ? '+' : '') + hgt.toFixed(2) + 'm', W / 2, y(-0.36), 36, '#cfd8ee');
-      self.txt(c, 'PC確認用: クリック/Enter, R=リロード, Q/E=銃切替', W / 2, y(-0.68), 30, '#7f8aa5');
-    });
-  },
-  drawResult: function () {
-    const self = this, P = this.PPM, r = this.result, d = DIFFS[this.diffIdx];
-    this.panel.userData.draw(function (c, W, H) {
-      const y = (m) => H / 2 - m * P;
-      self.panelBg(c, W, H);
-      self.txt(c, 'RESULT (' + d.label + ')', W / 2, y(0.6), 70, '#ffffff');
-      self.txt(c, 'スコア', W / 2, y(0.40), 46, '#9ec8ff');
-      self.txt(c, String(r.score), W / 2, y(0.22), 120, '#ffd27a');
-      self.txt(c, '撃破 ' + r.kills + '   逃げられた ' + r.escaped, W / 2, y(0.02), 46, '#ffffff');
-      self.txt(c, '命中率 ' + r.acc + '%  (' + r.hits + '/' + r.shots + ')', W / 2, y(-0.10), 46, '#ffffff');
-      self.txt(c, r.isNew ? 'ハイスコア更新!  ' + r.best : 'ハイスコア ' + r.best, W / 2, y(-0.24), 52, r.isNew ? '#ff8a65' : '#cfd8ee');
-    });
-  },
-  setMenu: function (mode) { // 'title' | 'result' | null
-    this.menuMode = mode;
-    this.menu.visible = !!mode;
-    for (const b of this.buttons) { b.mesh.visible = (b.group === mode); b.hov = false; }
-    if (mode === 'title') this.drawTitle();
-    if (mode === 'result') this.drawResult();
-  },
-
-  // ---------- コントローラー ----------
-  setupControllers: function () {
-    const T = this.T, self = this;
-    this.ctrls = [];
-    for (let i = 0; i < 2; i++) {
-      const obj = this.renderer.xr.getController(i);
-      this.rigObj.add(obj);
-      const st = { obj, hand: null, src: null, gp: null, prev: { trig: false, grip: false, a: false, b: false }, cur: { trig: false, grip: false, a: false, b: false, ax: [0, 0, 0, 0] }, edge: {}, ptr: null };
-      obj.addEventListener('connected', function (e) { st.src = e.data; st.hand = e.data.handedness; st.gp = e.data.gamepad || null; });
-      obj.addEventListener('disconnected', function () { st.src = null; st.hand = null; st.gp = null; });
-      st.ptr = new T.Mesh(new T.BoxGeometry(0.004, 0.004, 1), new T.MeshBasicMaterial({ color: 0x66ccff }));
-      st.ptr.visible = false; obj.add(st.ptr);
-      this.ctrls.push(st);
-    }
-  },
-  pollInput: function () {
-    for (const c of this.ctrls) {
-      const gp = c.gp;
-      if (!gp) { c.cur = { trig: false, grip: false, a: false, b: false, ax: [0, 0, 0, 0] }; c.edge = {}; continue; }
-      const b = gp.buttons;
-      const p = (i) => !!(b[i] && b[i].pressed);
-      const cur = { trig: p(0), grip: p(1), a: p(4), b: p(5), ax: gp.axes || [0, 0, 0, 0] };
-      c.edge = { trigDown: cur.trig && !c.prev.trig, gripDown: cur.grip && !c.prev.grip, aDown: cur.a && !c.prev.a, bDown: cur.b && !c.prev.b };
-      c.prev = { trig: cur.trig, grip: cur.grip, a: cur.a, b: cur.b };
-      c.cur = cur;
-      c.obj.updateMatrixWorld(true);
-    }
-    this.R = this.ctrls.find((c) => c.hand === 'right' && c.gp) || null;
-    this.L = this.ctrls.find((c) => c.hand === 'left' && c.gp) || null;
-  },
-  haptic: function (st, intensity, ms) {
     try {
-      const gp = st && st.gp; if (!gp) return;
-      const a = gp.hapticActuators && gp.hapticActuators[0];
-      if (a && a.pulse) { a.pulse(intensity, ms); return; }
-      if (gp.vibrationActuator && gp.vibrationActuator.playEffect) {
-        gp.vibrationActuator.playEffect('dual-rumble', { startDelay: 0, duration: ms, weakMagnitude: intensity, strongMagnitude: intensity });
-      }
-    } catch (e) {}
-  },
-
-  // ---------- PC用の確認入力 ----------
-  setupDesktopInput: function () {
-    const self = this;
-    const el = this.renderer.domElement;
-    const toNdc = function (e) {
-      const r = el.getBoundingClientRect();
-      return { x: ((e.clientX - r.left) / r.width) * 2 - 1, y: -((e.clientY - r.top) / r.height) * 2 + 1 };
-    };
-    window.addEventListener('mousemove', function (e) { const n = toNdc(e); self.mouse.x = n.x; self.mouse.y = n.y; });
-    window.addEventListener('mousedown', function (e) {
-      if (self.renderer.xr.isPresenting || e.button !== 0) return;
-      self.ensureAudio();
-      self.mouse.sx = e.clientX; self.mouse.sy = e.clientY;
-      if (self.state === 'playing') self.tryShoot();
-    });
-    window.addEventListener('click', function (e) {
-      if (self.renderer.xr.isPresenting) return;
-      if (self.menuMode && Math.hypot(e.clientX - self.mouse.sx, e.clientY - self.mouse.sy) < 6) {
-        const hit = self.pickButtonFromMouse();
-        if (hit) hit.onClick();
-      }
-    });
-    window.addEventListener('keydown', function (e) {
-      if (self.renderer.xr.isPresenting) return;
-      self.ensureAudio();
-      const k = e.key.toLowerCase();
-      if (k === 'r' && self.state === 'playing') self.doReload();
-      else if ((k === 'q' || k === 'e' || k === '1' || k === '2' || k === '3') && self.state === 'playing') {
-        if (k === '1') self.setGun(0); else if (k === '2') self.setGun(1); else if (k === '3') self.setGun(2);
-        else self.cycleGun(k === 'e' ? 1 : -1);
-      }
-      else if (k === ' ' && self.state === 'playing') { e.preventDefault(); if (GUNS[self.gunIdx].auto || !e.repeat) self.tryShoot(); }
-      else if (k === 'enter' && (self.state === 'title' || self.state === 'result')) self.startGame();
-      else if (k === 'escape' && self.state !== 'title') self.toTitle();
-    });
-  },
-  pickButtonFromMouse: function () {
-    this.ray.setFromCamera({ x: this.mouse.x, y: this.mouse.y }, this.el.camera);
-    return this.raycastButtons(this.ray).button;
-  },
-  raycastButtons: function (ray) {
-    const list = this.buttons.filter((b) => b.mesh.visible && this.menu.visible);
-    const hits = ray.intersectObjects(list.map((b) => b.mesh), false);
-    if (!hits.length) return { button: null, dist: 0 };
-    const b = list.find((x) => x.mesh === hits[0].object);
-    return { button: b, dist: hits[0].distance };
-  },
-
-  // ---------- 音(WebAudio合成) ----------
-  ensureAudio: function () {
-    try {
-      if (!this.ac) {
+      if (!this.ctx) {
         const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-        this.ac = new AC(); this.master = this.ac.createGain(); this.master.gain.value = 0.5; this.master.connect(this.ac.destination);
-        const len = this.ac.sampleRate, buf = this.ac.createBuffer(1, len, this.ac.sampleRate), d = buf.getChannelData(0);
-        for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
-        this.noiseBuf = buf;
+        this.ctx = new AC(); this.master = this.ctx.createGain(); this.master.gain.value = 0.35; this.master.connect(this.ctx.destination);
+        const n = Math.floor(this.ctx.sampleRate * 0.5), b = this.ctx.createBuffer(1, n, this.ctx.sampleRate), d = b.getChannelData(0);
+        for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; this.nbuf = b;
       }
-      if (this.ac.state === 'suspended') this.ac.resume();
+      if (this.ctx.state === 'suspended') this.ctx.resume();
     } catch (e) {}
   },
   tone: function (f0, f1, dur, type, vol, delay) {
-    if (!this.ac) return;
-    const t = this.ac.currentTime + (delay || 0);
-    const o = this.ac.createOscillator(), g = this.ac.createGain();
-    o.type = type || 'sine'; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
-    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.02);
+    try {
+      if (!this.ctx) return; const t = this.ctx.currentTime + (delay || 0);
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.type = type || 'sine'; o.frequency.setValueAtTime(f0, t);
+      if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(1, f1), t + dur);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.03);
+    } catch (e) {}
   },
-  noise: function (dur, vol, fc) {
-    if (!this.ac || !this.noiseBuf) return;
-    const t = this.ac.currentTime;
-    const s = this.ac.createBufferSource(), f = this.ac.createBiquadFilter(), g = this.ac.createGain();
-    s.buffer = this.noiseBuf; f.type = 'lowpass'; f.frequency.value = fc;
-    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    s.connect(f); f.connect(g); g.connect(this.master); s.start(t); s.stop(t + dur + 0.02);
+  noise: function (dur, ftype, f0, f1, vol, delay) {
+    try {
+      if (!this.ctx) return; const t = this.ctx.currentTime + (delay || 0);
+      const s = this.ctx.createBufferSource(), f = this.ctx.createBiquadFilter(), g = this.ctx.createGain();
+      s.buffer = this.nbuf; f.type = ftype; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      s.connect(f); f.connect(g); g.connect(this.master); s.start(t); s.stop(t + dur + 0.03);
+    } catch (e) {}
   },
-  sfx: function (name) {
-    if (!this.ac) return;
-    switch (name) {
-      case 'pistol': this.noise(0.12, 0.9, 2500); this.tone(220, 60, 0.12, 'square', 0.3); break;
-      case 'machinegun': this.noise(0.07, 0.6, 3000); this.tone(180, 70, 0.07, 'square', 0.22); break;
-      case 'shotgun': this.noise(0.35, 1.0, 1400); this.tone(120, 40, 0.3, 'sawtooth', 0.45); break;
-      case 'empty': this.tone(1200, 900, 0.04, 'square', 0.2); break;
-      case 'reload': this.tone(500, 300, 0.05, 'square', 0.2); this.tone(700, 450, 0.05, 'square', 0.2, 0.12); break;
-      case 'reloaded': this.tone(600, 900, 0.08, 'square', 0.2); break;
-      case 'hit': this.tone(1200, 1700, 0.08, 'triangle', 0.3); break;
-      case 'bull': this.tone(1500, 2400, 0.14, 'triangle', 0.3); this.tone(2000, 2000, 0.2, 'sine', 0.15, 0.05); break;
-      case 'click': this.tone(900, 700, 0.04, 'square', 0.15); break;
-      case 'start': this.tone(500, 900, 0.18, 'triangle', 0.3); break;
-      case 'tick': this.tone(700, 700, 0.06, 'sine', 0.25); break;
-      case 'end': this.tone(800, 400, 0.4, 'triangle', 0.3); break;
-    }
+  ui: function () { this.tone(720, 900, 0.07, 'sine', 0.35); },
+  grab: function () { this.tone(900, 640, 0.05, 'square', 0.12); },
+  throwS: function () { this.noise(0.18, 'bandpass', 500, 2400, 0.5); },
+  weak: function () { this.tone(260, 180, 0.15, 'triangle', 0.3); },
+  miss: function () { this.tone(190, 90, 0.25, 'sawtooth', 0.18); },
+  hit: function (res) {
+    this.tone(200, 60, 0.13, 'sine', 0.7); this.noise(0.07, 'highpass', 2500, 1500, 0.35);
+    if (res.type === 'bull') { [660, 880, 1320].forEach((f, i) => this.tone(f, f, 0.22, 'sine', 0.3, 0.08 + i * 0.09)); }
+    else if (res.type === 'obull') { this.tone(880, 880, 0.2, 'sine', 0.28, 0.08); this.tone(1100, 1100, 0.2, 'sine', 0.24, 0.16); }
+    else if (res.type === 'triple' || res.type === 'double') { this.tone(990, 1320, 0.18, 'sine', 0.26, 0.07); }
+    else if (res.points > 0) { this.tone(740, 740, 0.08, 'sine', 0.16, 0.06); }
   },
+  round: function () { this.tone(660, 660, 0.15, 'sine', 0.3); this.tone(880, 880, 0.25, 'sine', 0.3, 0.14); },
+  start: function () { this.tone(520, 520, 0.12, 'triangle', 0.3); this.tone(780, 780, 0.2, 'triangle', 0.3, 0.12); },
+  result: function () { [523, 659, 784, 1046].forEach((f, i) => this.tone(f, f, 0.3, 'triangle', 0.3, i * 0.14)); }
+};
+const unlock = function () { Snd.init(); };
+window.addEventListener('pointerdown', unlock); window.addEventListener('keydown', unlock);
 
-  // ---------- 状態遷移 ----------
-  showTitle: function () {
-    this.state = 'title'; this.setMenu('title'); this.hud.visible = false; this.hideToast();
-    this.clearTargets(); this.clearDecals();
+/* ---------- 保存（localStorage。使えない環境でも落とさない） ---------- */
+const KEY = 'darts_vr_v1';
+const Save = {
+  d: { hs: { easy: 0, normal: 0, hard: 0 }, offset: 0, seen: false, diff: 'normal' },
+  load: function () {
+    try { const j = JSON.parse(localStorage.getItem(KEY) || 'null');
+      if (j) { this.d.hs = Object.assign(this.d.hs, j.hs || {}); this.d.offset = +j.offset || 0; this.d.seen = !!j.seen; if (C.DIFF[j.diff]) this.d.diff = j.diff; }
+    } catch (e) {}
   },
-  toTitle: function () { this.sfx('click'); this.showTitle(); },
-  resetGunStates: function () {
-    this.gs = GUNS.map((g) => createGunState(g));
-  },
-  startGame: function () {
-    this.ensureAudio(); this.sfx('start');
-    this.resetGunStates(); this.setGun(this.gunIdx, true);
-    this.clearTargets(); this.clearDecals();
-    this.score = 0; this.combo = 0; this.shots = 0; this.hits = 0; this.kills = 0; this.escaped = 0;
-    this.state = 'countdown'; this.countdown = 3; this.lastCountInt = 4;
-    this.setMenu(null); this.hud.visible = true; this.hudKey = '';
-  },
-  endGame: function () {
-    this.state = 'result';
-    const d = DIFFS[this.diffIdx], k = 'fpsRange.hi.' + d.key;
-    const up = highScoreUpdate(this.load(k, '0'), this.score);
-    if (up.isNew) this.save(k, up.best);
-    this.result = { score: this.score, kills: this.kills, escaped: this.escaped, shots: this.shots, hits: this.hits, acc: accuracyPct(this.shots, this.hits), best: up.best, isNew: up.isNew };
-    this.clearTargets(); this.hideToast(); this.hud.visible = false;
-    this.setMenu('result'); this.sfx('end');
-  },
+  save: function () { try { localStorage.setItem(KEY, JSON.stringify(this.d)); } catch (e) {} }
+};
 
-  // ---------- 銃の管理 ----------
-  setGun: function (i, force) {
-    if (!force && i === this.gunIdx) return;
-    if (this.gs && !force) cancelReload(this.gs[this.gunIdx]);
-    this.gunIdx = (i + GUNS.length) % GUNS.length;
-    this.gunModels.forEach((m, k) => { m.visible = (k === this.gunIdx); });
-    this.ammoKey = '';
-    if (!force) this.sfx('click');
-  },
-  cycleGun: function (dir) { this.setGun(this.gunIdx + dir); },
-  doReload: function () {
-    const g = GUNS[this.gunIdx], s = this.gs[this.gunIdx];
-    if (tryReload(s, g, this.clock)) { this.sfx('reload'); this.haptic(this.L, 0.4, 40); this.haptic(this.R, 0.3, 40); }
-  },
+/* ---------- ゲーム状態 ---------- */
+const S = {
+  mode: 'title',            // title / tutorial / playing / result
+  paused: false, confirm: false,
+  diff: 'normal', offset: 0,
+  rules: C.newRules(), clock: 0, held: null,
+  darts: [], timers: [], msgUntil: 0, lastResult: null, tutPage: 0, tutFrom: 'title'
+};
+let scene, rig, rightHand, leftHand, mouseEl, boardEl, boardInner, backGroup, hudEl, msgEl;
+let P = {}, lastTime = 0, ready = false;
+const V = { p: new THREE.Vector3(), q: new THREE.Quaternion(), f: new THREE.Vector3(), a: new THREE.Vector3(), e: new THREE.Euler() };
+const FWD = new THREE.Vector3(0, 0, -1);
 
-  // ---------- 射撃 ----------
-  tryShoot: function () {
-    const g = GUNS[this.gunIdx], s = this.gs[this.gunIdx];
-    const r = tryFire(s, g, this.clock);
-    if (r === 'fire') this.shoot(g);
-    else if (r === 'empty' && this.clock - this.lastClick > 250) {
-      this.lastClick = this.clock; this.sfx('empty'); this.showToast('リロード! 左手を銃に近づけてトリガー', 900);
-    }
-  },
-  aimRay: function (out) { // out.origin, out.quat, out.muzzle
-    const xr = this.renderer.xr.isPresenting && this.R;
-    this.muzzles[this.gunIdx].getWorldPosition(out.muzzle);
-    if (xr) {
-      this.gunRoot.getWorldQuaternion(out.quat); out.origin.copy(out.muzzle);
-    } else {
-      this.el.camera.getWorldQuaternion(out.quat); this.el.camera.getWorldPosition(out.origin);
-    }
-  },
-  shoot: function (g) {
-    const T = this.T;
-    if (!this._aim) this._aim = { origin: new T.Vector3(), quat: new T.Quaternion(), muzzle: new T.Vector3() };
-    const A = this._aim; this.aimRay(A);
-    const list = this.targets.filter((t) => !t.dying).map((t) => t.mesh).concat(this.envMeshes);
-    const best = new Map(); let any = false;
-    const dir = this.v1, end = this.v2;
-    for (let p = 0; p < g.pellets; p++) {
-      dir.set(0, 0, -1);
-      if (g.spread > 0) {
-        const ang = Math.tan(g.spread * Math.PI / 180) * Math.sqrt(Math.random()), th = Math.random() * Math.PI * 2;
-        dir.set(Math.cos(th) * ang, Math.sin(th) * ang, -1).normalize();
+/* ---------- ダーツのモデル（プリミティブのみ。先端が原点、-Z向き） ---------- */
+const DG = {
+  tip: new THREE.ConeGeometry(0.0035, 0.04, 8).rotateX(-Math.PI / 2).translate(0, 0, 0.02),
+  barrel: new THREE.CylinderGeometry(0.0048, 0.0048, 0.05, 10).rotateX(Math.PI / 2).translate(0, 0, 0.065),
+  shaft: new THREE.CylinderGeometry(0.0026, 0.0026, 0.05, 6).rotateX(Math.PI / 2).translate(0, 0, 0.115),
+  fin1: new THREE.BoxGeometry(0.0015, 0.04, 0.045).translate(0, 0, 0.1625),
+  fin2: new THREE.BoxGeometry(0.0015, 0.04, 0.045).translate(0, 0, 0.1625).rotateZ(Math.PI / 2)
+};
+const DM = {
+  tip: new THREE.MeshLambertMaterial({ color: 0xeeeeee }), barrel: new THREE.MeshLambertMaterial({ color: 0xc9ccd6 }),
+  shaft: new THREE.MeshLambertMaterial({ color: 0x333333 }),
+  fins: [0xe53935, 0x1e88e5, 0xfdd835].map(c => new THREE.MeshLambertMaterial({ color: c, side: THREE.DoubleSide }))
+};
+function makeDart(ci) {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(DG.tip, DM.tip), new THREE.Mesh(DG.barrel, DM.barrel), new THREE.Mesh(DG.shaft, DM.shaft),
+        new THREE.Mesh(DG.fin1, DM.fins[ci % 3]), new THREE.Mesh(DG.fin2, DM.fins[ci % 3]));
+  g.scale.setScalar(1.4);
+  return g;
+}
+
+/* ---------- ダーツボード（Canvasで描いたテクスチャ） ---------- */
+function makeBoardTexture() {
+  const N = 1024, cv = document.createElement('canvas'); cv.width = cv.height = N;
+  const g = cv.getContext('2d'), c = N / 2, k = c / C.SURR, R = C.RING;
+  g.fillStyle = '#121212'; g.beginPath(); g.arc(c, c, c, 0, Math.PI * 2); g.fill();
+  const deg = Math.PI / 180;
+  function ann(rIn, rOut, a0, a1, col) { g.fillStyle = col; g.beginPath(); g.arc(c, c, rOut * k, a0, a1, false); g.arc(c, c, rIn * k, a1, a0, true); g.closePath(); g.fill(); }
+  for (let i = 0; i < 20; i++) {
+    const a0 = -Math.PI / 2 + (i * 18 - 9) * deg, a1 = a0 + 18 * deg, even = i % 2 === 0;
+    ann(R.bullOut, R.dblOut, a0, a1, even ? '#1b1b1b' : '#e9ddb4');
+    ann(R.trebIn, R.trebOut, a0, a1, even ? '#c62828' : '#2e7d32');
+    ann(R.dblIn, R.dblOut, a0, a1, even ? '#c62828' : '#2e7d32');
+  }
+  g.strokeStyle = '#c3c9d1'; g.lineWidth = 2.5;
+  for (let i = 0; i < 20; i++) {
+    const a = -Math.PI / 2 + (i * 18 - 9) * deg;
+    g.beginPath(); g.moveTo(c + Math.cos(a) * R.bullOut * k, c + Math.sin(a) * R.bullOut * k);
+    g.lineTo(c + Math.cos(a) * R.dblOut * k, c + Math.sin(a) * R.dblOut * k); g.stroke();
+  }
+  [R.trebIn, R.trebOut, R.dblIn, R.dblOut, R.bullOut].forEach(function (r) { g.beginPath(); g.arc(c, c, r * k, 0, Math.PI * 2); g.stroke(); });
+  g.fillStyle = '#2e7d32'; g.beginPath(); g.arc(c, c, R.bullOut * k, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.fillStyle = '#c62828'; g.beginPath(); g.arc(c, c, R.bullIn * k, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.fillStyle = '#ffffff'; g.font = 'bold ' + Math.round(0.17 * k) + 'px ' + FONT; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (let i = 0; i < 20; i++) {
+    const th = i * 18 * deg, rad = 1.145 * k;
+    g.fillText(String(C.ORDER[i]), c + Math.sin(th) * rad, c - Math.cos(th) * rad);
+  }
+  return mkTex(cv);
+}
+
+/* ---------- 演出：着弾リング・火花・得点ポップアップ ---------- */
+const FX = { rings: [], chips: [], pops: [] };
+function initFx() {
+  for (let i = 0; i < 3; i++) {
+    const m = new THREE.Mesh(new THREE.RingGeometry(0.8, 1, 28), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide }));
+    m.visible = false; boardEl.object3D.add(m); FX.rings.push({ m: m, t: 99, dur: 0.4, size: 0.08 });
+  }
+  const cg = new THREE.BoxGeometry(0.012, 0.012, 0.012);
+  for (let i = 0; i < 24; i++) {
+    const m = new THREE.Mesh(cg, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true }));
+    m.visible = false; scene.object3D.add(m); FX.chips.push({ m: m, v: new THREE.Vector3(), life: 0, max: 0.5 });
+  }
+}
+const TYPE_COLOR = { bull: '#ffd54a', obull: '#ffd54a', triple: '#ff7a7a', double: '#6bffb0', single: '#ffffff', frame: '#aab3c5', miss: '#aab3c5' };
+function fxHit(world, lx, ly, res) {
+  const col = new THREE.Color(TYPE_COLOR[res.type] || '#ffffff');
+  if (res.type !== 'miss') fxBurst(world, lx, ly, res, col);
+  fxPopup(world, res);
+}
+function fxBurst(world, lx, ly, res, col) {
+  const ring = FX.rings.find(r => r.t >= r.dur) || FX.rings[0];
+  ring.m.position.set(lx, ly, 0.012); ring.m.material.color.copy(col); ring.t = 0;
+  ring.size = (res.type === 'bull' || res.type === 'obull') ? 0.16 : 0.09; ring.dur = ring.size > 0.1 ? 0.55 : 0.4; ring.m.visible = true;
+  const n = (res.type === 'bull') ? 18 : 10; let used = 0;
+  for (const c of FX.chips) {
+    if (used >= n) break; if (c.life > 0) continue;
+    c.m.position.copy(world); c.m.material.color.copy(col); c.m.material.opacity = 1;
+    c.v.set((Math.random() - 0.5) * 1.6, Math.random() * 1.2 + 0.2, Math.random() * 1.4 + 0.3);
+    c.life = c.max = 0.35 + Math.random() * 0.25; c.m.visible = true; used++;
+  }
+}
+function fxPopup(world, res) {
+  const o = { text: res.label + (res.type === 'frame' || res.type === 'miss' ? '\n0点' : '\n' + res.points + '点'),
+              w: 0.8, h: 0.3, size: 0.09, fg: TYPE_COLOR[res.type] || '#fff', bg: 'rgba(8,12,28,0.72)', border: '', radius: 0.05, align: 'center', hover: false, ppm: 420 };
+  const cv = document.createElement('canvas'); cv.width = Math.round(o.w * o.ppm); cv.height = Math.round(o.h * o.ppm); drawLabel(cv, o);
+  const tex = mkTex(cv), mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false });
+  const geo = new THREE.PlaneGeometry(o.w, o.h), m = new THREE.Mesh(geo, mat);
+  m.position.set(world.x, world.y + 0.22, world.z + 0.12); m.renderOrder = 10; scene.object3D.add(m);
+  FX.pops.push({ m: m, geo: geo, mat: mat, tex: tex, t: 0, y0: m.position.y });
+}
+function fxUpdate(dt) {
+  for (const r of FX.rings) {
+    if (r.t >= r.dur) { r.m.visible = false; continue; }
+    r.t += dt; const u = Math.min(1, r.t / r.dur);
+    r.m.scale.setScalar(0.02 + (r.size - 0.02) * u); r.m.material.opacity = 0.85 * (1 - u);
+  }
+  for (const c of FX.chips) {
+    if (c.life <= 0) continue; c.life -= dt;
+    if (c.life <= 0) { c.m.visible = false; continue; }
+    c.v.y -= 4 * dt; c.m.position.addScaledVector(c.v, dt); c.m.material.opacity = Math.min(1, c.life / 0.2);
+  }
+  for (let i = FX.pops.length - 1; i >= 0; i--) {
+    const p = FX.pops[i]; p.t += dt; const u = p.t / 1.3;
+    p.m.position.y = p.y0 + 0.22 * u; p.mat.opacity = u < 0.7 ? 1 : Math.max(0, 1 - (u - 0.7) / 0.3);
+    if (u >= 1) { scene.object3D.remove(p.m); p.geo.dispose(); p.mat.dispose(); p.tex.dispose(); FX.pops.splice(i, 1); }
+  }
+}
+
+/* ---------- 触覚（取得できる環境だけ） ---------- */
+function haptic(hand, strength, ms) {
+  try {
+    const tc = hand.components['tracked-controls'], gp = tc && tc.controller && tc.controller.gamepad;
+    if (gp && gp.hapticActuators && gp.hapticActuators[0]) gp.hapticActuators[0].pulse(strength, ms);
+    else if (gp && gp.vibrationActuator) gp.vibrationActuator.playEffect('dual-rumble', { duration: ms, strongMagnitude: strength, weakMagnitude: strength });
+  } catch (e) {}
+}
+
+/* ---------- 補助 ---------- */
+function curDiff() { return C.DIFF[S.diff]; }
+function boardPos() { return boardEl.object3D.position; }
+function frontZ() { return boardPos().z + 0.01 * curDiff().R + 0.002; }
+function wallZ() { return boardPos().z - 0.06; }
+function timer(sec, fn) { S.timers.push({ at: S.clock + sec, fn: fn }); }
+function showMsg(text, color, sec) {
+  msgEl.setAttribute('ui-label', { text: text, fg: color || '#ffffff' });
+  msgEl.object3D.visible = true; S.msgUntil = S.clock + (sec || 1.5);
+}
+function hideMsg() { msgEl.object3D.visible = false; S.msgUntil = 0; }
+function updateHUD() {
+  const r = S.rules, hs = Save.d.hs[S.diff];
+  hudEl.setAttribute('ui-label', { text:
+    'ラウンド ' + r.round + ' / ' + C.ROUNDS + '\n' +
+    '残りダーツ ' + '●'.repeat(Math.max(0, C.THROWS - r.thrown)) + '○'.repeat(Math.min(C.THROWS, r.thrown)) + '\n' +
+    'このラウンド ' + r.roundScore + '点\n合計 ' + r.total + '点\nハイスコア ' + hs + '点' });
+}
+function removeDart(d) {
+  if (d.g.parent) d.g.parent.remove(d.g);
+  const i = S.darts.indexOf(d); if (i >= 0) S.darts.splice(i, 1);
+}
+function clearDarts(animated) {
+  S.darts.slice().forEach(function (d) { if (animated && d.state !== 'leaving') { d.state = 'leaving'; d.leave = 0; } else if (!animated) removeDart(d); });
+}
+function dropHeld() {
+  if (!S.held) return;
+  if (S.held.g.parent) S.held.g.parent.remove(S.held.g); S.held = null;
+}
+
+/* ---------- 投げる ---------- */
+function canGrab() { return S.mode === 'playing' && !S.paused && !S.confirm && !S.held && C.canThrow(S.rules); }
+function grab() {
+  if (!canGrab()) return;
+  const g = makeDart(S.rules.thrown); g.position.set(0, 0, -0.14);
+  rightHand.object3D.add(g); S.held = { g: g, hist: [] };
+  Snd.init(); Snd.grab(); haptic(rightHand, 0.2, 30);
+}
+function sampleHeld(time) {
+  const h = S.held; h.g.getWorldPosition(V.p);
+  h.hist.push({ t: time, x: V.p.x, y: V.p.y, z: V.p.z });
+  while (h.hist.length > 2 && time - h.hist[0].t > 160) h.hist.shift();
+}
+function release() {
+  const h = S.held; if (!h) return;
+  if (S.paused || S.mode !== 'playing') { dropHeld(); return; }
+  S.held = null;
+  rightHand.object3D.getWorldQuaternion(V.q); V.f.set(0, 0, -1).applyQuaternion(V.q);
+  h.g.getWorldPosition(V.p);
+  const vel = C.estimateVelocity(h.hist);
+  const bp = boardPos(), res = C.makeThrow(vel, { x: V.f.x, y: V.f.y, z: V.f.z }, { x: V.p.x, y: V.p.y, z: V.p.z }, { x: bp.x, y: bp.y, z: frontZ() }, curDiff());
+  if (res.weak) {
+    if (h.g.parent) h.g.parent.remove(h.g);
+    if (!res.trivial) { showMsg('もっと強くふってね', '#ffd54a', 1.2); Snd.weak(); }
+    return;
+  }
+  h.g.updateMatrixWorld(true); scene.object3D.attach(h.g);
+  launch(h.g, res.vel); haptic(rightHand, 0.35, 40);
+}
+function launch(g, v) {
+  C.onThrow(S.rules);
+  S.darts.push({ g: g, pos: g.position, vel: new THREE.Vector3(v.x, v.y, v.z), prev: new THREE.Vector3(), state: 'flying', resolved: false,
+                 wob: 0, baseQ: null, speed: Math.hypot(v.x, v.y, v.z), leave: 0, rest: 0 });
+  Snd.throwS(); updateHUD();
+}
+// デスクトップ確認用（キーボードSpace）。VR中は使わない
+function debugThrow(noise) {
+  if (!(S.mode === 'playing' && !S.paused && C.canThrow(S.rules))) return false;
+  const cam = document.getElementById('cam'); cam.object3D.getWorldPosition(V.a);
+  const g = makeDart(S.rules.thrown); g.position.set(V.a.x + 0.2, V.a.y - 0.25, V.a.z - 0.35); scene.object3D.add(g);
+  const bp = boardPos(), R = curDiff().R, n = (noise === undefined ? 0.9 : noise) * R;
+  const tx = bp.x + (Math.random() - 0.5) * 2 * n, ty = bp.y + (Math.random() - 0.5) * 2 * n, t = 0.42;
+  launch(g, { x: (tx - g.position.x) / t, y: (ty - g.position.y + 0.5 * C.G * t * t) / t, z: (frontZ() - g.position.z) / t });
+  return true;
+}
+
+/* ---------- 飛行・命中・得点 ---------- */
+function resolve(d, res) {
+  d.resolved = true;
+  const ev = C.onResolve(S.rules, res.points);
+  updateHUD();
+  if (res.type === 'miss') { Snd.miss(); }
+  if (ev === 'roundEnd') startRoundEnd();
+}
+function stick(d, hit, dx, dy, r) {
+  V.a.copy(d.vel).normalize();
+  d.pos.copy(hit).addScaledVector(V.a, 0.012);                 // 少し刺さり込ませる
+  const res = r <= 1 ? C.scoreAt(dx, dy, curDiff().R) : { points: 0, label: 'ふち', type: 'frame', seg: 0 };
+  d.g.updateMatrixWorld(true); boardEl.object3D.updateMatrixWorld(true);
+  boardEl.object3D.attach(d.g);                                  // ボードが動いても一緒に動く
+  d.state = 'stuck'; d.wob = 0; d.baseQ = d.g.quaternion.clone();
+  d.amp = Math.min(0.16, Math.max(0.06, d.speed * 0.012));
+  fxHit(hit.clone(), dx, dy, res); Snd.hit(res); haptic(rightHand, 0.6, 70);
+  resolve(d, res);
+}
+function land(d) {
+  d.state = 'landed'; d.pos.y = 0.02; d.rest = 0;
+  V.a.copy(d.vel); V.a.y = 0; if (V.a.lengthSq() < 1e-4) V.a.set(0, 0, -1); V.a.normalize();
+  d.g.quaternion.setFromUnitVectors(FWD, V.a);
+  if (!d.resolved) { fxHit(d.pos.clone().setY(0.1), 0, 0, { type: 'miss', label: 'ミス', points: 0 }); resolve(d, { points: 0, label: 'ミス', type: 'miss' }); }
+}
+function updateDarts(dt) {
+  const bp = boardPos(), R = curDiff().R;
+  for (let i = S.darts.length - 1; i >= 0; i--) {
+    const d = S.darts[i];
+    if (d.state === 'flying') {
+      d.prev.copy(d.pos); C.step(d.pos, d.vel, dt);
+      if (d.vel.lengthSq() > 0.01) { V.a.copy(d.vel).normalize(); d.g.quaternion.setFromUnitVectors(FWD, V.a); }
+      if (!d.resolved) {
+        const u = C.crossing(d.prev, d.pos, frontZ());
+        if (u >= 0) {
+          V.p.lerpVectors(d.prev, d.pos, u);
+          const dx = V.p.x - bp.x, dy = V.p.y - bp.y, r = Math.hypot(dx, dy) / R;
+          if (r <= C.CAB) { stick(d, V.p.clone(), dx, dy, r); continue; }
+          fxHit(V.p.clone(), 0, 0, { type: 'miss', label: 'ミス', points: 0 });
+          resolve(d, { points: 0, label: 'ミス', type: 'miss' });
+        }
       }
-      dir.applyQuaternion(A.quat);
-      this.ray.set(A.origin, dir); this.ray.far = 80;
-      const hit = this.ray.intersectObjects(list, false)[0];
-      if (hit) end.copy(hit.point); else end.copy(A.origin).addScaledVector(dir, 40);
-      this.addTracer(A.muzzle, end);
-      if (!hit) continue;
-      const tg = hit.object.userData.target;
-      if (tg) {
-        const loc = tg.group.worldToLocal(hit.point.clone());
-        const sc = ringScore(Math.hypot(loc.x, loc.y) / tg.radius);
-        const prev = best.get(tg);
-        if (!prev || sc > prev.sc) best.set(tg, { sc, point: hit.point.clone() });
-        any = true;
-      } else this.addDecal(hit);
-    }
-    this.shots++;
-    if (any) this.hits++;
-    best.forEach((v, tg) => this.killTarget(tg, v.sc, v.point));
-    // 演出
-    this.sfx(g.id); this.recoil = 1; this.flashUntil = this.clock + 45;
-    this.flashes[this.gunIdx].visible = true;
-    if (this.R && this.renderer.xr.isPresenting) this.haptic(this.R, g.haptic, g.hapMs);
-  },
-  addTracer: function (a, b) {
-    const t = this.tracers[this.tracerIdx++ % this.tracers.length];
-    const len = a.distanceTo(b);
-    t.mesh.position.copy(a).add(b).multiplyScalar(0.5); t.mesh.scale.set(1, 1, len); t.mesh.lookAt(b);
-    t.mesh.visible = true; t.until = this.clock + 60;
-  },
-  addDecal: function (hit) {
-    if (!hit.face) return;
-    const m = this.decals[this.decalIdx++ % this.decals.length];
-    const n = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
-    m.position.copy(hit.point).addScaledVector(n, 0.012);
-    m.lookAt(this.v3.copy(hit.point).add(n));
-    m.visible = true;
-  },
-  clearDecals: function () { if (this.decals) this.decals.forEach((m) => { m.visible = false; }); },
-
-  // ---------- 的 ----------
-  spawnTarget: function () {
-    const T = this.T, d = DIFFS[this.diffIdx];
-    const ex = this.targets.filter((t) => !t.dying).map((t) => ({ x: t.group.position.x, y: t.y0, z: t.group.position.z }));
-    const sp = pickSpawn(Math.random, d, ex);
-    const group = new T.Group();
-    const mesh = new T.Mesh(this.targetGeo, this.targetMat);
-    mesh.scale.setScalar(d.radius);
-    const tg = { group, mesh, radius: d.radius, vx: sp.vx, xlim: sp.xlim, y0: sp.y, age: 0, life: d.life, dying: false, dyingT: 0, bob: d.bob, phase: Math.random() * 6.28 };
-    mesh.userData.target = tg;
-    group.add(mesh);
-    const pole = new T.Mesh(this.poleGeo, this.poleMat); pole.position.set(0, -d.radius - 3, -0.03); group.add(pole);
-    group.position.set(sp.x, sp.y, sp.z); group.scale.setScalar(0.01);
-    this.scene3.add(group); this.targets.push(tg);
-  },
-  killTarget: function (tg, sc, point) {
-    const pts = Math.round(sc * comboMult(this.combo));
-    this.combo++; this.kills++; this.score += pts;
-    tg.dying = true; tg.dyingT = 0; tg.mesh.material = this.targetHitMat;
-    this.sfx(sc >= 100 ? 'bull' : 'hit');
-    this.addPop('+' + pts, point, sc);
-    this.hudKey = '';
-  },
-  addPop: function (text, point, sc) {
-    const p = this.pops[this.popIdx++ % this.pops.length];
-    const col = sc >= 100 ? '#ffd54f' : (sc >= 50 ? '#ff9e40' : '#ffffff');
-    p.mesh.userData.draw((c, W, H) => { this.txt(c, text, W / 2, H / 2, 80, col); });
-    p.mesh.position.copy(point); p.base = point.y; p.start = this.clock; p.until = this.clock + 800; p.mesh.visible = true;
-    const dd = point.distanceTo(this.camObj.getWorldPosition(this.v3)); p.mesh.scale.setScalar(Math.max(1, dd * 0.35));
-  },
-  clearTargets: function () {
-    if (!this.targets) return;
-    this.targets.forEach((t) => this.scene3.remove(t.group)); this.targets = [];
-  },
-  updateTargets: function (dt) {
-    const d = DIFFS[this.diffIdx];
-    for (let i = this.targets.length - 1; i >= 0; i--) {
-      const t = this.targets[i], g = t.group;
-      t.age += dt;
-      if (t.dying) {
-        t.dyingT += dt;
-        g.rotation.x = -Math.min(1, t.dyingT / 0.25) * Math.PI / 2;
-        if (t.dyingT > 0.35) { this.scene3.remove(g); this.targets.splice(i, 1); }
-        continue;
+      if (d.pos.z < wallZ()) { d.pos.z = wallZ(); d.vel.set(d.vel.x * 0.1, Math.min(0, d.vel.y), 0.4); }
+      if (d.pos.y <= 0.02) { land(d); }
+      else if (d.pos.lengthSq() > 400) { if (!d.resolved) resolve(d, { points: 0, label: 'ミス', type: 'miss' }); removeDart(d); }
+    } else if (d.state === 'stuck') {
+      if (d.wob < 0.7) {
+        d.wob += dt; const a = d.amp * Math.exp(-d.wob * 7) * Math.sin(d.wob * 46);
+        V.e.set(a, a * 0.6, 0); V.q.setFromEuler(V.e); d.g.quaternion.copy(d.baseQ).multiply(V.q);
       }
-      let s = Math.min(1, t.age / 0.2);
-      if (t.vx !== 0) {
-        g.position.x += t.vx * dt;
-        if (g.position.x > t.xlim) { g.position.x = t.xlim; t.vx = -Math.abs(t.vx); }
-        if (g.position.x < -t.xlim) { g.position.x = -t.xlim; t.vx = Math.abs(t.vx); }
-      }
-      if (t.bob) g.position.y = t.y0 + Math.sin(t.age * 2 + t.phase) * 0.3;
-      const remain = t.life - t.age;
-      if (remain < 0.25) s = Math.max(0.01, remain / 0.25);
-      if (remain < 0.9 && remain >= 0.25) s *= (Math.floor(remain * 8) % 2 === 0 ? 1 : 0.85);
-      g.scale.setScalar(Math.max(0.01, s));
-      g.updateMatrixWorld(true);
-      if (remain <= 0) { this.scene3.remove(g); this.targets.splice(i, 1); this.escaped++; this.combo = 0; this.hudKey = ''; }
-    }
-  },
-
-  // ---------- 表示 ----------
-  showToast: function (text, ms) {
-    this.toastLabel.userData.draw((c, W, H) => {
-      c.fillStyle = 'rgba(10,18,40,0.75)'; this.rr(c, 10, 10, W - 20, H - 20, 40); c.fill();
-      this.txt(c, text, W / 2, H / 2, text.length > 8 ? 60 : 150, '#ffffff');
-    });
-    this.toastLabel.visible = true; this.toastUntil = this.clock + ms;
-  },
-  hideToast: function () { if (this.toastLabel) { this.toastLabel.visible = false; this.toastUntil = 0; } },
-  drawHud: function () {
-    const d = DIFFS[this.diffIdx], g = GUNS[this.gunIdx];
-    const tl = Math.max(0, Math.ceil(this.timeLeft));
-    const key = [tl, this.score, this.combo, this.gunIdx, this.state].join('|');
-    if (key === this.hudKey) return; this.hudKey = key;
-    const self = this;
-    this.hud.userData.draw(function (c, W, H) {
-      c.fillStyle = 'rgba(10,18,40,0.9)'; self.rr(c, 4, 4, W - 8, H - 8, 26); c.fill();
-      c.lineWidth = 4; c.strokeStyle = '#3aa0ff'; c.stroke();
-      self.txt(c, 'TIME', W * 0.15, 70, 38, '#9ec8ff'); self.txt(c, String(tl), W * 0.15, 160, 100, tl <= 10 ? '#ff6e6e' : '#ffffff');
-      self.txt(c, 'SCORE', W * 0.5, 70, 38, '#9ec8ff'); self.txt(c, String(self.score), W * 0.5, 160, 100, '#ffd27a');
-      self.txt(c, 'COMBO', W * 0.85, 70, 38, '#9ec8ff'); self.txt(c, 'x' + comboMult(self.combo).toFixed(1), W * 0.85, 160, 80, '#ffffff');
-      self.txt(c, g.name + '  (' + d.label + ')', W / 2, 260, 44, '#cfd8ee');
-    });
-  },
-  drawAmmo: function () {
-    const g = GUNS[this.gunIdx], s = this.gs[this.gunIdx];
-    const rl = isReloading(s, this.clock), prog = Math.round(reloadProgress(s, g, this.clock) * 10);
-    const key = [this.gunIdx, s.ammo, rl ? 1 : 0, prog].join('|');
-    if (key === this.ammoKey) return; this.ammoKey = key;
-    const self = this;
-    this.ammoLabel.userData.draw(function (c, W, H) {
-      c.fillStyle = 'rgba(0,0,0,0.6)'; self.rr(c, 4, 4, W - 8, H - 8, 20); c.fill();
-      if (rl) {
-        self.txt(c, 'RELOAD', W / 2, 50, 54, '#ffd27a');
-        c.fillStyle = '#3a4d7a'; c.fillRect(30, 95, W - 60, 22);
-        c.fillStyle = '#42a5f5'; c.fillRect(30, 95, (W - 60) * prog / 10, 22);
-      } else {
-        self.txt(c, s.ammo + ' / ' + g.mag, W / 2, 70, 84, s.ammo === 0 ? '#ff6e6e' : '#ffffff');
-      }
-    });
-  },
-
-  // ---------- 毎フレーム ----------
-  tick: function (time, dtMs) {
-    if (!this.ready) return;
-    const dt = Math.min(dtMs, 100) / 1000;
-    this.clock = time;
-    this.pollInput();
-    this.attachVisuals();
-    this.updateEffects(dt);
-
-    const R = this.R, L = this.L, xr = this.renderer.xr.isPresenting;
-
-    if (this.menuMode) this.updateMenu();
-    else this.updateAimDot();
-
-    if (this.state === 'title') {
-      // 高さ補正(座って遊ぶ人向け): 左スティック上下
-      if (L && Math.abs(L.cur.ax[3]) > 0.6 && time - this.lastAdj > 150) {
-        const y = this.rigObj.position.y + (L.cur.ax[3] < 0 ? 0.05 : -0.05);
-        this.rigObj.position.y = Math.max(-0.5, Math.min(0.8, Math.round(y * 100) / 100));
-        this.lastAdj = time; this.drawTitle();
-      }
-    } else if (this.state === 'countdown') {
-      this.countdown -= dt;
-      const n = Math.ceil(this.countdown);
-      if (n !== this.lastCountInt && n > 0) { this.lastCountInt = n; this.showToast(String(n), 1000); this.sfx('tick'); }
-      if (this.countdown <= 0) {
-        this.state = 'playing'; this.timeLeft = DIFFS[this.diffIdx].time; this.spawnTimer = 0; this.sfx('start'); this.showToast('START!', 800);
-      }
-      this.handlePlayInput(R, L);
-    } else if (this.state === 'playing') {
-      this.timeLeft -= dt;
-      this.spawnTimer -= dt;
-      const d = DIFFS[this.diffIdx];
-      const active = this.targets.filter((t) => !t.dying).length;
-      if (active < d.maxActive && this.spawnTimer <= 0) { this.spawnTarget(); this.spawnTimer = d.spawn * (0.6 + Math.random() * 0.8); }
-      this.updateTargets(dt);
-      this.handlePlayInput(R, L);
-      this.drawHud();
-      if (this.timeLeft <= 0) this.endGame();
-    }
-    if (this.hud.visible && this.state === 'countdown') this.drawHud();
-
-    // リロード完了
-    if (this.gs) {
-      for (let i = 0; i < GUNS.length; i++) if (updateReload(this.gs[i], GUNS[i], this.clock) && i === this.gunIdx) this.sfx('reloaded');
-      this.drawAmmo();
-    }
-    if (this.toastUntil && this.clock > this.toastUntil) this.hideToast();
-  },
-
-  handlePlayInput: function (R, L) {
-    if (R) {
-      const g = GUNS[this.gunIdx];
-      if (this.state === 'playing' && (R.edge.trigDown || (g.auto && R.cur.trig))) this.tryShoot();
-      if (R.edge.aDown) this.cycleGun(1);
-      if (R.edge.bDown) this.cycleGun(-1);
-    }
-    if (L) {
-      const near = this.leftNearGun();
-      const s = this.gs[this.gunIdx];
-      this.reloadHint.visible = near && s.ammo < GUNS[this.gunIdx].mag && !s.pending;
-      if (near && (L.edge.trigDown || L.edge.gripDown)) this.doReload();
-      if (L.edge.bDown) this.toTitle();
-    } else this.reloadHint.visible = false;
-  },
-  leftNearGun: function () {
-    if (!this.L || !this.R) return false;
-    const a = this.L.obj.getWorldPosition(this.v1), b = this.R.obj.getWorldPosition(this.v2);
-    return isNear([a.x, a.y, a.z], [b.x, b.y, b.z], 0.28);
-  },
-  attachVisuals: function () {
-    const xr = this.renderer.xr.isPresenting, R = this.R, L = this.L;
-    if (xr) {
-      if (R) {
-        if (this.gunRoot.parent !== R.obj) { R.obj.add(this.gunRoot); this.gunRoot.position.set(0, 0, 0); this.gunRoot.rotation.set(0, 0, 0); }
-        this.gunRoot.visible = true;
-      } else this.gunRoot.visible = false;
-      if (L) { if (this.leftModel.parent !== L.obj) L.obj.add(this.leftModel); this.leftModel.visible = true; }
-      else this.leftModel.visible = false;
-    } else {
-      if (this.gunRoot.parent !== this.camObj) { this.camObj.add(this.gunRoot); this.gunRoot.position.set(0.2, -0.2, -0.4); this.gunRoot.rotation.set(0, 0, 0); }
-      this.gunRoot.visible = true; this.leftModel.visible = false;
-    }
-  },
-  updateMenu: function () {
-    const T = this.T, xr = this.renderer.xr.isPresenting;
-    let hover = null;
-    if (this.aimDot) this.aimDot.visible = false;
-    this.reloadHint.visible = false;
-    for (const c of this.ctrls) {
-      if (!c.gp || !xr) { c.ptr.visible = false; continue; }
-      const o = this.v1.setFromMatrixPosition(c.obj.matrixWorld);
-      const q = this.q1.setFromRotationMatrix(c.obj.matrixWorld);
-      const dir = this.v2.set(0, 0, -1).applyQuaternion(q);
-      this.ray.set(o, dir); this.ray.far = 10;
-      const r = this.raycastButtons(this.ray);
-      const len = r.button ? r.dist : 2.5;
-      c.ptr.visible = true; c.ptr.scale.z = len; c.ptr.position.z = -len / 2;
-      c.ptr.material.color.set(r.button ? 0xffffff : 0x66ccff);
-      if (r.button) { hover = r.button; if (c.edge.trigDown) { this.ensureAudio(); r.button.onClick(); return; } }
-    }
-    if (!xr) hover = this.pickButtonFromMouse();
-    for (const b of this.buttons) { b.hov = (b === hover); if (b.mesh.visible) this.drawBtn(b); }
-    if (this.R && this.R.edge.aDown) this.cycleGun(1);   // メニュー中も銃を持ち替えて試せる
-  },
-  updateAimDot: function () { // 照準ドット(EASY/NORMAL)
-    if (!this.aimDot) {
-      const T = this.T;
-      this.aimDot = new T.Mesh(new T.SphereGeometry(0.02, 8, 6), new T.MeshBasicMaterial({ color: 0xff3030, depthTest: false, transparent: true }));
-      this.aimDot.renderOrder = 999; this.scene3.add(this.aimDot);
-    }
-    const on = (this.state === 'playing' || this.state === 'countdown') && DIFFS[this.diffIdx].aimDot && (this.R || !this.renderer.xr.isPresenting);
-    this.aimDot.visible = !!on;
-    if (!on) return;
-    const T = this.T;
-    if (!this._aim2) this._aim2 = { origin: new T.Vector3(), quat: new T.Quaternion(), muzzle: new T.Vector3() };
-    const A = this._aim2; this.aimRay(A);
-    const dir = this.v1.set(0, 0, -1).applyQuaternion(A.quat);
-    this.ray.set(A.origin, dir); this.ray.far = 60;
-    const list = this.targets.filter((t) => !t.dying).map((t) => t.mesh).concat(this.envMeshes);
-    const hit = this.ray.intersectObjects(list, false)[0];
-    const dist = hit ? hit.distance : 30;
-    this.aimDot.position.copy(A.origin).addScaledVector(dir, Math.max(0.1, dist - 0.03));
-    this.aimDot.scale.setScalar(Math.max(1, dist * 0.5));
-  },
-  updateEffects: function (dt) {
-    // 反動
-    this.recoil = Math.max(0, this.recoil - dt * 8);
-    this.gunVis.position.z = this.recoil * 0.03; this.gunVis.rotation.x = this.recoil * 0.12;
-    if (this.flashUntil && this.clock > this.flashUntil) { this.flashes.forEach((f) => { f.visible = false; }); this.flashUntil = 0; }
-    for (const t of this.tracers) if (t.mesh.visible && this.clock > t.until) t.mesh.visible = false;
-    const camPos = this.camObj.getWorldPosition(this.v3);
-    for (const p of this.pops) {
-      if (!p.mesh.visible) continue;
-      if (this.clock > p.until) { p.mesh.visible = false; continue; }
-      const k = (this.clock - p.start) / 800;
-      p.mesh.position.y = p.base + k * 0.5; p.mesh.lookAt(camPos);
+    } else if (d.state === 'landed') {
+      d.rest += dt; if (d.rest > 2.5) removeDart(d);
+    } else if (d.state === 'leaving') {
+      d.leave += dt; d.g.scale.setScalar(Math.max(0.001, 1.4 * (1 - d.leave / 0.25)));
+      if (d.leave >= 0.25) removeDart(d);
     }
   }
-});
 }
+
+/* ---------- ラウンド進行 ---------- */
+function startRoundEnd() {
+  const r = S.rules; C.endRound(r);
+  showMsg('ラウンド' + r.round + '  ' + r.roundScore + '点', '#ffd54a', 1.9); Snd.round();
+  timer(1.9, function () {
+    clearDarts(true);
+    if (C.nextRound(r) === 'finished') {
+      showMsg('ゲーム終了！', '#ffffff', 1.4);
+      timer(1.4, finishGame);
+    } else { updateHUD(); showMsg('ラウンド ' + r.round, '#ffffff', 1.1); }
+  });
+}
+function finishGame() {
+  const r = S.rules, hsOld = Save.d.hs[S.diff], isNew = r.total > hsOld;
+  if (isNew) { Save.d.hs[S.diff] = r.total; Save.save(); }
+  S.lastResult = { total: r.total, rank: C.rankOf(r.total), rounds: r.rounds.slice(), isNew: isNew, hs: Save.d.hs[S.diff], hsOld: hsOld };
+  S.mode = 'result'; hideMsg(); clearDarts(false); dropHeld();
+  buildResult(); refreshUI(); Snd.result();
+}
+function resetPlay() {
+  S.timers.length = 0; clearDarts(false); dropHeld(); hideMsg();
+  S.rules = C.newRules(); S.paused = false; S.confirm = false;
+}
+function startGame() {
+  resetPlay(); S.mode = 'playing'; applyDiff(); updateHUD(); refreshUI();
+  showMsg('ラウンド 1', '#ffffff', 1.3); Snd.start();
+}
+function goTitle() {
+  resetPlay(); S.mode = 'title'; applyDiff(); refreshTitle(); refreshUI();
+}
+function setPause(v) {
+  if (S.mode !== 'playing' || v === S.paused) return;
+  S.paused = v; if (v) dropHeld(); refreshUI();
+}
+
+/* ---------- 難易度・姿勢の反映 ---------- */
+function applyDiff() {
+  const D = curDiff(), z = -D.dist;
+  boardEl.object3D.position.set(0, BOARD_Y, z); boardInner.scale.setScalar(D.R);
+  backGroup.object3D.position.set(0, 0, z - 0.06);
+  msgEl.object3D.position.set(0, BOARD_Y + 1.5 * D.R + 0.24, z + 0.14);
+  const hz = z + 0.35, yaw = Math.atan2(1.1, -hz) * 180 / Math.PI;
+  hudEl.object3D.position.set(-1.1, 1.5, hz); hudEl.object3D.rotation.set(0, THREE.MathUtils.degToRad(yaw), 0);
+}
+function applyOffset() { rig.object3D.position.y = S.offset; Save.d.offset = S.offset; Save.save(); refreshPosture(); }
+function setOffset(v) { S.offset = Math.round(Math.max(-0.3, Math.min(1.0, v)) * 100) / 100; applyOffset(); }
+
+/* ---------- UI部品 ---------- */
+const ST = {
+  blue: { bg: '#2b4a8c', border: '#9bbcff' }, green: { bg: '#1f8a4c', border: '#9dffc4' },
+  sel: { bg: '#d9822b', border: '#ffe2a8' }, gray: { bg: '#3a3f52', border: '#8b93ad' }, red: { bg: '#a63a3a', border: '#ffb3b3' }
+};
+function mkPanel(name, pos, rot, w, h) {
+  const e = document.createElement('a-entity'); e.setAttribute('position', pos); if (rot) e.setAttribute('rotation', rot);
+  const bg = document.createElement('a-entity');
+  bg.setAttribute('ui-label', { text: '', w: w, h: h, bg: 'rgba(10,16,34,0.95)', border: '#6f9bff', radius: 0.04, ppm: 260 });
+  e.appendChild(bg); scene.appendChild(e); e._btns = []; P[name] = e; return e;
+}
+function mkText(panel, text, x, y, w, h, size, fg, align) {
+  const e = document.createElement('a-entity'); e.setAttribute('position', x + ' ' + y + ' 0.012');
+  e.setAttribute('ui-label', { text: text, w: w, h: h, size: size, fg: fg || '#ffffff', bg: 'none', align: align || 'center' });
+  panel.appendChild(e); return e;
+}
+function mkBtn(panel, text, x, y, w, h, size, st, fn) {
+  const e = document.createElement('a-entity'); e.setAttribute('position', x + ' ' + y + ' 0.025');
+  e.setAttribute('ui-label', { text: text, w: w, h: h, size: size, bg: st.bg, border: st.border, fg: '#ffffff', radius: 0.03 });
+  e.classList.add('clickable');
+  e.addEventListener('mouseenter', function () { e.setAttribute('ui-label', 'hover', true); });
+  e.addEventListener('mouseleave', function () { e.setAttribute('ui-label', 'hover', false); });
+  e.addEventListener('click', function () { Snd.init(); Snd.ui(); fn(); });
+  panel.appendChild(e); panel._btns.push(e); return e;
+}
+function setBtn(b, text, st) { const o = {}; if (text !== undefined) o.text = text; if (st) { o.bg = st.bg; o.border = st.border; } b.setAttribute('ui-label', o); }
+
+const posture = [];
+function mkPostureRow(panel, y, xs, w) {
+  const row = {};
+  row.stand = mkBtn(panel, '立って遊ぶ', xs[0], y, w, 0.14, 0.06, ST.blue, function () { setOffset(0); });
+  row.seat = mkBtn(panel, '座って遊ぶ', xs[1], y, w, 0.14, 0.06, ST.blue, function () { setOffset(0.45); });
+  row.minus = mkBtn(panel, '−', xs[2], y, 0.14, 0.14, 0.08, ST.gray, function () { setOffset(S.offset - 0.05); });
+  row.val = mkText(panel, '', xs[3], y, 0.26, 0.14, 0.05, '#cfe0ff');
+  row.plus = mkBtn(panel, '＋', xs[4], y, 0.14, 0.14, 0.08, ST.gray, function () { setOffset(S.offset + 0.05); });
+  posture.push(row);
+}
+function refreshPosture() {
+  const cm = Math.round(S.offset * 100), seated = S.offset >= 0.2;
+  posture.forEach(function (r) {
+    setBtn(r.stand, undefined, seated ? ST.blue : ST.sel); setBtn(r.seat, undefined, seated ? ST.sel : ST.blue);
+    r.val.setAttribute('ui-label', 'text', '高さ補正\n' + (cm >= 0 ? '+' : '') + cm + 'cm');
+  });
+}
+
+let titleSub, diffBtns = {};
+function buildTitle() {
+  const p = mkPanel('title', '0 1.5 -1.4', null, 2.0, 1.6);
+  mkText(p, 'VRダーツ', 0, 0.66, 1.2, 0.26, 0.17, '#ffd54a');
+  titleSub = mkText(p, '', 0, 0.43, 1.9, 0.18, 0.05, '#cfe0ff');
+  const box = document.createElement('a-entity'); box.setAttribute('position', '0 0.2 0.01');
+  box.setAttribute('ui-label', { text: '⚠ 遊ぶ前に まわりを確認！\n人やものにぶつからない広さがあるか見て、ストラップを手首に。\n立って遊びます（座っても遊べます）。', w: 1.84, h: 0.28, size: 0.05, fg: '#2a1a00', bg: '#ffd54a', border: '#fff2b8', radius: 0.03 });
+  p.appendChild(box);
+  ['easy', 'normal', 'hard'].forEach(function (k, i) {
+    diffBtns[k] = mkBtn(p, C.DIFF[k].name, -0.62 + i * 0.62, -0.04, 0.56, 0.15, 0.06, ST.blue, function () { S.diff = k; Save.d.diff = k; Save.save(); applyDiff(); refreshTitle(); });
+  });
+  mkPostureRow(p, -0.26, [-0.62, 0.0, 0.43, 0.62, 0.81], 0.56);
+  mkBtn(p, 'スタート', -0.42, -0.54, 0.74, 0.2, 0.09, ST.green, function () {
+    if (Save.d.seen) startGame(); else openTutorial('start');
+  });
+  mkBtn(p, 'あそびかた', 0.46, -0.54, 0.62, 0.2, 0.065, ST.blue, function () { openTutorial('title'); });
+  mkText(p, 'ポーズ：左のXボタン　／　いつでも左下の「終了」ボタンで終われます', 0, -0.73, 1.9, 0.1, 0.037, '#9fb2d6');
+}
+function refreshTitle() {
+  Object.keys(diffBtns).forEach(function (k) { setBtn(diffBtns[k], undefined, k === S.diff ? ST.sel : ST.blue); });
+  titleSub.setAttribute('ui-label', 'text', curDiff().desc + '\n3投 × 10ラウンド　ハイスコア：' + Save.d.hs[S.diff] + '点');
+  refreshPosture();
+}
+
+const TUT = [
+  { h: '① まず、まわりを確認！', t: '・まわりに人やものがないか見る\n・コントローラーのストラップを手首に\n・ガーディアン（境界）の中で遊ぶ\n・つかれたら休む。座っても遊べます' },
+  { h: '② ダーツを持つ', t: '右手のトリガーをにぎったままにすると\n手にダーツがあらわれます。\nボードに向かって立ちましょう。' },
+  { h: '③ ふって投げる', t: 'トリガーをにぎったまま、うでをふって\n投げたい方向でトリガーをはなすと\nダーツが飛んでいきます。\n強くふるほど速く飛びます。' },
+  { h: '④ 点数', t: '刺さった場所で点数が決まります。\nまん中＝50点　外側のリング＝2倍\n内側のリング＝3倍\n3投で1ラウンド、全10ラウンド！\nポーズは左のXボタンです。' }
+];
+let tutHead, tutBody, tutPage, tutNext, tutSkip;
+function buildTutorial() {
+  const p = mkPanel('tutorial', '0 1.5 -1.4', null, 2.0, 1.5);
+  mkText(p, 'あそびかた', 0, 0.62, 1.2, 0.18, 0.1, '#ffd54a');
+  tutHead = mkText(p, '', 0, 0.38, 1.9, 0.18, 0.09, '#ffffff');
+  tutBody = mkText(p, '', 0, -0.02, 1.9, 0.62, 0.068, '#e6efff');
+  tutPage = mkText(p, '', 0, -0.4, 0.6, 0.1, 0.05, '#9fb2d6');
+  tutSkip = mkBtn(p, 'スキップ', -0.55, -0.58, 0.7, 0.18, 0.065, ST.gray, function () { closeTutorial(); });
+  tutNext = mkBtn(p, 'つぎへ', 0.55, -0.58, 0.7, 0.18, 0.075, ST.green, function () {
+    if (S.tutPage < TUT.length - 1) { S.tutPage++; refreshTutorial(); } else closeTutorial();
+  });
+}
+function refreshTutorial() {
+  const pg = TUT[S.tutPage], last = S.tutPage === TUT.length - 1;
+  tutHead.setAttribute('ui-label', 'text', pg.h); tutBody.setAttribute('ui-label', 'text', pg.t);
+  tutPage.setAttribute('ui-label', 'text', (S.tutPage + 1) + ' / ' + TUT.length);
+  setBtn(tutNext, last ? (S.tutFrom === 'start' ? 'はじめる' : 'もどる') : 'つぎへ');
+  setBtn(tutSkip, S.tutFrom === 'start' ? 'スキップして始める' : 'もどる');
+}
+function openTutorial(from) { S.tutFrom = from; S.tutPage = 0; S.mode = 'tutorial'; refreshTutorial(); refreshUI(); }
+function closeTutorial() {
+  Save.d.seen = true; Save.save();
+  if (S.tutFrom === 'start') startGame(); else { S.mode = 'title'; refreshUI(); }
+}
+
+let resTotal, resRank, resNote, resRounds;
+function buildResultPanel() {
+  const p = mkPanel('result', '0 1.5 -1.4', null, 2.0, 1.5);
+  mkText(p, '結果', 0, 0.62, 1.0, 0.2, 0.12, '#ffd54a');
+  resTotal = mkText(p, '', 0, 0.38, 1.9, 0.2, 0.13, '#ffffff');
+  resRank = mkText(p, '', 0, 0.16, 1.2, 0.18, 0.09, '#9dffc4');
+  resNote = mkText(p, '', 0, -0.03, 1.9, 0.14, 0.07, '#ffd54a');
+  resRounds = mkText(p, '', 0, -0.26, 1.9, 0.26, 0.05, '#cfe0ff');
+  mkBtn(p, 'リトライ', -0.5, -0.58, 0.8, 0.2, 0.085, ST.green, function () { startGame(); });
+  mkBtn(p, 'タイトルへ', 0.5, -0.58, 0.8, 0.2, 0.08, ST.blue, function () { goTitle(); });
+}
+function buildResult() {
+  const r = S.lastResult, rd = r.rounds;
+  const fmt = function (a, b) { return rd.slice(a, b).map(function (v, i) { return (a + i + 1) + 'R:' + v; }).join('　'); };
+  resTotal.setAttribute('ui-label', 'text', '合計 ' + r.total + '点（' + C.DIFF[S.diff].name + '）');
+  resRank.setAttribute('ui-label', 'text', 'ランク ' + r.rank);
+  resNote.setAttribute('ui-label', 'text', r.isNew ? 'ハイスコア更新！' : 'ハイスコア：' + r.hs + '点');
+  resRounds.setAttribute('ui-label', 'text', fmt(0, 5) + '\n' + fmt(5, 10));
+}
+
+function buildPause() {
+  const p = mkPanel('pause', '0 1.5 -1.4', null, 1.8, 1.3);
+  mkText(p, 'ポーズ中', 0, 0.5, 1.2, 0.2, 0.12, '#ffd54a');
+  mkBtn(p, 'つづける', 0, 0.28, 0.9, 0.17, 0.08, ST.green, function () { setPause(false); });
+  mkBtn(p, 'はじめからやり直す', 0, 0.07, 0.9, 0.17, 0.065, ST.blue, function () { startGame(); });
+  mkBtn(p, 'タイトルへもどる', 0, -0.14, 0.9, 0.17, 0.065, ST.blue, function () { goTitle(); });
+  mkPostureRow(p, -0.4, [-0.6, -0.1, 0.3, 0.5, 0.7], 0.46);
+}
+function buildConfirm() {
+  const p = mkPanel('confirm', '0 1.5 -1.15', null, 1.6, 0.8);
+  mkText(p, 'VRをおわりますか？', 0, 0.2, 1.4, 0.2, 0.1, '#ffffff');
+  mkText(p, 'とちゅうの記録は消えます', 0, 0.02, 1.4, 0.12, 0.055, '#cfe0ff');
+  mkBtn(p, 'おわる', -0.4, -0.22, 0.62, 0.18, 0.08, ST.red, function () {
+    S.confirm = false; goTitle();
+    try { scene.exitVR(); } catch (e) {}
+  });
+  mkBtn(p, 'やめる', 0.4, -0.22, 0.62, 0.18, 0.08, ST.blue, function () { S.confirm = false; refreshUI(); });
+}
+let railPause;
+function buildRail() {
+  const p = mkPanel('rail', '-0.75 0.95 -0.85', '-30 40 0', 0.5, 0.36);
+  p.children[0].setAttribute('ui-label', 'bg', 'rgba(10,16,34,0.8)');
+  railPause = mkBtn(p, 'ポーズ', 0, 0.08, 0.38, 0.13, 0.055, ST.blue, function () { setPause(!S.paused); });
+  mkBtn(p, '終了', 0, -0.08, 0.38, 0.13, 0.055, ST.red, function () { if (S.mode === 'playing') setPause(true); S.confirm = true; refreshUI(); });
+}
+function buildHud() {
+  hudEl = document.createElement('a-entity');
+  hudEl.setAttribute('ui-label', { text: '', w: 0.9, h: 0.62, size: 0.07, align: 'left', bg: 'rgba(10,16,34,0.88)', border: '#6f9bff', radius: 0.04, ppm: 400 });
+  scene.appendChild(hudEl);
+  msgEl = document.createElement('a-entity');
+  msgEl.setAttribute('ui-label', { text: '', w: 1.5, h: 0.24, size: 0.12, bg: 'rgba(0,0,0,0.5)', radius: 0.08, ppm: 400 });
+  scene.appendChild(msgEl); msgEl.object3D.visible = false;
+}
+
+/* パネルの表示と、押せるボタン（.clickable）を状態に合わせて切り替える */
+function refreshUI() {
+  const want = { title: S.mode === 'title', tutorial: S.mode === 'tutorial', pause: S.mode === 'playing' && S.paused,
+                 result: S.mode === 'result', confirm: S.confirm, rail: true };
+  Object.keys(P).forEach(function (k) {
+    const vis = !!want[k], inter = vis && (!S.confirm || k === 'confirm');
+    P[k].object3D.visible = vis;
+    P[k]._btns.forEach(function (b) { if (inter) b.classList.add('clickable'); else b.classList.remove('clickable'); });
+  });
+  hudEl.object3D.visible = S.mode === 'playing';
+  const showPause = S.mode === 'playing' && !S.confirm;
+  railPause.object3D.visible = showPause;
+  if (!showPause) railPause.classList.remove('clickable');
+  else if (!S.confirm) { railPause.classList.add('clickable'); setBtn(railPause, S.paused ? '再開' : 'ポーズ'); }
+  // 右手のレーザーは、投げている間だけ消す（ダーツを持つ邪魔にならないように）
+  const rightRay = !(S.mode === 'playing' && !S.paused && !S.confirm);
+  rightHand.setAttribute('raycaster', { enabled: rightRay, showLine: rightRay });
+  refreshRays();
+}
+function refreshRays() {
+  [rightHand, leftHand, mouseEl].forEach(function (h) { const rc = h && h.components && h.components.raycaster; if (rc && rc.refreshObjects) rc.refreshObjects(); });
+}
+
+/* ---------- 毎フレーム ---------- */
+window.__dartTick = function (time, dtms) {
+  lastTime = time; if (!ready) return;
+  if (S.held) sampleHeld(time);
+  if (S.paused) return;
+  const dt = Math.min(dtms / 1000, 0.04);
+  S.clock += dt;
+  if (S.mode === 'playing' && curDiff().sway > 0) boardEl.object3D.position.x = curDiff().sway * Math.sin(S.clock * 2 * Math.PI / 7);
+  for (let i = S.timers.length - 1; i >= 0; i--) {
+    if (S.timers[i].at <= S.clock) { const f = S.timers[i].fn; S.timers.splice(i, 1); f(); }
+  }
+  updateDarts(dt); fxUpdate(dt);
+  if (S.msgUntil && S.clock >= S.msgUntil) hideMsg();
+};
+
+/* ---------- 起動 ---------- */
+function init() {
+  scene = document.querySelector('a-scene'); rig = document.getElementById('rig');
+  rightHand = document.getElementById('rightHand'); leftHand = document.getElementById('leftHand'); mouseEl = document.getElementById('mouse');
+  boardEl = document.getElementById('board'); backGroup = document.getElementById('backGroup');
+  Save.load(); S.diff = Save.d.diff; S.offset = Save.d.offset;
+
+  boardInner = new THREE.Group(); boardEl.object3D.add(boardInner);
+  const face = new THREE.Mesh(new THREE.CircleGeometry(C.SURR, 64), new THREE.MeshBasicMaterial({ map: makeBoardTexture(), toneMapped: false }));
+  face.position.z = 0.01; boardInner.add(face);
+  const cab = new THREE.Mesh(new THREE.CylinderGeometry(C.CAB, C.CAB, 0.25, 48).rotateX(Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x5a3b24 }));
+  cab.position.z = -0.125; boardInner.add(cab);
+
+  buildHud(); buildTitle(); buildTutorial(); buildResultPanel(); buildPause(); buildConfirm(); buildRail();
+  initFx(); applyDiff(); rig.object3D.position.y = S.offset; refreshTitle(); refreshUI();
+
+  // 操作：右トリガーで持つ→離して投げる
+  rightHand.addEventListener('triggerdown', function () { Snd.init(); grab(); });
+  rightHand.addEventListener('triggerup', release);
+  rightHand.addEventListener('controllerconnected', refreshUI);
+  // 左Xボタン／メニューでポーズ
+  const togglePause = function () { if (S.mode === 'playing' && !S.confirm) setPause(!S.paused); };
+  leftHand.addEventListener('xbuttondown', togglePause); leftHand.addEventListener('menudown', togglePause);
+  scene.addEventListener('exit-vr', function () { setPause(true); try { mouseEl.setAttribute('raycaster', 'enabled', true); } catch (e) {} });
+  scene.addEventListener('enter-vr', function () { Snd.init(); try { mouseEl.setAttribute('raycaster', 'enabled', false); } catch (e) {} refreshUI(); });
+  document.addEventListener('visibilitychange', function () { if (document.hidden) setPause(true); });
+  // デスクトップ確認用：Spaceでテスト投げ
+  window.addEventListener('keydown', function (e) { if (e.code === 'Space' && !e.repeat && !(scene.is && scene.is('vr-mode'))) { e.preventDefault(); debugThrow(); } });
+
+  scene.setAttribute('dart-game', '');
+  window.__dart = { S: S, Save: Save, debugThrow: debugThrow, startGame: startGame, goTitle: goTitle, setPause: setPause, applyDiff: applyDiff };
+  ready = true;
+}
+document.addEventListener('DOMContentLoaded', function () {
+  const sc = document.querySelector('a-scene');
+  if (sc.hasLoaded) init(); else sc.addEventListener('loaded', init);
+});
+})();
 </script>
+<style>
+  html, body { margin: 0; background: #0b0e18; }
+  #hint { position: fixed; left: 8px; bottom: 8px; z-index: 5; color: #cfe0ff; font: 12px sans-serif; background: rgba(0,0,0,.5); padding: 6px 10px; border-radius: 6px; pointer-events: none; }
+  #fallback { display: none; position: fixed; inset: 0; z-index: 10; background: #0b0e18; color: #fff; font: 18px sans-serif; padding: 40px; }
+</style>
+</head>
+<body>
+<div id="fallback">A-Frame を読み込めませんでした。インターネット接続（HTTPS）を確認して、ページを開き直してください。</div>
+<div id="hint">Meta Questのブラウザで開き、右下の「VR」ボタンで入ります。PCでの確認：クリックでメニュー操作、スペースキーでテスト投げ。</div>
+
+<a-scene renderer="antialias: true; foveationLevel: 1; highRefreshRate: true"
+         webxr="referenceSpaceType: local-floor; optionalFeatures: bounded-floor"
+         xr-mode-ui="enabled: true" loading-screen="dotsColor: #ffd54a; backgroundColor: #0b0e18">
+
+  <!-- リグ（高さ補正はこのyを動かす）。移動・回転はしない -->
+  <a-entity id="rig" position="0 0 0">
+    <a-entity id="cam" camera look-controls="touchEnabled: false" position="0 1.6 0"></a-entity>
+    <a-entity id="rightHand" laser-controls="hand: right" raycaster="objects: .clickable; far: 8; lineColor: #7fd0ff"></a-entity>
+    <a-entity id="leftHand" laser-controls="hand: left" raycaster="objects: .clickable; far: 8; lineColor: #7fd0ff"></a-entity>
+  </a-entity>
+  <!-- PC確認用のマウス -->
+  <a-entity id="mouse" cursor="rayOrigin: mouse" raycaster="objects: .clickable; far: 12"></a-entity>
+
+  <!-- 部屋 -->
+  <a-sky color="#0b0e18"></a-sky>
+  <a-entity light="type: ambient; color: #b9c2e0; intensity: 0.95"></a-entity>
+  <a-entity light="type: directional; color: #ffffff; intensity: 0.6" position="1 4 2"></a-entity>
+  <a-plane rotation="-90 0 0" position="0 0 -1" width="8" height="8" color="#2b2f40"></a-plane>
+  <a-ring rotation="-90 0 0" position="0 0.006 0" radius-inner="0.26" radius-outer="0.31" color="#4cc9ff" material="shader: flat"></a-ring>
+  <a-plane rotation="0 90 0" position="-3 1.6 -1" width="8" height="3.4" color="#202638"></a-plane>
+  <a-plane rotation="0 -90 0" position="3 1.6 -1" width="8" height="3.4" color="#202638"></a-plane>
+  <a-plane rotation="90 0 0" position="0 3.3 -1" width="8" height="8" color="#171b2a"></a-plane>
+  <a-box position="0 3.28 -1.6" width="1.6" height="0.03" depth="0.3" color="#fff6d8" material="shader: flat"></a-box>
+  <a-box position="0 3.28 0.4" width="1.6" height="0.03" depth="0.3" color="#fff6d8" material="shader: flat"></a-box>
+  <a-entity id="backGroup" position="0 0 -2.46">
+    <a-plane position="0 1.6 0" width="7" height="3.4" color="#2a2536"></a-plane>
+    <a-box position="0 0.05 0.01" width="7" height="0.05" depth="0.02" color="#4cc9ff" material="shader: flat"></a-box>
+  </a-entity>
+
+  <!-- ボード（中身はJSで作る） -->
+  <a-entity id="board" position="0 1.55 -2.4"></a-entity>
+</a-scene>
 </body>
 </html>
