@@ -15,7 +15,8 @@
 #stats{display:flex;gap:18px;margin-top:6px;font-size:12px;color:#c7d0cb}
 #stats b{display:block;color:#fff;font-size:18px}
 #status{font-size:11px;color:#d8c58d;margin-top:7px;max-width:250px}
-#crosshair{position:fixed;z-index:4;left:50%;top:50%;width:3px;height:3px;transform:translate(-50%,-50%);pointer-events:none;display:none}
+#crosshair{position:fixed;z-index:12;left:50%;top:50%;width:7px;height:7px;transform:translate(-50%,-50%);pointer-events:none;display:block;border-radius:50%;background:#ff3b30;box-shadow:0 0 3px #000,0 0 7px #ff3b30}
+#exitHint{position:fixed;z-index:9;left:14px;top:14px;padding:7px 10px;background:#8b3028;color:#fff;border:1px solid #e7b1a8;border-radius:4px;font-size:11px;font-weight:800;display:none;pointer-events:none}
 #menu{position:fixed;z-index:20;inset:0;display:grid;place-items:center;padding:18px;background:linear-gradient(120deg,rgba(5,9,10,.78),rgba(5,9,10,.42))}
 #card{width:min(500px,100%);padding:25px 24px 22px;color:#f4f1e8;background:linear-gradient(145deg,rgba(28,39,41,.97),rgba(11,17,19,.97));border:1px solid #78827c;border-top:3px solid var(--gold);border-radius:8px;box-shadow:0 24px 80px #0009}
 #eyebrow{font-size:11px;letter-spacing:.22em;color:var(--gold);font-weight:800}
@@ -32,6 +33,7 @@ h1{font-size:25px;line-height:1.15;letter-spacing:.06em;margin:8px 0}
 </style>
 </head>
 <body>
+<div id="exitHint">照準を左上の EXIT に合わせて撃つ</div>
 <div id="hud">
   <div id="brand">FIELD TRAINING / RANGE 01</div>
   <div id="modeLabel">FREE PRACTICE</div>
@@ -41,13 +43,14 @@ h1{font-size:25px;line-height:1.15;letter-spacing:.06em;margin:8px 0}
     <div>SCORE<b id="score">0000</b></div>
     <div>HITS<b id="hits">00</b></div>
   </div>
-  <div id="status">銃のサイトを合わせてターゲットを狙え</div>
+  <div id="status">画面中央の赤い点で狙う</div>
+  <div id="ammo" style="font-size:11px;color:#e3c77e;margin-top:4px">MAG 12 / 12</div>
 </div>
 <div id="menu">
  <div id="card">
   <div id="eyebrow">TACTICAL TRAINING SIMULATOR</div>
   <h1 id="menuTitle">FIELD SHOOTING RANGE</h1>
-  <div id="intro">アイアンサイトで狙い、ターゲットを撃ち倒そう。Meta Questでは右手コントローラーで銃を構え、トリガーで発射します。</div>
+  <div id="intro">中央の赤い点で狙い、ターゲットを撃ち倒そう。右人差し指トリガーで発射、右中指グリップボタンでリロード。</div>
   <div class="modes" id="modeButtons">
    <button class="mode" data-mode="free"><b>01 — FREE PRACTICE</b><span>時間制限なし・自由に射撃練習</span></button>
    <button class="mode" data-mode="time"><b>02 — 30 SEC TIME ATTACK</b><span>30秒間、できるだけ多くの的を倒す</span></button>
@@ -105,15 +108,20 @@ h1{font-size:25px;line-height:1.15;letter-spacing:.06em;margin:8px 0}
  <!-- Player. Desktop gun is camera-mounted; VR gun is controller-mounted. -->
  <a-entity id="rig">
   <a-camera id="camera" position="0 1.68 0" look-controls wasd-controls="enabled:false">
+   <a-sphere id="vrReticle" position="0 0 -2" radius="0.008" material="color:#ff3b30;emissive:#ff2418;emissiveIntensity:1.4;shader:flat" visible="true"></a-sphere>
+   <a-entity id="exitTarget" position="-.52 .34 -1.45" visible="false">
+    <a-box class="exit-hitbox" width=".48" height=".19" depth=".035" color="#8b3028" material="metalness:.25;roughness:.55"></a-box>
+    <a-text value="EXIT  /  MENU" position="0 0 .025" align="center" baseline="center" color="#ffffff" width="1.35"></a-text>
+   </a-entity>
    <a-entity id="desktopGun" position=".32 -.29 -.55" gun-model></a-entity>
   </a-camera>
-  <a-entity id="rightHand" hand-controls="hand:right;handModelStyle:lowPoly;color:#b99576" gun-controller></a-entity>
+  <a-entity id="rightHand" oculus-touch-controls="hand:right" gun-controller></a-entity>
  </a-entity>
 </a-scene>
 
 <script>
 const $=id=>document.getElementById(id);
-let mode='free',score=0,down=0,hits=0,shots=0,remaining=30,active=false,clock=null,audioCtx=null;
+let mode='free',score=0,down=0,hits=0,shots=0,ammo=12,remaining=30,active=false,clock=null,audioCtx=null;
 const targets=[];
 const scene=document.querySelector('a-scene');
 function sound(freq=150,dur=.1,type='triangle',vol=.025){
@@ -121,7 +129,7 @@ function sound(freq=150,dur=.1,type='triangle',vol=.025){
 }
 function hud(){
  $('down').textContent=String(down).padStart(2,'0');$('score').textContent=String(score).padStart(4,'0');$('hits').textContent=String(hits).padStart(2,'0');
- $('time').textContent=mode==='free'?'∞':mode==='time'?`00:${String(remaining).padStart(2,'0')}`:`${Math.max(0,12-shots)} SHOTS`;
+ $('time').textContent=mode==='free'?'∞':mode==='time'?`00:${String(remaining).padStart(2,'0')}`:`${Math.max(0,12-shots)} SHOTS`;if($('ammo'))$('ammo').textContent=`MAG ${ammo} / 12`;
 }
 function addBox(parent,pos,scale,color,opts=''){
  const e=document.createElement('a-box');e.setAttribute('position',pos);e.setAttribute('scale',scale);e.setAttribute('color',color);if(opts)e.setAttribute('material',opts);parent.appendChild(e);return e;
@@ -182,21 +190,31 @@ function knock(t){
  setTimeout(()=>{if(mode==='time'&&active){resetTarget(t)}},850);
 }
 function startGame(nextMode){
- mode=nextMode;score=0;down=0;hits=0;shots=0;remaining=30;active=true;clearInterval(clock);
+ mode=nextMode;score=0;down=0;hits=0;shots=0;ammo=12;remaining=30;active=true;clearInterval(clock);
  targets.forEach(resetTarget);
- $('menu').classList.add('hide');$('modeLabel').textContent=mode==='free'?'FREE PRACTICE':mode==='time'?'30 SEC TIME ATTACK':'PRECISION / 12 SHOTS';
- $('status').textContent=mode==='time'?'30秒間でできるだけ多く倒せ！':'サイトを合わせてターゲットを狙え';
+ $('menu').classList.add('hide');$('exitTarget').setAttribute('visible',true);$('exitHint').style.display='block';
+ $('modeLabel').textContent=mode==='free'?'FREE PRACTICE':mode==='time'?'30 SEC TIME ATTACK':'PRECISION / 12 SHOTS';
+ $('status').textContent=mode==='time'?'30秒間でできるだけ多く倒せ！':'中央の赤い点を的に重ねて狙え';
  hud();sound(440,.1,'triangle');
  if(mode==='time'){
   clock=setInterval(()=>{remaining--;hud();if(remaining<=0)finishGame()},1000);
  }
 }
+function exitToModeSelect(){
+ active=false;clearInterval(clock);clock=null;
+ $('exitTarget').setAttribute('visible',false);$('exitHint').style.display='none';
+ $('menu').classList.remove('hide');$('modeButtons').classList.remove('hide');
+ $('result').classList.add('hide');$('again').classList.add('hide');
+ $('menuTitle').textContent='FIELD SHOOTING RANGE';
+ $('intro').textContent='中央の赤い点で狙い、ターゲットを撃ち倒そう。右人差し指トリガーで発射、右中指グリップボタンでリロード。';
+ $('status').textContent='モードを選択してください';
+}
 function finishGame(){
- active=false;clearInterval(clock);$('menu').classList.remove('hide');$('modeButtons').classList.add('hide');$('menuTitle').textContent='TRAINING COMPLETE';
+ active=false;clearInterval(clock);$('exitTarget').setAttribute('visible',false);$('exitHint').style.display='none';$('menu').classList.remove('hide');$('modeButtons').classList.add('hide');$('menuTitle').textContent='TRAINING COMPLETE';
  const accuracy=shots?Math.round(hits/shots*100):0;
  $('intro').textContent='RESULT / RANGE 01';
  $('result').classList.remove('hide');$('result').innerHTML=`倒した的：<b>${down}</b><br>スコア：<b>${score}</b><br>命中率：<b>${accuracy}%</b><br>発射数：<b>${shots}</b>`;
- $('again').classList.remove('hide');$('again').onclick=()=>{ $('modeButtons').classList.remove('hide');$('result').classList.add('hide');$('again').classList.add('hide');$('menuTitle').textContent='FIELD SHOOTING RANGE';$('intro').textContent='アイアンサイトで狙い、ターゲットを撃ち倒そう。Meta Questでは右手コントローラーで銃を構え、トリガーで発射します。';};
+ $('again').classList.remove('hide');$('again').onclick=()=>{ $('modeButtons').classList.remove('hide');$('result').classList.add('hide');$('again').classList.add('hide');$('menuTitle').textContent='FIELD SHOOTING RANGE';$('intro').textContent='中央の赤い点で狙い、ターゲットを撃ち倒そう。右人差し指トリガーで発射、右中指グリップボタンでリロード。';};
 }
 document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>startGame(b.dataset.mode)));
 
@@ -229,28 +247,48 @@ function makeGun(parent){
 AFRAME.registerComponent('gun-model',{init(){this.gun=makeGun(this.el);}});
 AFRAME.registerComponent('gun-controller',{
  init(){
-  this.gun=makeGun(this.el);this.last=0;
+  this.gun=makeGun(this.el);this.last=0;this.reloading=false;
+  // Right index-finger trigger = fire. Right middle-finger grip/squeeze = reload.
   this.el.addEventListener('triggerdown',()=>this.fire());
+  this.el.addEventListener('gripdown',()=>this.reload());
   this.el.addEventListener('selectstart',()=>this.fire());
+  this.el.addEventListener('squeezestart',()=>this.reload());
   window.addEventListener('pointerdown',e=>{if(e.target.closest?.('#hud')||e.target.closest?.('#menu'))return;if(!scene.is('vr-mode'))this.fireDesktop()});
  },
- fire(){if(scene.is('vr-mode'))this.shootFrom(this.gun.object3D)},
+ fire(){if(scene.is('vr-mode'))this.shootFrom(document.querySelector('#camera').object3D)},
  fireDesktop(){this.shootFrom(document.querySelector('#camera').object3D)},
+ reload(){
+  if(!active||this.reloading||ammo===12)return;
+  this.reloading=true;
+  sound(420,.09,'triangle',.02);
+  const gun=this.gun;
+  if(gun)gun.setAttribute('animation__reload','property:rotation;to:-0.12 0 0;dur:120;dir:alternate;loop:1;easing:easeInOutSine');
+  setTimeout(()=>{ammo=12;this.reloading=false;hud();$('status').textContent='リロード完了';sound(620,.08,'triangle',.02)},550);
+ },
  shootFrom(source){
-  const now=performance.now();if(!active||now-this.last<220)return;this.last=now;
+  const now=performance.now();if(!active||this.reloading||now-this.last<220)return;this.last=now;
   if(mode==='precision'&&shots>=12){finishGame();return}
-  shots++;const origin=new THREE.Vector3(),dir=new THREE.Vector3(0,0,-1),q=new THREE.Quaternion();
+  if(ammo<=0){$('status').textContent='弾切れ — 右コントローラーの中指ボタンでリロード';sound(90,.08,'square',.02);return}
+  ammo--;shots++;
+  // Aim from the center of the headset/camera view so the red center dot is the point of impact.
+  const origin=new THREE.Vector3(),dir=new THREE.Vector3(0,0,-1),q=new THREE.Quaternion();
   source.getWorldPosition(origin);source.getWorldQuaternion(q);dir.applyQuaternion(q).normalize();
   const ray=new THREE.Raycaster(origin,dir,0,35),meshes=[];
   targets.forEach(t=>{if(t.dataset.down!=='true')t.object3D.traverse(o=>{if(o.isMesh)meshes.push(o)})});
+  const exitObject=$('exitTarget');
+  if(exitObject.object3D.visible)exitObject.object3D.traverse(o=>{if(o.isMesh)meshes.push(o)});
   const hit=ray.intersectObjects(meshes,false)[0];
-  // Short recoil pulse on the rendered weapon
-  const gun=this.gun;gun.setAttribute('animation__recoil','property:position;to:0 -.012 .035;dur:55;dir:alternate;loop:1;easing:easeOutQuad');
-  // Tiny warm muzzle flash, not a screen-space aiming reticle
+  const gun=this.gun;
+  if(gun)gun.setAttribute('animation__recoil','property:position;to:0 -.012 .035;dur:55;dir:alternate;loop:1;easing:easeOutQuad');
   const flash=document.createElement('a-sphere');flash.setAttribute('radius','.035');flash.setAttribute('material','color:#ffd17a;emissive:#ff9c27;emissiveIntensity:2.5');flash.object3D.position.copy(origin).add(dir.clone().multiplyScalar(.45));scene.object3D.add(flash.object3D);setTimeout(()=>flash.object3D.parent?.remove(flash.object3D),55);
   sound(115,.12,'sawtooth',.035);
-  if(hit){let t=hit.object.el;while(t&&!t.classList.contains('target'))t=t.parentEl;if(t)knock(t);else $('status').textContent='MISS — サイトを確認'}
-  else $('status').textContent='MISS — サイトを確認';
+  if(hit){
+   let node=hit.object.el;
+   while(node&&node.id!=='exitTarget'&&!node.classList.contains('target'))node=node.parentEl;
+   if(node&&node.id==='exitTarget'){sound(700,.12,'triangle',.04);exitToModeSelect();return}
+   if(node&&node.classList.contains('target'))knock(node);else $('status').textContent='MISS';
+  }else $('status').textContent='MISS';
+  if(ammo===0&&mode!=='precision')$('status').textContent='弾切れ — 右コントローラーの中指ボタンでリロード';
   if(mode==='precision'&&shots>=12)setTimeout(finishGame,450);
   hud();
  }
