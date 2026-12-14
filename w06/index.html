@@ -23,7 +23,7 @@ button:disabled{opacity:.45;cursor:default}
 </style>
 </head>
 <body>
-<div id="hud">状態：<span id="state">搭乗前</span><br>エンジン：<span id="engine">停止</span></div>
+<div id="hud">状態：<span id="state">搭乗前</span><br>エンジン：<span id="engine">停止</span><br>速度：<span id="speed">0</span> kt　高度：<span id="alt">0</span> m</div>
 <div id="hint"><h1>VR フライト体験</h1><p>駐機中の飛行機の近くからスタート</p><p>「搭乗する」ボタンか E キーですぐに乗り込めるよ</p></div>
 <div id="crosshair"></div>
 <div id="panel">
@@ -31,7 +31,7 @@ button:disabled{opacity:.45;cursor:default}
 <button id="engineBtn" class="secondary" disabled>エンジン始動</button>
 <button id="exitBtn" class="secondary" hidden>降機する</button>
 </div>
-<div id="help">PC：マウスで見回す（画面クリック）・WASDで移動・Eで搭乗　VR：Meta QuestのVRボタンから開始</div>
+<div id="help">VR：操縦桿の左右ハンドルをグリップで握り、手を上下左右に動かして操縦。前に押す＝下降／手前に引く＝上昇。左右＝旋回。スロットルレバーを握って前後に動かす。<br>PC：矢印/WASDで操縦、Shiftで加速、Ctrlで減速、Eで搭乗。</div>
 
 <script type="module">
 import * as THREE from 'three';
@@ -148,10 +148,26 @@ box(cockpit,.8,.12,.6,mat(0x454e56),1.4,.72,-2.1);
 cyl(cockpit,.07,.07,.65,metal,1.4,1.12,-2.1);
 sphere(cockpit,.15,red,1.4,1.48,-2.1);
 box(cockpit,6,.15,5,mat(0x4b555c),0,-.05,-2.5);
+// Physical flight yoke: the player can visibly grab this handle.
+const yokePivot=new THREE.Group(); yokePivot.position.set(0,1.72,-2.15); cockpit.add(yokePivot);
+cyl(yokePivot,.075,.09,.58,metal,0,-.25,0);
+const yokeBar= new THREE.Group(); yokeBar.position.set(0,.02,-.02); yokePivot.add(yokeBar);
+cyl(yokeBar,.055,.055,1.08,dark,0,0,0,0,0,Math.PI/2);
+for(const sx of [-.48,.48]){
+  cyl(yokeBar,.085,.085,.28,rubber,sx,0,0,Math.PI/2);
+  sphere(yokeBar,.09,dark,sx,0,0);
+}
+const throttlePivot=new THREE.Group(); throttlePivot.position.set(1.4,1.18,-2.1); cockpit.add(throttlePivot);
+cyl(throttlePivot,.055,.055,.62,metal,0,.2,0);
+const throttleGrip=box(throttlePivot,.2,.24,.22,red,0,.52,0);
+
 
 // Camera / state
 let mode='outside', engineOn=false, transitioning=false, transitionStart=0;
-let yaw=0,pitch=0,keys={};
+let yaw=0,pitch=0,keys={}, flightStarted=false, flightTime=0, airSpeed=0, altitude=0;
+let yokeRoll=0, yokePitch=0, throttle=0;
+const yokeHands=new Map(), lastHandPos=new Map();
+let throttleHand=null, throttleLastZ=0;
 const outsidePos=new THREE.Vector3(0,1.7,17);
 const cockpitPos=new THREE.Vector3(0,2.55,-2.1); // local to aircraft
 camera.position.copy(outsidePos);
@@ -177,7 +193,7 @@ function disembark(){
 }
 document.getElementById('board').onclick=board;
 document.getElementById('engineBtn').onclick=()=>{
- if(mode==='cockpit'){engineOn=true;prop.userData.running=true;updateButtons();document.getElementById('engineBtn').textContent='エンジン始動済み';}
+ if(mode==='cockpit'){engineOn=true;prop.userData.running=true;flightStarted=true;flightTime=0;throttle=.55;updateButtons();document.getElementById('engineBtn').textContent='エンジン始動済み';document.getElementById('hint').style.display='none';}
 };
 document.getElementById('exitBtn').onclick=disembark;
 
@@ -192,13 +208,27 @@ document.addEventListener('mousemove',e=>{
 addEventListener('keydown',e=>{
  keys[e.key.toLowerCase()]=true;
  if(e.key.toLowerCase()==='e' && mode==='outside')board();
+ if(mode==='cockpit'&&!engineOn&&e.key.toLowerCase()==='enter'){engineOn=true;flightStarted=true;flightTime=0;throttle=.55;prop.userData.running=true;document.getElementById('engineBtn').textContent='エンジン始動済み';updateButtons();}
 });
 addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
-// VR controller trigger: press the trigger to board / operate the engine.
+// VR controller trigger boards/starts engine; grip physically grabs the yoke or throttle.
 const vrLeft=renderer.xr.getController(0), vrRight=renderer.xr.getController(1);
-vrLeft.addEventListener('select',()=>{if(mode==='outside')board();else if(mode==='cockpit'&&!engineOn){engineOn=true;updateButtons();}});
-vrRight.addEventListener('select',()=>{if(mode==='outside')board();else if(mode==='cockpit'&&!engineOn){engineOn=true;updateButtons();}});
-scene.add(vrLeft); scene.add(vrRight);
+const vrGrips=[renderer.xr.getControllerGrip(0),renderer.xr.getControllerGrip(1)];
+vrGrips.forEach(g=>scene.add(g));
+const controllers=[vrLeft,vrRight];
+controllers.forEach((ctl,i)=>{
+ scene.add(ctl);
+ ctl.addEventListener('select',()=>{if(mode==='outside')board();else if(mode==='cockpit'&&!engineOn){engineOn=true;flightStarted=true;flightTime=0;throttle=.55;prop.userData.running=true;updateButtons();document.getElementById('engineBtn').textContent='エンジン始動済み';}});
+ ctl.addEventListener('squeezestart',()=>{
+   if(mode!=='cockpit')return;
+   const p=vrGrips[i].getWorldPosition(new THREE.Vector3());
+   const yokeWorld=cockpit.localToWorld(new THREE.Vector3(0,1.72,-2.15));
+   const throttleWorld=cockpit.localToWorld(new THREE.Vector3(1.4,1.7,-2.1));
+   if(p.distanceTo(throttleWorld)<.65){throttleHand=i;throttleLastZ=p.z;}
+   else if(p.distanceTo(yokeWorld)<1.05){yokeHands.set(i,true);lastHandPos.set(i,p.clone());}
+ });
+ ctl.addEventListener('squeezeend',()=>{yokeHands.delete(i);lastHandPos.delete(i);if(throttleHand===i)throttleHand=null;});
+});
 
 
 const clock=new THREE.Clock();
@@ -219,8 +249,46 @@ function animate(){
  }else if(mode==='cockpit'&&!transitioning){
   camera.position.copy(aircraft.localToWorld(cockpitPos.clone()));
   camera.quaternion.copy(aircraft.quaternion);
-  // Subtle idle vibration when engine is running
-  if(engineOn){camera.position.y+=Math.sin(performance.now()*.025)*.008;prop.rotation.z+=dt*55;}
+  // In-flight handling: yoke controls aircraft pitch/roll; throttle controls speed.
+  if(engineOn){
+    prop.rotation.z+=dt*(55+throttle*90);
+    if(flightStarted){
+      flightTime+=dt;
+      throttle=THREE.MathUtils.clamp(throttle+(keys.shift?dt*.22:0)-(keys.control?dt*.25:0),0,1);
+      const steerX=(keys.arrowright||keys.d?1:0)-(keys.arrowleft||keys.a?1:0);
+      const steerY=(keys.arrowup||keys.w?1:0)-(keys.arrowdown||keys.s?1:0);
+      yokeRoll=THREE.MathUtils.clamp(yokeRoll+steerX*dt*1.4,-.65,.65);
+      yokePitch=THREE.MathUtils.clamp(yokePitch+steerY*dt*1.1,-.45,.45);
+      if(!yokeHands.size){yokeRoll*=Math.pow(.985,dt*60);yokePitch*=Math.pow(.985,dt*60);}
+      // VR hand movement is converted to yoke deflection.
+      for(const [i] of yokeHands){
+        const p=vrGrips[i].getWorldPosition(new THREE.Vector3()), prev=lastHandPos.get(i);
+        if(prev){
+          const localNow=cockpit.worldToLocal(p.clone()), localPrev=cockpit.worldToLocal(prev.clone());
+          yokeRoll=THREE.MathUtils.clamp(yokeRoll+(localNow.x-localPrev.x)*1.8,-.65,.65);
+          yokePitch=THREE.MathUtils.clamp(yokePitch+(localPrev.y-localNow.y)*1.5,-.45,.45);
+        }
+        lastHandPos.set(i,p.clone());
+      }
+      if(throttleHand!==null){
+        const p=vrGrips[throttleHand].getWorldPosition(new THREE.Vector3());
+        throttle=THREE.MathUtils.clamp(throttle+(throttleLastZ-p.z)*.75,0,1);throttleLastZ=p.z;
+      }
+      airSpeed=Math.min(165,airSpeed+dt*(18+throttle*34));
+      // Takeoff after accelerating; then bank and climb according to the yoke.
+      if(flightTime>5 && airSpeed>65)altitude=Math.max(0,altitude+dt*(2+yokePitch*24));
+      aircraft.rotation.z=THREE.MathUtils.lerp(aircraft.rotation.z,-yokeRoll,.045);
+      aircraft.rotation.x=THREE.MathUtils.lerp(aircraft.rotation.x,yokePitch*.45,.035);
+      aircraft.position.y=altitude*.12;
+      aircraft.position.z-=dt*(airSpeed/18);
+      aircraft.rotation.y=THREE.MathUtils.lerp(aircraft.rotation.y,yokeRoll*.28,.025);
+      camera.position.copy(aircraft.localToWorld(cockpitPos.clone()));
+      camera.quaternion.copy(aircraft.quaternion);
+      camera.position.y+=Math.sin(performance.now()*.025)*.008;
+      document.getElementById('speed').textContent=Math.round(airSpeed);
+      document.getElementById('alt').textContent=Math.round(altitude);
+    }else{camera.position.y+=Math.sin(performance.now()*.025)*.008;}
+  }
  }
  if(transitioning){
   const t=THREE.MathUtils.clamp((performance.now()-transitionStart)/1100,0,1);
@@ -234,6 +302,8 @@ function animate(){
   }
   if(t>=1){transitioning=false;if(mode==='outside'){camera.position.copy(outsidePos);document.getElementById('hint').style.display='block';}}
  }
+ throttleGrip.position.y=.25+throttle*.5;
+ throttleGrip.position.z=-throttle*.35;
  updateButtons();
  renderer.render(scene,camera);
 }
