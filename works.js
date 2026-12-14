@@ -12,4 +12,7 @@ const WORKS = [
   { folder: "w09", title: "作品9", note: "" },
   { folder: "w10", title: "作品10", note: "" },
   { folder: "w11", title: "作品11", note: "" },
+  { folder: "w12", title: "作品12", note: "" },
+  { folder: "w13", title: "作品13", note: "" },
+  { folder: "w14", title: "作品14", note: "" },
 ];
