@@ -3,299 +3,214 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>FIELD TRAINING — VR SHOOTING RANGE</title>
-<script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+<title>SKY BUNGEE VR - WebXR Prototype</title>
 <style>
-:root{--gold:#e3bd62;--glass:rgba(8,13,15,.84);--line:rgba(218,226,222,.28)}
-*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#12191b;font-family:system-ui,-apple-system,sans-serif}
-#hud{position:fixed;z-index:8;left:16px;top:14px;min-width:210px;padding:12px 15px;color:#f4f1e8;background:var(--glass);border:1px solid var(--line);border-left:3px solid var(--gold);border-radius:5px;backdrop-filter:blur(8px);pointer-events:none;text-shadow:0 1px 2px #000}
-#brand{font-size:11px;letter-spacing:.18em;color:var(--gold);font-weight:800}
-#modeLabel{font-size:11px;color:#b9c2bd;margin-top:3px;letter-spacing:.12em}
-#time{font-size:34px;line-height:1.15;font-weight:900;letter-spacing:.04em;color:#fff}
-#stats{display:flex;gap:18px;margin-top:6px;font-size:12px;color:#c7d0cb}
-#stats b{display:block;color:#fff;font-size:18px}
-#status{font-size:11px;color:#d8c58d;margin-top:7px;max-width:250px}
-#crosshair{position:fixed;z-index:12;left:50%;top:50%;width:7px;height:7px;transform:translate(-50%,-50%);pointer-events:none;display:block;border-radius:50%;background:#ff3b30;box-shadow:0 0 3px #000,0 0 7px #ff3b30}
-#exitHint{position:fixed;z-index:9;left:14px;top:14px;padding:7px 10px;background:#8b3028;color:#fff;border:1px solid #e7b1a8;border-radius:4px;font-size:11px;font-weight:800;display:none;pointer-events:none}
-#menu{position:fixed;z-index:20;inset:0;display:grid;place-items:center;padding:18px;background:linear-gradient(120deg,rgba(5,9,10,.78),rgba(5,9,10,.42))}
-#card{width:min(500px,100%);padding:25px 24px 22px;color:#f4f1e8;background:linear-gradient(145deg,rgba(28,39,41,.97),rgba(11,17,19,.97));border:1px solid #78827c;border-top:3px solid var(--gold);border-radius:8px;box-shadow:0 24px 80px #0009}
-#eyebrow{font-size:11px;letter-spacing:.22em;color:var(--gold);font-weight:800}
-h1{font-size:25px;line-height:1.15;letter-spacing:.06em;margin:8px 0}
-#intro{font-size:13px;line-height:1.7;color:#c3ceca;margin:9px 0 18px}
-.modes{display:grid;grid-template-columns:1fr;gap:9px}
-.mode{width:100%;text-align:left;padding:12px 14px;border:1px solid #586361;border-radius:5px;background:#263234;color:white}
-.mode b{display:block;font-size:14px;color:#f3d48a}
-.mode span{display:block;font-size:11px;color:#c1cbc6;margin-top:3px}
-#foot{font-size:10px;color:#9daaa5;margin-top:14px;line-height:1.5}
-#result{font-size:14px;line-height:1.8;color:#d7dfda;margin:12px 0}
-#again{border:0;border-radius:5px;padding:12px 20px;background:var(--gold);color:#171c1c;font-weight:900;width:100%;margin-top:8px}
-@media(min-width:620px){.modes{grid-template-columns:1fr 1fr} .mode:last-child{grid-column:1/-1}}
+  html,body{margin:0;height:100%;overflow:hidden;background:#071321;color:#fff;font-family:system-ui,sans-serif}
+  #hud{position:fixed;z-index:5;left:14px;top:12px;max-width:330px;padding:12px 14px;background:#071321cc;border:1px solid #ffffff35;border-radius:12px;line-height:1.5;font-size:13px}
+  #hud strong{font-size:17px;letter-spacing:.08em}
+  #start{position:fixed;z-index:6;left:50%;top:50%;transform:translate(-50%,-50%);padding:16px 22px;border:0;border-radius:12px;background:#ff8a24;color:#111;font-weight:800;font-size:17px}
+  #hint{color:#c9d7e8}
+  #reticle{position:fixed;z-index:4;left:50%;top:50%;width:6px;height:6px;border:1px solid #fff;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none}
+  #stats{display:flex;gap:12px;margin-top:7px;font-variant-numeric:tabular-nums}
+  #stats span{display:block;color:#ffcf77;font-weight:700}
+  #actions{position:fixed;z-index:5;right:14px;bottom:16px;display:flex;gap:8px}
+  #actions button{border:1px solid #ffffff55;border-radius:10px;padding:12px 14px;background:#10283ddd;color:white;font-weight:700}
+  #jump{background:#ff8a24!important;color:#111!important}
+  #toast{position:fixed;z-index:4;left:50%;bottom:88px;transform:translateX(-50%);padding:9px 13px;background:#071321bb;border-radius:9px;font-size:13px;white-space:nowrap}
 </style>
 </head>
 <body>
-<div id="exitHint">照準を左上の EXIT に合わせて撃つ</div>
-<div id="hud">
-  <div id="brand">FIELD TRAINING / RANGE 01</div>
-  <div id="modeLabel">FREE PRACTICE</div>
-  <div id="time">∞</div>
-  <div id="stats">
-    <div>TARGETS DOWN<b id="down">00</b></div>
-    <div>SCORE<b id="score">0000</b></div>
-    <div>HITS<b id="hits">00</b></div>
-  </div>
-  <div id="status">画面中央の赤い点で狙う</div>
-  <div id="ammo" style="font-size:11px;color:#e3c77e;margin-top:4px">MAG 12 / 12</div>
-</div>
-<div id="menu">
- <div id="card">
-  <div id="eyebrow">TACTICAL TRAINING SIMULATOR</div>
-  <h1 id="menuTitle">FIELD SHOOTING RANGE</h1>
-  <div id="intro">中央の赤い点で狙い、ターゲットを撃ち倒そう。右人差し指トリガーで発射、右中指グリップボタンでリロード。</div>
-  <div class="modes" id="modeButtons">
-   <button class="mode" data-mode="free"><b>01 — FREE PRACTICE</b><span>時間制限なし・自由に射撃練習</span></button>
-   <button class="mode" data-mode="time"><b>02 — 30 SEC TIME ATTACK</b><span>30秒間、できるだけ多くの的を倒す</span></button>
-   <button class="mode" data-mode="precision"><b>03 — PRECISION</b><span>12発で中心を狙う。精度を競う</span></button>
-  </div>
-  <div id="result" class="hide"></div>
-  <button id="again" class="hide">もう一度プレイ</button>
-  <div id="foot">推奨：Meta QuestブラウザでHTTPSのページを開き、VRボタンを押してください。PC・iPadでは画面タップ／クリックでも試せます。</div>
- </div>
-</div>
+<div id="hud"><strong>SKY BUNGEE VR <small>v2</small></strong><br><span id="status">屋上の端まで進んでジャンプ！</span>
+<div id="stats"><div>高度<span id="altitude">82 m</span></div><div>速度<span id="speed">0 km/h</span></div><div>最高落下速度<span id="topSpeed">0 km/h</span></div></div>
+<br><span id="hint">右スティック：移動／空中で左右旋回<br>トリガー：ジャンプ　B/Y：リトライ</span></div>
+<button id="start">ゲーム開始 / VRで入る</button>
+<div id="actions"><button id="jump">ジャンプ！</button><button id="reset">リトライ</button></div>
+<div id="toast">屋上の端へ進もう</div><div id="reticle"></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 
-<a-scene
- renderer="colorManagement:true;physicallyCorrectLights:true;antialias:true;sortObjects:true"
- background="color:#778589"
- webxr="optionalFeatures: local-floor, bounded-floor"
- vr-mode-ui="enabled:true"
- shadow="type:pcfsoft">
- <a-assets>
-  <a-mixin id="paint" material="metalness:.35;roughness:.72"></a-mixin>
- </a-assets>
- <a-sky color="#66777b"></a-sky>
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x8fc7ed);
+scene.fog = new THREE.Fog(0x8fc7ed, 100, 650);
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, .1, 1200);
+camera.position.set(0,1.65,0);
+const renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.xr.enabled = true;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
 
- <!-- Concrete range shell -->
- <a-plane rotation="-90 0 0" width="60" height="60" color="#3d4443" material="roughness:.96" shadow="receive:true"></a-plane>
- <a-box position="0 2.65 -10.1" width="18" height="5.3" depth=".45" color="#515b5b" material="roughness:.95"></a-box>
- <a-box position="-9.05 2.65 -5.1" width=".4" height="5.3" depth="10" color="#465252"></a-box>
- <a-box position="9.05 2.65 -5.1" width=".4" height="5.3" depth="10" color="#465252"></a-box>
- <a-box position="0 5.28 -5.1" width="18" height=".35" depth="10" color="#222c2e"></a-box>
- <a-box position="0 .08 -5.1" width="18" height=".16" depth="10" color="#303837"></a-box>
+scene.add(new THREE.HemisphereLight(0xd9efff,0x35445c,2.0));
+const sun = new THREE.DirectionalLight(0xfff1d8,2.4);
+sun.position.set(-70,130,50); sun.castShadow=true; sun.shadow.mapSize.set(2048,2048); scene.add(sun);
 
- <!-- Wall panels, seams and hazard edging -->
- <a-entity id="wallDetails"></a-entity>
- <a-entity id="architecture">
-  <a-box position="-5.8 2.2 -9.82" width="5.7" height="4.25" depth=".035" color="#657071"></a-box>
-  <a-box position="5.8 2.2 -9.82" width="5.7" height="4.25" depth=".035" color="#657071"></a-box>
-  <a-box position="0 4.45 -9.78" width="17.7" height=".12" depth=".08" color="#20292b"></a-box>
-  <a-box position="0 .22 -4.9" width="17.8" height=".045" depth="9.6" color="#bd994e"></a-box>
-  <a-box position="0 .25 -9.78" width="11.8" height="3.45" depth=".28" color="#252e30"></a-box>
-  <a-box position="0 4.02 -9.55" width="12" height=".15" depth=".5" color="#b18b45"></a-box>
-  <a-text value="LIVE FIRE TRAINING  /  RANGE 01" position="0 3.72 -9.48" align="center" color="#e3c77e" width="6.8"></a-text>
- </a-entity>
+const mat=(color,roughness=.8,metalness=0)=>new THREE.MeshStandardMaterial({color,roughness,metalness});
+const concrete=mat(0x687581), dark=mat(0x263746), glass= new THREE.MeshStandardMaterial({color:0x3e7895,metalness:.45,roughness:.22}), yellow=mat(0xffa52e), ropeMat=new THREE.MeshStandardMaterial({color:0xffcf4a,roughness:.7});
+const world = new THREE.Group(); scene.add(world);
 
- <!-- Overhead industrial trusses -->
- <a-entity id="ceiling">
-  <a-box position="0 5.15 -5" width="18" height=".12" depth="10" color="#20292b"></a-box>
- </a-entity>
- <a-entity light="type:ambient;intensity:.68;color:#d5dfdc"></a-entity>
- <a-entity light="type:directional;intensity:1.25;castShadow:true;shadowMapHeight:2048;shadowMapWidth:2048" position="-4 8 3"></a-entity>
- <a-entity light="type:point;intensity:1.1;distance:18;decay:2;color:#ffe5b5" position="-3.5 4.65 -4"></a-entity>
- <a-entity light="type:point;intensity:1.1;distance:18;decay:2;color:#ffe5b5" position="3.5 4.65 -4"></a-entity>
- <a-entity light="type:point;intensity:.8;distance:14;decay:2;color:#d7e5ef" position="0 4.65 -8"></a-entity>
- <a-entity id="props"></a-entity>
- <a-entity id="targetField"></a-entity>
-
- <!-- Player. Desktop gun is camera-mounted; VR gun is controller-mounted. -->
- <a-entity id="rig">
-  <a-camera id="camera" position="0 1.68 0" look-controls wasd-controls="enabled:false">
-   <a-sphere id="vrReticle" position="0 0 -2" radius="0.008" material="color:#ff3b30;emissive:#ff2418;emissiveIntensity:1.4;shader:flat" visible="true"></a-sphere>
-   <a-entity id="exitTarget" position="-.52 .34 -1.45" visible="false">
-    <a-box class="exit-hitbox" width=".48" height=".19" depth=".035" color="#8b3028" material="metalness:.25;roughness:.55"></a-box>
-    <a-text value="EXIT  /  MENU" position="0 0 .025" align="center" baseline="center" color="#ffffff" width="1.35"></a-text>
-   </a-entity>
-   <a-entity id="desktopGun" position=".32 -.29 -.55" gun-model></a-entity>
-  </a-camera>
-  <a-entity id="rightHand" oculus-touch-controls="hand:right" gun-controller></a-entity>
- </a-entity>
-</a-scene>
-
-<script>
-const $=id=>document.getElementById(id);
-let mode='free',score=0,down=0,hits=0,shots=0,ammo=12,remaining=30,active=false,clock=null,audioCtx=null;
-const targets=[];
-const scene=document.querySelector('a-scene');
-function sound(freq=150,dur=.1,type='triangle',vol=.025){
- try{audioCtx ||= new (window.AudioContext||window.webkitAudioContext)();if(audioCtx.state==='suspended')audioCtx.resume();const o=audioCtx.createOscillator(),g=audioCtx.createGain();o.type=type;o.frequency.setValueAtTime(freq,audioCtx.currentTime);o.frequency.exponentialRampToValueAtTime(Math.max(40,freq*.48),audioCtx.currentTime+dur);g.gain.setValueAtTime(vol,audioCtx.currentTime);g.gain.exponentialRampToValueAtTime(.001,audioCtx.currentTime+dur);o.connect(g);g.connect(audioCtx.destination);o.start();o.stop(audioCtx.currentTime+dur)}catch(e){}
+// Ground and distant city
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(1200,1200),mat(0x526b58)); ground.rotation.x=-Math.PI/2; ground.position.y=-1; ground.receiveShadow=true; world.add(ground);
+for(let i=0;i<210;i++){
+  const x=(Math.random()-.5)*520, z=(Math.random()-.5)*520;
+  if(Math.abs(x)<18&&Math.abs(z)<18) continue;
+  const h=8+Math.random()*55, w=5+Math.random()*13;
+  const b=new THREE.Mesh(new THREE.BoxGeometry(w,h,w),[mat(0x657987),mat(0x8a969b),mat(0x526a7d)][i%3]);
+  b.position.set(x,h/2-1,z); b.castShadow=true; b.receiveShadow=true; world.add(b);
+  for(let yy=3;yy<h-2;yy+=5){
+    const strip=new THREE.Mesh(new THREE.BoxGeometry(w+.03,.16,w+.03),glass);
+    strip.position.set(x,yy,z); world.add(strip);
+  }
 }
-function hud(){
- $('down').textContent=String(down).padStart(2,'0');$('score').textContent=String(score).padStart(4,'0');$('hits').textContent=String(hits).padStart(2,'0');
- $('time').textContent=mode==='free'?'∞':mode==='time'?`00:${String(remaining).padStart(2,'0')}`:`${Math.max(0,12-shots)} SHOTS`;if($('ammo'))$('ammo').textContent=`MAG ${ammo} / 12`;
+
+// Soft cloud puffs add depth to the skyline
+for(let i=0;i<22;i++){
+ const cloud=new THREE.Group();
+ const cloudMat=new THREE.MeshStandardMaterial({color:0xf3f8fc,roughness:1,transparent:true,opacity:.82});
+ for(let j=0;j<4;j++){const puff=new THREE.Mesh(new THREE.SphereGeometry(5+Math.random()*3,12,10),cloudMat);puff.position.set(j*5,Math.random()*2,Math.random()*3);puff.scale.y=.45;cloud.add(puff);}
+ cloud.position.set((Math.random()-.5)*500,75+Math.random()*85,-120-Math.random()*350);world.add(cloud);
 }
-function addBox(parent,pos,scale,color,opts=''){
- const e=document.createElement('a-box');e.setAttribute('position',pos);e.setAttribute('scale',scale);e.setAttribute('color',color);if(opts)e.setAttribute('material',opts);parent.appendChild(e);return e;
+
+// Main skyscraper, rooftop at 82m
+const roofY=82, tower=new THREE.Mesh(new THREE.BoxGeometry(38,roofY,38),mat(0x344957));
+tower.position.set(0,roofY/2-0.2,0); tower.castShadow=true; tower.receiveShadow=true; world.add(tower);
+for(let y=5;y<roofY-2;y+=4){
+ const band=new THREE.Mesh(new THREE.BoxGeometry(38.15,.18,38.15),glass); band.position.set(0,y,0); world.add(band);
 }
-function buildEnvironment(){
- const walls=$('wallDetails');
- for(let x=-8;x<=8;x+=2){addBox(walls,`${x} 2.45 -9.88`,'.035 4.5 .045','#89918b');}
- const props=$('props');
- // Ceiling girders, suspended lights, side storage and industrial drums
- for(let z=-1;z>=-9;z-=2){
-  addBox(props,`0 5.02 ${z}`,'18 .10 .12','#20292b','metalness:.75;roughness:.55');
-  for(const x of [-3.5,3.5]){
-   const lamp=document.createElement('a-entity');lamp.setAttribute('position',`${x} 4.58 ${z}`);lamp.innerHTML='<a-cylinder radius=".28" height=".09" rotation="0 0 0" color="#343c3d"></a-cylinder><a-cylinder radius=".22" height=".025" position="0 -.055 0" color="#ffe6b8" material="emissive:#ffe6b8;emissiveIntensity:1.4"></a-cylinder>';props.appendChild(lamp);
+const roof=new THREE.Mesh(new THREE.BoxGeometry(40,1,40),concrete); roof.position.set(0,roofY,0); roof.receiveShadow=true; world.add(roof);
+// Roof markings, edge safety rails on sides but leave jump side open (+z)
+for(const x of [-19,19]){
+ const rail=new THREE.Mesh(new THREE.BoxGeometry(.25,1.4,38),yellow); rail.position.set(x,roofY+1,0); world.add(rail);
+}
+for(const z of [-19]){
+ const rail=new THREE.Mesh(new THREE.BoxGeometry(38,1.4,.25),yellow); rail.position.set(0,roofY+1,z); world.add(rail);
+}
+// Jump platform at front edge
+const platform=new THREE.Mesh(new THREE.BoxGeometry(8,.35,5),dark); platform.position.set(0,roofY+.68,19); platform.castShadow=true; world.add(platform);
+const stripe=new THREE.Mesh(new THREE.BoxGeometry(8,.04,.25),yellow); stripe.position.set(0,roofY+.88,17.2); world.add(stripe);
+const sign=new THREE.Mesh(new THREE.BoxGeometry(7,2,.25),dark); sign.position.set(0,roofY+4, -12); world.add(sign);
+const signText=makeText('SKY BUNGEE',0xffffff); signText.position.set(0,roofY+4,-11.82); world.add(signText);
+
+function makeText(text,color){
+ const c=document.createElement('canvas'); c.width=1024;c.height=256;const ctx=c.getContext('2d');
+ ctx.fillStyle='#172a38';ctx.fillRect(0,0,1024,256);ctx.fillStyle='#ffb13b';ctx.font='bold 112px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,512,128);
+ const t=new THREE.CanvasTexture(c);const m=new THREE.MeshBasicMaterial({map:t,transparent:false});
+ return new THREE.Mesh(new THREE.PlaneGeometry(7,1.75),m);
+}
+
+// Anchor and harness marker
+const anchor=new THREE.Vector3(0,roofY+1.4,20.5);
+const anchorPost=new THREE.Mesh(new THREE.CylinderGeometry(.22,.3,3,12),yellow); anchorPost.position.copy(anchor).add(new THREE.Vector3(0,1.1,0)); world.add(anchorPost);
+const anchorRing=new THREE.Mesh(new THREE.TorusGeometry(.65,.12,12,32),yellow); anchorRing.position.copy(anchor); anchorRing.rotation.x=Math.PI/2; world.add(anchorRing);
+
+// Player rig
+const rig=new THREE.Group(); rig.position.set(0,roofY+1.7,10); scene.add(rig); rig.add(camera); camera.position.set(0,0,0);
+const ropeGeo=new THREE.BufferGeometry();
+const ropePositions=new Float32Array(6); ropeGeo.setAttribute('position',new THREE.BufferAttribute(ropePositions,3));
+const rope=new THREE.Line(ropeGeo,new THREE.LineBasicMaterial({color:0xffd34e})); scene.add(rope);
+const bodyMarker=new THREE.Mesh(new THREE.SphereGeometry(.18,12,8),mat(0xff6b35)); bodyMarker.position.set(0,-.65,0); rig.add(bodyMarker);
+
+let velocity=new THREE.Vector3(), falling=false, bounced=false, started=false, elapsed=0, jumpAssist=false;
+let maxFallSpeed=0, audioCtx=null, windGain=null, windOsc=null;
+const clock=new THREE.Clock();
+const altitudeEl=document.getElementById('altitude'), speedEl=document.getElementById('speed'), topSpeedEl=document.getElementById('topSpeed');
+const toast=document.getElementById('toast');
+function showToast(message){toast.textContent=message;toast.style.display='block';}
+function startWind(){
+ try{
+  if(!audioCtx){audioCtx=new (window.AudioContext||window.webkitAudioContext)();windOsc=audioCtx.createOscillator();windGain=audioCtx.createGain();const filter=audioCtx.createBiquadFilter();filter.type='lowpass';filter.frequency.value=420;windOsc.type='sawtooth';windOsc.frequency.value=75;windGain.gain.value=0;windOsc.connect(filter);filter.connect(windGain);windGain.connect(audioCtx.destination);windOsc.start();}
+  if(audioCtx.state==='suspended')audioCtx.resume();
+ }catch(e){}
+}
+function setWind(amount){if(windGain&&audioCtx){windGain.gain.setTargetAtTime(Math.max(0,Math.min(.055,amount)),audioCtx.currentTime,.18);windOsc.frequency.setTargetAtTime(65+amount*900,audioCtx.currentTime,.2);}}
+function resetGame(){
+ rig.position.set(0,roofY+1.7,10);rig.rotation.set(0,0,0);velocity.set(0,0,0);
+ falling=false;bounced=false;elapsed=0;maxFallSpeed=0;status.textContent='右スティックで前進。黄色いラインを越えると落下！';
+ altitudeEl.textContent=Math.round(roofY)+' m';speedEl.textContent='0 km/h';topSpeedEl.textContent='0 km/h';setWind(0);showToast('屋上の端へ進もう');
+}
+const status=document.getElementById('status');
+function updateRope(){
+ const a=anchor, b=rig.position.clone().add(new THREE.Vector3(0,-.65,0));
+ const p=ropeGeo.attributes.position;
+ p.setXYZ(0,a.x,a.y,a.z);p.setXYZ(1,b.x,b.y,b.z);p.needsUpdate=true;
+ ropeGeo.computeBoundingSphere();
+}
+function startGame(){
+ started=true; document.getElementById('start').style.display='none';startWind();resetGame();
+}
+document.getElementById('jump').addEventListener('click',()=>{if(!started)startGame();if(!falling){rig.position.z=22.2;velocity.set(0,-1,0);falling=true;elapsed=0;status.textContent='ジャンプ！ロープが伸びています！';showToast('バンジー開始！');}});
+document.getElementById('reset').addEventListener('click',()=>{if(!started)startGame();else resetGame();});
+addEventListener('keydown',e=>{if(e.code==='Space'&&!falling&&started){rig.position.z=22.2;falling=true;velocity.set(0,-1,0);}if(e.code==='KeyR'&&started)resetGame();});
+document.getElementById('start').addEventListener('click',async()=>{
+ startGame();
+ if(navigator.xr){
+   try{
+    const supported=await navigator.xr.isSessionSupported('immersive-vr');
+    if(supported){const session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});await renderer.xr.setSession(session);}
+    else status.textContent='VR非対応ブラウザです。Quest Browserで開いてください。';
+   }catch(e){status.textContent='VR開始に失敗しました。Quest BrowserでHTTPS接続を確認してください。';}
+ }else status.textContent='WebXR非対応です。Meta Quest Browserで開いてください。';
+});
+
+function readInput(dt){
+ const session=renderer.xr.getSession();
+ if(!session) return;
+ for(const source of session.inputSources){
+  if(!source.gamepad) continue;
+  const gp=source.gamepad;
+  // Quest右スティックは通常 axes[2], axes[3]。機種差に備えてフォールバック。
+  if(source.handedness==='right'){
+   let x=gp.axes.length>=4?gp.axes[2]:gp.axes[0];
+   let y=gp.axes.length>=4?gp.axes[3]:gp.axes[1];
+   const dead=.16;if(Math.abs(x)<dead)x=0;if(Math.abs(y)<dead)y=0;
+   const speed=falling?9:5.5;
+   const forward=new THREE.Vector3(0,0,-1).applyQuaternion(rig.quaternion);
+   const right=new THREE.Vector3(1,0,0).applyQuaternion(rig.quaternion);
+   if(!falling){rig.position.addScaledVector(forward,-y*speed*dt);rig.position.addScaledVector(right,x*speed*dt);}
+   else {rig.rotation.y-=x*dt*1.4;}
+   // Trigger / A button gives a small jump assist while still on the roof.
+   if((gp.buttons[0]?.pressed || gp.buttons[1]?.pressed) && !falling && rig.position.z>14){rig.position.z=22.2;falling=true;velocity.set(0,-1,0);status.textContent='ジャンプ！ロープが伸びています！';}
+   if(gp.buttons[3]?.pressed || gp.buttons[4]?.pressed)resetGame();
   }
  }
- for(let i=0;i<4;i++){
-  const x=-7.7+(i%2)*1.1,z=-3.5-Math.floor(i/2)*1.1;
-  const crate=document.createElement('a-entity');crate.setAttribute('position',`${x} .65 ${z}`);
-  addBox(crate,'0 0 0','1 .95 .9','#4b594b','roughness:.92');
-  addBox(crate,'0 .03 .47','.82 .72 .025','#68735e','roughness:.9');
-  addBox(crate,'0 .03 .49','.08 .72 .035','#313d34');
-  props.appendChild(crate);
- }
- for(let i=0;i<3;i++){
-  const barrel=document.createElement('a-cylinder');barrel.setAttribute('position',`${7.4+i*.48} .55 ${-2.6-(i%2)*.7}`);barrel.setAttribute('radius','.28');barrel.setAttribute('height','1.1');barrel.setAttribute('color',i===1?'#5c665c':'#394744');barrel.setAttribute('material','metalness:.55;roughness:.52');props.appendChild(barrel);
-  for(const y of [.2,.82]){const ring=document.createElement('a-torus');ring.setAttribute('position',`${7.4+i*.48} ${y} ${-2.6-(i%2)*.7}`);ring.setAttribute('rotation','90 0 0');ring.setAttribute('radius','.282');ring.setAttribute('radius-tubular','.018');ring.setAttribute('color','#202a2b');props.appendChild(ring);}
- }
- // Floor lane markings
- for(let lane=-2;lane<=2;lane++){
-  addBox(props,`${lane*1.65} .17 -4.6`,'.025 .018 8.7','#bda15e');
- }
 }
-function makeTarget(x,y,z,points,index){
- const root=document.createElement('a-entity');root.classList.add('target');root.setAttribute('position',`${x} ${y} ${z}`);
- root.dataset.points=points;root.dataset.home=`${x} ${y} ${z}`;root.dataset.down='false';root.dataset.index=index;
- const stem=document.createElement('a-cylinder');stem.setAttribute('position','0 -.57 0');stem.setAttribute('radius','.045');stem.setAttribute('height','1.1');stem.setAttribute('color','#7f8987');stem.setAttribute('material','metalness:.8;roughness:.35');root.appendChild(stem);
- const plate=document.createElement('a-entity');plate.classList.add('plate');plate.setAttribute('position','0 0 .015');
- function disc(r,c,depth,z){const e=document.createElement('a-cylinder');e.setAttribute('radius',r);e.setAttribute('height',depth);e.setAttribute('rotation','90 0 0');e.setAttribute('position',`0 0 ${z}`);e.setAttribute('color',c);e.setAttribute('material','metalness:.72;roughness:.3');plate.appendChild(e);}
- disc(.44,'#c4c9c3',.105,0);disc(.315,'#a83d30',.116,.012);disc(.17,'#e0bd58',.122,.023);disc(.062,'#263034',.13,.034);
- root.appendChild(plate);
- const pivot=document.createElement('a-cylinder');pivot.setAttribute('position','0 -.045 .055');pivot.setAttribute('radius','.06');pivot.setAttribute('height','.19');pivot.setAttribute('rotation','0 0 90');pivot.setAttribute('color','#aeb7b2');root.appendChild(pivot);
- const base=document.createElement('a-box');base.setAttribute('position','0 -1.12 .02');base.setAttribute('width','.5');base.setAttribute('height','.13');base.setAttribute('depth','.34');base.setAttribute('color','#252d2f');root.appendChild(base);
- $('targetField').appendChild(root);targets.push(root);
-}
-function buildTargets(){
- const coords=[[-2.7,1.75,-9.0,10],[0,1.75,-9,20],[2.7,1.75,-9,10],[-1.35,2.8,-9,30],[1.35,2.8,-9,30]];
- coords.forEach((v,i)=>makeTarget(...v,i));
-}
-function resetTarget(t){
- t.dataset.down='false';t.setAttribute('position',t.dataset.home);
- const p=t.querySelector('.plate');p.removeAttribute('animation__fall');p.setAttribute('rotation','0 0 0');p.setAttribute('position','0 0 .015');
-}
-function knock(t){
- if(!active||t.dataset.down==='true')return;
- t.dataset.down='true';down++;hits++;score+=Number(t.dataset.points);hud();$('status').textContent=`HIT  +${t.dataset.points}`;sound(540,.11,'triangle',.045);
- const plate=t.querySelector('.plate');plate.setAttribute('animation__fall','property:rotation;to:-82 0 0;dur:270;easing:easeInQuad');
- plate.setAttribute('animation__drop','property:position;to:0 -.13 .015;dur:260;easing:easeInQuad');
- setTimeout(()=>{if(mode==='time'&&active){resetTarget(t)}},850);
-}
-function startGame(nextMode){
- mode=nextMode;score=0;down=0;hits=0;shots=0;ammo=12;remaining=30;active=true;clearInterval(clock);
- targets.forEach(resetTarget);
- $('menu').classList.add('hide');$('exitTarget').setAttribute('visible',true);$('exitHint').style.display='block';
- $('modeLabel').textContent=mode==='free'?'FREE PRACTICE':mode==='time'?'30 SEC TIME ATTACK':'PRECISION / 12 SHOTS';
- $('status').textContent=mode==='time'?'30秒間でできるだけ多く倒せ！':'中央の赤い点を的に重ねて狙え';
- hud();sound(440,.1,'triangle');
- if(mode==='time'){
-  clock=setInterval(()=>{remaining--;hud();if(remaining<=0)finishGame()},1000);
- }
-}
-function exitToModeSelect(){
- active=false;clearInterval(clock);clock=null;
- $('exitTarget').setAttribute('visible',false);$('exitHint').style.display='none';
- $('menu').classList.remove('hide');$('modeButtons').classList.remove('hide');
- $('result').classList.add('hide');$('again').classList.add('hide');
- $('menuTitle').textContent='FIELD SHOOTING RANGE';
- $('intro').textContent='中央の赤い点で狙い、ターゲットを撃ち倒そう。右人差し指トリガーで発射、右中指グリップボタンでリロード。';
- $('status').textContent='モードを選択してください';
-}
-function finishGame(){
- active=false;clearInterval(clock);$('exitTarget').setAttribute('visible',false);$('exitHint').style.display='none';$('menu').classList.remove('hide');$('modeButtons').classList.add('hide');$('menuTitle').textContent='TRAINING COMPLETE';
- const accuracy=shots?Math.round(hits/shots*100):0;
- $('intro').textContent='RESULT / RANGE 01';
- $('result').classList.remove('hide');$('result').innerHTML=`倒した的：<b>${down}</b><br>スコア：<b>${score}</b><br>命中率：<b>${accuracy}%</b><br>発射数：<b>${shots}</b>`;
- $('again').classList.remove('hide');$('again').onclick=()=>{ $('modeButtons').classList.remove('hide');$('result').classList.add('hide');$('again').classList.add('hide');$('menuTitle').textContent='FIELD SHOOTING RANGE';$('intro').textContent='中央の赤い点で狙い、ターゲットを撃ち倒そう。右人差し指トリガーで発射、右中指グリップボタンでリロード。';};
-}
-document.querySelectorAll('[data-mode]').forEach(b=>b.addEventListener('click',()=>startGame(b.dataset.mode)));
 
-function makeGun(parent){
- const gun=document.createElement('a-entity');gun.setAttribute('position','0 0 0');
- // Carefully layered procedural pistol mesh: slide, barrel, grip, sights, trigger guard and grooves.
- gun.innerHTML=`
- <a-box position="0 .018 -.19" width=".115" height=".105" depth=".44" material="color:#252c30;metalness:.92;roughness:.22"></a-box>
- <a-box position="0 .075 -.19" width=".09" height=".018" depth=".34" material="color:#465054;metalness:.8;roughness:.25"></a-box>
- <a-cylinder position="0 .015 -.435" rotation="90 0 0" radius=".027" height=".18" material="color:#0c1113;metalness:.95;roughness:.18"></a-cylinder>
- <a-box position="0 -.12 -.055" rotation="-10 0 0" width=".094" height=".25" depth=".14" material="color:#26231e;roughness:.95"></a-box>
- <a-box position="-.048 -.12 -.055" rotation="-10 0 0" width=".008" height=".18" depth=".105" color="#665844"></a-box>
- <a-box position=".048 -.12 -.055" rotation="-10 0 0" width=".008" height=".18" depth=".105" color="#665844"></a-box>
- <a-box position="0 -.035 -.075" width=".12" height=".05" depth=".24" material="color:#343c40;metalness:.75;roughness:.3"></a-box>
- <a-torus position="0 -.067 -.145" rotation="90 0 0" radius=".052" radius-tubular=".009" arc="260" color="#0e1315"></a-torus>
- <a-box position="0 -.05 -.14" width=".013" height=".06" depth=".02" color="#aeb4af"></a-box>
- <!-- rear sight notch -->
- <a-box position="-.036 .092 -.055" width=".018" height=".045" depth=".028" color="#0b1012"></a-box>
- <a-box position=".036 .092 -.055" width=".018" height=".045" depth=".028" color="#0b1012"></a-box>
- <a-box position="0 .109 -.055" width=".054" height=".012" depth=".028" color="#0b1012"></a-box>
- <!-- front blade sight -->
- <a-box position="0 .105 -.36" width=".014" height=".05" depth=".022" color="#e2d9bd"></a-box>
- <a-box position="0 .132 -.36" width=".024" height=".009" depth=".022" color="#e2d9bd"></a-box>
- <!-- serrations and accessory rail -->
- ${Array.from({length:5},(_,i)=>`<a-box position="-.059 .018 ${-.025-i*.018}" width=".006" height=".06" depth=".006" color="#697276"></a-box><a-box position=".059 .018 ${-.025-i*.018}" width=".006" height=".06" depth=".006" color="#697276"></a-box>`).join('')}
- <a-box position="0 -.06 -.23" width=".075" height=".018" depth=".12" color="#171e20"></a-box>
- `;
- parent.appendChild(gun);return gun;
-}
-AFRAME.registerComponent('gun-model',{init(){this.gun=makeGun(this.el);}});
-AFRAME.registerComponent('gun-controller',{
- init(){
-  this.gun=makeGun(this.el);this.last=0;this.reloading=false;
-  // Right index-finger trigger = fire. Right middle-finger grip/squeeze = reload.
-  this.el.addEventListener('triggerdown',()=>this.fire());
-  this.el.addEventListener('gripdown',()=>this.reload());
-  this.el.addEventListener('selectstart',()=>this.fire());
-  this.el.addEventListener('squeezestart',()=>this.reload());
-  window.addEventListener('pointerdown',e=>{if(e.target.closest?.('#hud')||e.target.closest?.('#menu'))return;if(!scene.is('vr-mode'))this.fireDesktop()});
- },
- fire(){if(scene.is('vr-mode'))this.shootFrom(document.querySelector('#camera').object3D)},
- fireDesktop(){this.shootFrom(document.querySelector('#camera').object3D)},
- reload(){
-  if(!active||this.reloading||ammo===12)return;
-  this.reloading=true;
-  sound(420,.09,'triangle',.02);
-  const gun=this.gun;
-  if(gun)gun.setAttribute('animation__reload','property:rotation;to:-0.12 0 0;dur:120;dir:alternate;loop:1;easing:easeInOutSine');
-  setTimeout(()=>{ammo=12;this.reloading=false;hud();$('status').textContent='リロード完了';sound(620,.08,'triangle',.02)},550);
- },
- shootFrom(source){
-  const now=performance.now();if(!active||this.reloading||now-this.last<220)return;this.last=now;
-  if(mode==='precision'&&shots>=12){finishGame();return}
-  if(ammo<=0){$('status').textContent='弾切れ — 右コントローラーの中指ボタンでリロード';sound(90,.08,'square',.02);return}
-  ammo--;shots++;
-  // Aim from the center of the headset/camera view so the red center dot is the point of impact.
-  const origin=new THREE.Vector3(),dir=new THREE.Vector3(0,0,-1),q=new THREE.Quaternion();
-  source.getWorldPosition(origin);source.getWorldQuaternion(q);dir.applyQuaternion(q).normalize();
-  const ray=new THREE.Raycaster(origin,dir,0,35),meshes=[];
-  targets.forEach(t=>{if(t.dataset.down!=='true')t.object3D.traverse(o=>{if(o.isMesh)meshes.push(o)})});
-  const exitObject=$('exitTarget');
-  if(exitObject.object3D.visible)exitObject.object3D.traverse(o=>{if(o.isMesh)meshes.push(o)});
-  const hit=ray.intersectObjects(meshes,false)[0];
-  const gun=this.gun;
-  if(gun)gun.setAttribute('animation__recoil','property:position;to:0 -.012 .035;dur:55;dir:alternate;loop:1;easing:easeOutQuad');
-  const flash=document.createElement('a-sphere');flash.setAttribute('radius','.035');flash.setAttribute('material','color:#ffd17a;emissive:#ff9c27;emissiveIntensity:2.5');flash.object3D.position.copy(origin).add(dir.clone().multiplyScalar(.45));scene.object3D.add(flash.object3D);setTimeout(()=>flash.object3D.parent?.remove(flash.object3D),55);
-  sound(115,.12,'sawtooth',.035);
-  if(hit){
-   let node=hit.object.el;
-   while(node&&node.id!=='exitTarget'&&!node.classList.contains('target'))node=node.parentEl;
-   if(node&&node.id==='exitTarget'){sound(700,.12,'triangle',.04);exitToModeSelect();return}
-   if(node&&node.classList.contains('target'))knock(node);else $('status').textContent='MISS';
-  }else $('status').textContent='MISS';
-  if(ammo===0&&mode!=='precision')$('status').textContent='弾切れ — 右コントローラーの中指ボタンでリロード';
-  if(mode==='precision'&&shots>=12)setTimeout(finishGame,450);
-  hud();
+function animate(){
+ const dt=Math.min(clock.getDelta(),.035);
+ if(started){
+  readInput(dt);
+  if(!falling && rig.position.z>21.8){falling=true;velocity.set(0,0,0);status.textContent='ジャンプ！ロープが伸びています！';showToast('ロープが伸びる！');}
+  if(falling){
+   elapsed+=dt;
+   const harness=rig.position.clone().add(new THREE.Vector3(0,-.65,0));
+   const delta=harness.clone().sub(anchor), dist=delta.length();
+   const rest=12.5;
+   velocity.y-=9.81*dt;
+   if(dist>rest){
+    const dir=delta.normalize();
+    const stretch=dist-rest;
+    const radial=velocity.dot(dir);
+    const force=Math.min(stretch*17,260);
+    velocity.addScaledVector(dir,-force*dt);
+    // damping along the cord
+    velocity.addScaledVector(dir,-radial*.035);
+   }
+   rig.position.addScaledVector(velocity,dt);
+   if(rig.position.y<2){rig.position.y=2;velocity.y=Math.abs(velocity.y)*.45;}
+   const kmh=velocity.length()*3.6;maxFallSpeed=Math.max(maxFallSpeed,Math.max(0,-velocity.y)*3.6);
+   altitudeEl.textContent=Math.max(0,Math.round(rig.position.y-1.7))+' m';
+   speedEl.textContent=Math.round(kmh)+' km/h';topSpeedEl.textContent=Math.round(maxFallSpeed)+' km/h';
+   setWind(Math.min(.055,kmh/1800));
+   if(dist>rest+1.5 && velocity.y>1 && !bounced){bounced=true;status.textContent='バウンド！空中に跳ね上がっています！';showToast('ロープの反動で跳ね上がる！');}
+   if(elapsed>28){status.textContent='体験終了！リトライで再挑戦';setWind(0);}
+  }
+  updateRope();
  }
-});
-scene.addEventListener('enter-vr',()=>document.querySelector('#desktopGun').setAttribute('visible',false));
-scene.addEventListener('exit-vr',()=>document.querySelector('#desktopGun').setAttribute('visible',true));
-buildEnvironment();buildTargets();hud();
+ renderer.render(scene,camera);
+}
+renderer.setAnimationLoop(animate);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
 </script>
 </body>
 </html>
