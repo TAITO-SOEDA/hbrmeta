@@ -165,9 +165,9 @@
         material="shader: flat; transparent: true; opacity: 0.96"></a-plane>
 
       <!-- スタート / リトライ ボタン -->
-      <a-entity id="btn-start" class="clickable vr-btn" position="0 -0.42 0.04" vr-button="action: start; label: ゲームスタート">
-        <a-box width="1.15" height="0.26" depth="0.06" material="color: #003847; emissive: #00f3ff; emissiveIntensity: 0.35"></a-box>
-        <a-plane width="1.1" height="0.22" position="0 0 0.032" material="shader: flat; transparent: true"></a-plane>
+      <a-entity id="btn-start" class="clickable vr-btn" position="0 -0.42 0.04" vr-button="action: start; label: ゲームスタート (A / X)">
+        <a-box width="1.25" height="0.26" depth="0.06" material="color: #003847; emissive: #00f3ff; emissiveIntensity: 0.35"></a-box>
+        <a-plane width="1.2" height="0.22" position="0 0 0.032" material="shader: flat; transparent: true"></a-plane>
       </a-entity>
 
       <!-- チュートリアル切替ボタン -->
@@ -250,7 +250,7 @@
       const STORAGE_KEY_BGM = 'neon_slash_360_bgm_v1';
 
       const RUSH_BLUE_KILLS_REQUIRED = 25;
-      const RUSH_DURATION_SEC = 10.0;
+      const RUSH_DURATION_SEC = 5.0; // ラッシュ時間を5秒に変更
 
       const ACHIEVEMENT_DEFS = [
         { id: 'first_slash', title: 'ファーストスラッシュ', desc: '初めてターゲットを1個斬る' },
@@ -282,13 +282,13 @@
         const progress = Math.min(1, t / 180);
 
         if (isRush) {
-          // ラッシュ中は的の出現間隔が超短縮（10秒間で約35〜38体出現）＆青い的がメイン
+          // ラッシュ中の的の出現間隔を調整（5秒間で約12〜14体ほど出現するよう少し抑えめに調整）
           return {
-            spawnInterval: 0.26,
-            targetSpeed: Number((3.4 + progress * 1.3).toFixed(3)),
-            hazardRatio: 0.10, // ラッシュ中は気持ちよく斬れるよう赤い機雷は少なめ
+            spawnInterval: 0.38,
+            targetSpeed: Number((3.1 + progress * 1.1).toFixed(3)),
+            hazardRatio: 0.10,
             specialRatio: 0.08,
-            maxAngleRad: Number(((Math.PI * 0.45) + progress * (Math.PI * 0.55)).toFixed(3))
+            maxAngleRad: Number(((Math.PI * 0.42) + progress * (Math.PI * 0.58)).toFixed(3))
           };
         }
 
@@ -367,10 +367,10 @@
         combo: 0,
         maxCombo: 0,
         kills: 0,
-        blueKillsTowardRush: 0, // ラッシュ突入までの青い的撃破カウント (0 -> 25)
-        rushTimer: 0,           // ラッシュ残り時間 (10.0 -> 0)
+        blueKillsTowardRush: 0,
+        rushTimer: 0,
         rushesTriggered: 0,
-        rushGuaranteedSpecialPending: false, // ラッシュ中に必殺コアを確定出現させるフラグ
+        rushGuaranteedSpecialPending: false,
         rushGuaranteedDelay: 0,
         ultimatesUsed: 0,
         overdriveTimer: 0,
@@ -470,7 +470,6 @@
             this.nextNoteTime = now + 0.02;
           }
 
-          // ラッシュまたはオーバードライブ中はBPM 148に加速！
           const bpm = (isPlaying && !isPaused) ? (isBoosted ? 148 : 136) : 104;
           const stepDuration = (60 / bpm) / 4;
 
@@ -622,10 +621,9 @@
           this.playTone(220, 90, 0.1, 'sawtooth', 0.1);
         }
 
-        // RUSH MODE突入ファンファーレ！
         playRushStart() {
           if (!this.ctx || !this.unlocked) return;
-          const notes = [523.25, 659.25, 783.99, 1046.50, 1318.51]; // C5 E5 G5 C6 E6
+          const notes = [523.25, 659.25, 783.99, 1046.50, 1318.51];
           notes.forEach((freq, idx) => {
             setTimeout(() => {
               this.playTone(freq, freq * 1.04, 0.18, 'sawtooth', 0.18);
@@ -633,7 +631,6 @@
           });
         }
 
-        // 超カッコいい必殺斬撃「HYPER NOVA SLASH」効果音
         playUltimateSlash() {
           if (!this.ctx || !this.unlocked) return;
           this.playTone(320, 2400, 0.18, 'sawtooth', 0.25);
@@ -699,7 +696,7 @@
           ctx.fillRect(0, 0, canvas.width, canvas.height);
         }
         ctx.fillStyle = textColor;
-        ctx.font = 'bold 46px "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif';
+        ctx.font = 'bold 44px "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(text, canvas.width / 2, canvas.height / 2);
@@ -731,15 +728,15 @@
           ctx.textAlign = 'left';
           ctx.font = 'bold 28px sans-serif';
           ctx.fillStyle = '#38bdf8';
-          ctx.fillText('■ 青い八面体：25個斬ると10秒間のRUSH MODE突入！', 64, 132);
+          ctx.fillText('■ 青い八面体：25個斬ると5秒間のRUSH MODE突入！', 64, 132);
           ctx.fillStyle = '#f472b6';
-          ctx.fillText('⚡ RUSH中：的が大量出現＆「黄金必殺コア」が確定出現！', 64, 190);
+          ctx.fillText('⚡ RUSH中：的が増量＆「黄金必殺コア」が確定出現！', 64, 190);
           ctx.fillStyle = '#fde047';
           ctx.fillText('★ 黄金のリングコア：斬ると全周囲必殺斬撃で敵を一掃！', 64, 248);
           ctx.fillStyle = '#ff6b9d';
           ctx.fillText('▲ 赤いトゲ機雷：危険！剣で斬っても体で触れても即終了', 64, 306);
           ctx.fillStyle = '#7dd3fc';
-          ctx.fillText('・B / Yボタン：ポーズ　・左スティック上下：床の高さ調整', 64, 368);
+          ctx.fillText('・A / Xボタンでスタート　・B / Yボタン：ポーズ', 64, 368);
           ctx.fillStyle = '#fca5a5';
           ctx.fillText('安全注意：周りを確認して、ガーディアン（境界）を設定してね', 64, 430);
         } else if (state.uiPage === 'achievements') {
@@ -785,7 +782,7 @@
 
           ctx.fillStyle = '#7dd3fc';
           ctx.font = '26px sans-serif';
-          ctx.fillText(`生存時間: ${Math.floor(state.elapsed)}秒  ｜  床高さ補正: ${(state.rigY >= 0 ? '+' : '') + Math.round(state.rigY * 100)} cm`, w / 2, 425);
+          ctx.fillText('コントローラーの A / X ボタンで即リトライできます！', w / 2, 425);
         } else {
           ctx.fillStyle = '#00f3ff';
           ctx.font = 'bold 62px sans-serif';
@@ -801,7 +798,7 @@
 
           ctx.fillStyle = '#93c5fd';
           ctx.font = 'bold 26px sans-serif';
-          ctx.fillText('操作: レーザーで狙ってトリガー、または剣でボタンにタッチ', w / 2, 315);
+          ctx.fillText('スタート方法: コントローラーの A / X ボタンを押す（またはトリガー）', w / 2, 315);
           ctx.fillText(`座り/立ち高さ補正: ${(state.rigY >= 0 ? '+' : '') + Math.round(state.rigY * 100)} cm（左スティック上下でも調整可）`, w / 2, 362);
 
           ctx.fillStyle = '#fca5a5';
@@ -870,7 +867,7 @@
         } else if (isRush) {
           ctx.fillStyle = '#ff77b7';
           ctx.font = 'bold 33px sans-serif';
-          ctx.fillText(`🔥 RUSH MODE!! 的が大量発生中！残り ${state.rushTimer.toFixed(1)}秒 🔥`, w * 0.5, 175);
+          ctx.fillText(`🔥 RUSH MODE!! 黄金コア出現！残り ${state.rushTimer.toFixed(1)}秒 🔥`, w * 0.5, 175);
         } else if (isOd) {
           ctx.fillStyle = '#fde047';
           ctx.font = 'bold 30px sans-serif';
@@ -990,7 +987,40 @@
           this.swingSoundCooldown = 0;
           this.stickCooldown = 0;
 
-          this.el.addEventListener('triggerdown', () => sound.unlock());
+          // Aボタン / Xボタン / トリガーでタイトル・リザルト画面から即スタートできるように対応！
+          const handleControllerStartOrResume = () => {
+            sound.unlock();
+            const mgr = this.el.sceneEl.components['game-manager'];
+            if (!mgr) return;
+            if (state.phase === 'title' || state.phase === 'result') {
+              // チュートリアルや実績画面を開いていたらメインに戻してからスタート
+              sound.playButton();
+              mgr.handleAction('start');
+            } else if (state.phase === 'playing' && state.paused) {
+              sound.playButton();
+              mgr.handleAction('resume');
+            }
+          };
+
+          this.el.addEventListener('abuttondown', handleControllerStartOrResume);
+          this.el.addEventListener('xbuttondown', handleControllerStartOrResume);
+
+          this.el.addEventListener('triggerdown', () => {
+            sound.unlock();
+            // レーザーが他のUIボタンを指していない場合、タイトル／リザルト画面ならトリガーでもスタート可能にする
+            const raycasterComp = this.el.components['raycaster'];
+            const intersected = raycasterComp && raycasterComp.intersectedEls;
+            if (!intersected || intersected.length === 0) {
+              if (state.phase === 'title' || state.phase === 'result') {
+                const mgr = this.el.sceneEl.components['game-manager'];
+                if (mgr) {
+                  sound.playButton();
+                  mgr.handleAction('start');
+                }
+              }
+            }
+          });
+
           this.el.addEventListener('gripdown', () => sound.unlock());
 
           this.el.addEventListener('bbuttondown', () => {
@@ -1057,8 +1087,7 @@
       // メインゲームマネージャー
       AFRAME.registerComponent('game-manager', {
         init: function () {
-          // ラッシュ時の大量出現に対応できるようプールサイズを36に拡張
-          this.poolSize = 36;
+          this.poolSize = 32;
           this.particlePoolSize = 54;
           this.targets = [];
           this.particles = [];
@@ -1093,6 +1122,17 @@
             const overlay = document.getElementById('pc-overlay');
             if (overlay) overlay.style.display = 'none';
             sound.unlock();
+          });
+
+          // PCデバッグ用：Space / Enter キーでもスタートできるように対応
+          window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' || e.code === 'Enter') {
+              if (state.phase === 'title' || state.phase === 'result') {
+                sound.unlock();
+                sound.playButton();
+                this.startGame();
+              }
+            }
           });
 
           this.el.addEventListener('loaded', () => {
@@ -1174,7 +1214,7 @@
 
             this.targets.push({
               active: false,
-              type: 'good', // 'good' | 'hazard' | 'special'
+              type: 'good',
               el: el,
               goodMesh: goodMesh,
               badGroup: badGroup,
@@ -1338,6 +1378,7 @@
         },
 
         startGame: function () {
+          if (state.phase === 'playing' && !state.paused) return;
           this.clearAllActiveEntities();
           state.phase = 'playing';
           state.paused = false;
@@ -1366,7 +1407,7 @@
           state.uiPage = 'main';
           const startBtn = document.getElementById('btn-start');
           if (startBtn && startBtn.components['vr-button']) {
-            startBtn.components['vr-button'].setLabel('ゲームスタート');
+            startBtn.components['vr-button'].setLabel('ゲームスタート (A / X)');
           }
           this.syncUiVisibility();
           renderMainBoard();
@@ -1390,20 +1431,20 @@
 
           const startBtn = document.getElementById('btn-start');
           if (startBtn && startBtn.components['vr-button']) {
-            startBtn.components['vr-button'].setLabel('もう一度プレイ');
+            startBtn.components['vr-button'].setLabel('もう一度プレイ (A / X)');
           }
           this.syncUiVisibility();
           renderMainBoard();
         },
 
-        // 青い的を25個倒した時のRUSH MODE突入処理
+        // 青い的を25個倒した時のRUSH MODE突入処理（5秒間）
         startRushMode: function () {
           state.blueKillsTowardRush = 0;
           state.rushTimer = RUSH_DURATION_SEC;
           state.rushesTriggered += 1;
-          // ラッシュ突入後2.4秒時点で必殺技コアを確定出現させる！
+          // 5秒のラッシュ中に間に合うよう、突入1.2秒後に黄金必殺コアを確定出現！
           state.rushGuaranteedSpecialPending = true;
-          state.rushGuaranteedDelay = 2.4;
+          state.rushGuaranteedDelay = 1.2;
           state.spawnTimer = 0.1;
 
           const leftSword = this.leftSwordEl && this.leftSwordEl.components['sword-controller'];
@@ -1442,7 +1483,6 @@
 
           this.spawnBurstParticles(originPos, '#fde047', 12);
 
-          // 場に出ているすべてのターゲット（赤いトゲ機雷も含む）を一掃！
           let sweptCount = 0;
           for (let i = 0; i < this.targets.length; i++) {
             const other = this.targets[i];
@@ -1452,7 +1492,6 @@
             state.combo += 1;
             if (state.combo > state.maxCombo) state.maxCombo = state.combo;
 
-            // 必殺斬撃で一掃した青い的もラッシュゲージに加算（非ラッシュ時）
             if (other.type === 'good' && state.rushTimer <= 0) {
               state.blueKillsTowardRush += 1;
             }
@@ -1466,7 +1505,6 @@
 
           state.score += computeUltimateScore(sweptCount, state.combo);
 
-          // 必殺一掃で25体到達していた場合もラッシュ突入！
           if (state.rushTimer <= 0 && state.blueKillsTowardRush >= RUSH_BLUE_KILLS_REQUIRED) {
             this.startRushMode();
           }
@@ -1518,7 +1556,6 @@
           slot.specialGroup.object3D.visible = (type === 'special');
           slot.el.object3D.visible = true;
 
-          // 確定出現の必殺コアはプレイヤーが見つけやすい正面寄り(±45度)に出現させる
           const angleRange = (forcedType === 'special') ? (Math.PI * 0.25) : params.maxAngleRad;
           const angle = (Math.random() * 2 - 1) * angleRange;
           const dist = 7.5 + Math.random() * 1.3;
@@ -1620,7 +1657,6 @@
           const isBoosted = state.overdriveTimer > 0 || state.rushTimer > 0;
           sound.updateBgm(state.phase === 'playing', state.paused, state.combo, isBoosted);
 
-          // 実績トースト通知の更新
           if (state.toastTimer > 0) {
             state.toastTimer -= dt;
             if (state.toastTimer <= 0) {
@@ -1698,7 +1734,6 @@
           const isRushNow = state.rushTimer > 0;
           const diff = computeDifficultyParams(state.elapsed, isRushNow);
 
-          // ラッシュ中の確定「黄金必殺コア」出現タイマー
           if (state.rushGuaranteedSpecialPending) {
             state.rushGuaranteedDelay -= dt;
             if (state.rushGuaranteedDelay <= 0) {
@@ -1745,7 +1780,6 @@
                 hudDirty = true;
                 break;
               } else {
-                // 青い的を撃破
                 const swingSpd = hitLeft ? leftSword.swingSpeed : rightSword.swingSpeed;
                 state.combo += 1;
                 state.kills += 1;
@@ -1764,7 +1798,6 @@
                 t.active = false;
                 t.el.object3D.visible = false;
 
-                // 非ラッシュ時：青い的を25個倒すとRUSH MODE突入！
                 if (state.rushTimer <= 0) {
                   state.blueKillsTowardRush += 1;
                   if (state.blueKillsTowardRush >= RUSH_BLUE_KILLS_REQUIRED) {
@@ -1778,7 +1811,6 @@
               }
             }
 
-            // プレイヤー本体（距離0.42m以内）への接触判定
             const dx = t.pos.x - this.playerHeadPos.x;
             const dz = t.pos.z - this.playerHeadPos.z;
             const horizDistSq = dx * dx + dz * dz;
