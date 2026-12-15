@@ -2,108 +2,152 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>VR Bowling</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VR Bowling Pro</title>
 <style>
-html,body{margin:0;height:100%;overflow:hidden;background:#071323;font-family:system-ui,sans-serif;color:#fff}
-#hud{position:fixed;left:12px;top:12px;z-index:5;background:#071323cc;padding:12px 15px;border:1px solid #ffffff30;border-radius:14px;max-width:290px;backdrop-filter:blur(8px)}
-#hud strong{font-size:18px}#score{font-size:25px;font-weight:800;color:#ffd166}
-#help{font-size:12px;line-height:1.55;color:#d5e4f4;margin-top:5px}
-#actions{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);z-index:6;display:flex;gap:9px;align-items:center}
-button{border:0;border-radius:999px;padding:13px 19px;font-size:15px;font-weight:750;color:#102033;background:#ffd166;box-shadow:0 5px 18px #0006;touch-action:manipulation}
-button.secondary{background:#eaf2fa}
-#toast{position:fixed;bottom:78px;left:50%;transform:translateX(-50%);z-index:5;background:#071323dd;padding:9px 14px;border-radius:12px;font-size:13px;white-space:nowrap}
-#cross{position:fixed;left:50%;top:50%;width:7px;height:7px;border-radius:50%;background:#fff8;transform:translate(-50%,-50%);pointer-events:none}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#070d17;color:#f4f7fc;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}#game{position:fixed;inset:0}canvas{display:block;width:100%;height:100%}
+.panel{position:fixed;z-index:3;background:#0c1728d9;border:1px solid #ffffff24;border-radius:14px;padding:12px 15px;backdrop-filter:blur(10px);box-shadow:0 8px 32px #0005}
+#hud{left:14px;top:14px;min-width:210px}h1{font-size:17px;margin:0 0 6px;letter-spacing:.08em}.small{font-size:12px;color:#c0cee0}.score{font-size:29px;font-weight:850;line-height:1.2}#status{font-size:12px;max-width:280px;line-height:1.45;margin-top:5px}
+#tips{right:14px;top:14px;width:min(280px,42vw);font-size:12px;line-height:1.55}
+#controls{left:50%;bottom:12px;transform:translateX(-50%);width:min(520px,calc(100% - 20px));display:grid;grid-template-columns:1fr 1fr;gap:9px}
+label{display:flex;justify-content:space-between;font-size:12px;color:#d0d9e8;margin-bottom:5px}input{width:100%;accent-color:#e8b76a}
+button{border:0;border-radius:9px;padding:11px 12px;font-weight:800;background:#e5b568;color:#17110a;cursor:pointer}button.alt{background:#27384e;color:#f6f8fb}.actions{display:flex;gap:8px;grid-column:1/-1}.actions button{flex:1}button:disabled{opacity:.45}
+#center{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);font-size:28px;color:#fff8;pointer-events:none;text-shadow:0 2px 8px #000}
+@media(max-width:600px){#tips{top:auto;bottom:170px;right:8px;width:185px;font-size:11px}#hud{top:8px;left:8px;padding:9px 11px}#controls{bottom:7px;padding:10px}.score{font-size:23px}}
 </style>
-<script type="importmap">
-{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/","cannon-es":"https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"}}
-</script>
 </head>
 <body>
-<div id="hud"><strong>🎳 VR BOWLING</strong><div>スコア <span id="score">0</span>　｜　フレーム <span id="frame">1</span>/10</div><div id="help">ボールをつかんで、レーンの奥へ投げよう。<br>PC：ボールをドラッグして引き、離して投球。<br>VR：コントローラーのグリップボタンでボールをつかみ、振って離す。</div></div>
-<div id="cross"></div><div id="toast">ボールをつかんで投げよう！</div>
-<div id="actions"><button id="reset">この投球をやり直す</button><button class="secondary" id="newgame">新しいゲーム</button></div>
+<div id="game"></div>
+<div id="hud" class="panel"><h1>REAL BOWLING VR</h1><div class="small">倒したピン</div><div class="score"><span id="score">0</span><span class="small"> / 10</span></div><div id="status">VRではコントローラーを持ち、投球動作をしてトリガーを引いてください。</div></div>
+<div id="tips" class="panel"><b>操作ガイド</b><br>🥽 「VRで遊ぶ」からVRモードへ<br>🎮 コントローラーを後ろへ引き、前に振ってトリガーを引くと投球<br>🖱️ PCでは方向・強さを調整して「投げる」<br>※WebXR対応ブラウザ、VR機器、HTTPSが必要です。</div>
+<div id="center">+</div>
+<div id="controls" class="panel">
+<div><label for="aim">方向 <span id="aimv">0°</span></label><input id="aim" type="range" min="-18" max="18" value="0"></div>
+<div><label for="power">強さ <span id="powerv">75%</span></label><input id="power" type="range" min="40" max="100" value="75"></div>
+<div class="actions"><button id="throw">🎳 投げる</button><button class="alt" id="vr">🥽 VRで遊ぶ</button><button class="alt" id="reset">リセット</button></div>
+</div>
 <script type="module">
-import * as THREE from 'three';
-import { VRButton } from 'three/addons/webxr/VRButton.js';
-import * as CANNON from 'cannon-es';
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+import { VRButton } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/webxr/VRButton.js';
+import { XRControllerModelFactory } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/webxr/XRControllerModelFactory.js';
 
-const scene=new THREE.Scene(); scene.background=new THREE.Color(0x101e32); scene.fog=new THREE.Fog(0x101e32,22,65);
-const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.1,100);
-camera.position.set(0,2.25,8.5); camera.lookAt(0,1,-5);
-const renderer=new THREE.WebGLRenderer({antialias:true}); renderer.setPixelRatio(Math.min(devicePixelRatio,2)); renderer.setSize(innerWidth,innerHeight); renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap; renderer.xr.enabled=true; document.body.appendChild(renderer.domElement);
-document.body.appendChild(VRButton.createButton(renderer));
-scene.add(new THREE.HemisphereLight(0xb9d9ff,0x243044,2));
-const key=new THREE.DirectionalLight(0xffe4bd,2.4); key.position.set(-5,10,5); key.castShadow=true; key.shadow.mapSize.set(2048,2048); scene.add(key);
-const world=new CANNON.World({gravity:new CANNON.Vec3(0,-9.82,0)}); world.broadphase=new CANNON.SAPBroadphase(world); world.allowSleep=true; world.defaultContactMaterial.friction=.34; world.defaultContactMaterial.restitution=.12;
-const matLane=new CANNON.Material('lane'), matBall=new CANNON.Material('ball'), matPin=new CANNON.Material('pin');
-world.addContactMaterial(new CANNON.ContactMaterial(matLane,matBall,{friction:.12,restitution:.08}));
-world.addContactMaterial(new CANNON.ContactMaterial(matLane,matPin,{friction:.28,restitution:.18}));
-world.addContactMaterial(new CANNON.ContactMaterial(matBall,matPin,{friction:.22,restitution:.22}));
-function boxMesh(w,h,d,color,x,y,z,rough=.7){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshStandardMaterial({color,roughness:rough}));m.position.set(x,y,z);m.receiveShadow=true;m.castShadow=true;scene.add(m);return m}
-function staticBox(w,h,d,x,y,z,material){const b=new CANNON.Body({mass:0,material,shape:new CANNON.Box(new CANNON.Vec3(w/2,h/2,d/2)),position:new CANNON.Vec3(x,y,z)});world.addBody(b);return b}
-boxMesh(42,.3,65,0x17283d,0,-.32,-13);
-boxMesh(7,.18,20,0,0,-6,0xb8793e,.28);
-staticBox(7,.18,20,0,-.09,-6,matLane);
-// lane boards
-for(let i=0;i<18;i++){const x=-3.35+i*.394;const stripe=new THREE.Mesh(new THREE.BoxGeometry(.018,.006,19.8),new THREE.MeshStandardMaterial({color:i%2?0x9b6034:0xc58b50,roughness:.5}));stripe.position.set(x,.096,-6);scene.add(stripe)}
-// gutters
-for(const x of [-3.72,3.72]){boxMesh(.38,.25,20,0x252e3b,x,-.02,-6);staticBox(.38,.25,20,x,-.09,-6,matLane)}
-// pin deck end/backstop
-boxMesh(8,.45,1,0x4b3429,0,-.05,-16.5);
-for(let i=0;i<5;i++){const lamp=new THREE.PointLight(0x6cbcff,1.1,8);lamp.position.set((i-2)*4,5,-8);scene.add(lamp)}
-// simple bowling alley surroundings
-for(const side of [-1,1]){boxMesh(.25,3,24,0x243b56,side*5,1.2,-7);for(let j=0;j<5;j++){const panel=boxMesh(.06,2.2,2.8,j%2?0.08:0.05,1.5,-17+j*4,0x31516c);panel.position.x=side*4.88;}}
-const ceiling=boxMesh(13,.3,27,0x182b43,0,7,-7);
-function makePin(x,z){
- const g=new THREE.Group();
- const white=new THREE.MeshStandardMaterial({color:0xf4f5f2,roughness:.28});
- const red=new THREE.MeshStandardMaterial({color:0xc83232,roughness:.35});
- const body=new THREE.Mesh(new THREE.CylinderGeometry(.105,.19,.78,18),white); body.position.y=.48; g.add(body);
- const neck=new THREE.Mesh(new THREE.CylinderGeometry(.085,.105,.2,18),white); neck.position.y=.91;g.add(neck);
- const head=new THREE.Mesh(new THREE.SphereGeometry(.105,18,14),white);head.position.y=1.08;g.add(head);
- for(const y of [.77,.84]){const band=new THREE.Mesh(new THREE.CylinderGeometry(.107,.11,.045,18),red);band.position.y=y;g.add(band)}
- g.position.set(x,.02,z);g.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true}});scene.add(g);
- const shape=new CANNON.Cylinder(.105,.19,.78,12);
- const bodyPhys=new CANNON.Body({mass:1.35,material:matPin,position:new CANNON.Vec3(x,.42,z),linearDamping:.12,angularDamping:.22});
- bodyPhys.addShape(shape,new CANNON.Vec3(0,.06,0));bodyPhys.addShape(new CANNON.Sphere(.105),new CANNON.Vec3(0,.62,0));world.addBody(bodyPhys);
- return {mesh:g,body:bodyPhys,fallen:false};
+const root=document.querySelector('#game'), scene=new THREE.Scene();
+scene.background=new THREE.Color(0x111b2a);scene.fog=new THREE.Fog(0x111b2a,30,75);
+const camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,120);camera.position.set(0,7.2,17);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.1;renderer.xr.enabled=true;root.appendChild(renderer.domElement);
+const orbit=new (await import('https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/controls/OrbitControls.js')).OrbitControls(camera,renderer.domElement);orbit.target.set(0,1.3,-5);orbit.enableDamping=true;orbit.maxPolarAngle=Math.PI*.48;orbit.minDistance=7;orbit.maxDistance=29;
+scene.add(new THREE.HemisphereLight(0xd9e8ff,0x3b2b22,2.0));
+const ceilingLight=new THREE.DirectionalLight(0xffe8c6,3.2);ceilingLight.position.set(-8,15,8);ceilingLight.castShadow=true;ceilingLight.shadow.mapSize.set(2048,2048);ceilingLight.shadow.camera.left=-16;ceilingLight.shadow.camera.right=16;ceilingLight.shadow.camera.top=20;ceilingLight.shadow.camera.bottom=-20;scene.add(ceilingLight);
+for(const [x,c] of [[-6,0xffd59b],[0,0xffffff],[6,0xffd59b]]){const l=new THREE.SpotLight(c,75,35,Math.PI/5,.45,1.3);l.position.set(x,9,-9);l.target.position.set(x*.35,0,-12);scene.add(l,l.target)}
+function material(color,roughness=.55,metalness=0){return new THREE.MeshStandardMaterial({color,roughness,metalness})}
+const wood=material(0xb47b43,.27), darkWood=material(0x58371f,.35), carpet=material(0x15243a,.9), metal=material(0x465569,.28,.7), white=material(0xf5f1e7,.23), red=material(0xb4202c,.3), gold=material(0xd7a35b,.3,.5);
+function box(w,h,d,m,x,y,z,cast=true){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=cast;o.receiveShadow=true;scene.add(o);return o}
+box(48,.2,70,carpet,0,-.22,-8,false);
+// Bowling lanes and gutters
+for(let laneIndex=-1;laneIndex<=1;laneIndex++){
+ const cx=laneIndex*7.1;
+ box(6.0,.24,30,wood,cx,-.02,-7);
+ for(const side of [-1,1])box(.34,.17,30,metal,cx+side*3.18,-.06,-7,false);
+ for(let z=-20;z<7;z+=1.4)box(5.94,.008,.016,darkWood,cx,.105,z,false);
+ // foul line and lane arrows
+ box(5.95,.012,.055,material(0xf4d7a0),cx,.11,5.0,false);
+ for(let i=-2;i<=2;i++){const arrow=new THREE.Mesh(new THREE.ConeGeometry(.12,.32,3),material(0x5c341d));arrow.rotation.x=Math.PI/2;arrow.position.set(cx+i*.8,.12,-3.5-Math.abs(i)*.45);scene.add(arrow)}
+ // pin deck
+ box(6.0,.15,2.4,material(0x8e5c32),cx,.05,-20.2);
 }
-let pins=[];
-function setupPins(){pins.forEach(p=>{scene.remove(p.mesh);world.removeBody(p.body)});pins=[];const rows=[[-.38,0,.38],[-.57,-.19,.19,.57],[-.76,-.38,0,.38,.76],[-.95,-.57,-.19,.19,.57,.95]]; // use standard 1-2-3-4 triangular rack
- const coords=[[0,-14.1],[-.29,-14.62],[.29,-14.62],[-.58,-15.14],[0,-15.14],[.58,-15.14],[-.87,-15.66],[-.29,-15.66],[.29,-15.66],[.87,-15.66]];
- coords.forEach(([x,z])=>pins.push(makePin(x,z)));
+// back wall and lane separators
+box(48,12,.5,material(0x202d40),0,5.7,-23,false);
+for(let x=-17;x<=17;x+=7.1)box(.16,1.1,30,material(0x29384b),x,.45,-7,false);
+// rear wall panels
+for(let x=-18;x<=18;x+=3){box(2.7,4,.12,material(x%2?0x29394e:0x1d2a3c),x,5.5,-22.72,false)}
+// ceiling beams and lights
+for(let z=9;z>=-18;z-=6){box(46,.24,.3,metal,0,10.6,z,false)}
+for(const x of [-7.1,0,7.1]){const lamp=box(2.4,.1,1.1,material(0xfff1cf,.25),x,10.25,-2,false);const glow=new THREE.PointLight(0xffd9a0,16,16);glow.position.set(x,9.7,-2);scene.add(glow)}
+// Ball return rails
+for(const x of [-3.7,3.7]){const rail=box(.12,.22,12,metal,x,.18,2,false);rail.rotation.x=.01}
+const pinSet=[];
+function createPin(x,z){
+ const g=new THREE.Group();g.position.set(x,.12,z);scene.add(g);
+ const base=new THREE.Mesh(new THREE.CylinderGeometry(.22,.28,.23,20),white);base.position.y=.14;g.add(base);
+ const body=new THREE.Mesh(new THREE.CylinderGeometry(.115,.22,.43,20),white);body.position.y=.47;g.add(body);
+ const neck=new THREE.Mesh(new THREE.CylinderGeometry(.095,.115,.2,18),white);neck.position.y=.78;g.add(neck);
+ const head=new THREE.Mesh(new THREE.SphereGeometry(.12,18,14),white);head.position.y=.91;head.scale.set(.88,1,.88);g.add(head);
+ for(const part of g.children){part.castShadow=true;part.receiveShadow=true}
+ for(const y of [.73,.79]){const stripe=new THREE.Mesh(new THREE.TorusGeometry(.106,.022,6,20),red);stripe.rotation.x=Math.PI/2;stripe.position.y=y;g.add(stripe)}
+ pinSet.push({g,home:new THREE.Vector3(x,.12,z),v:new THREE.Vector3(),w:new THREE.Vector3(),down:false});
 }
-const ballGeo=new THREE.SphereGeometry(.34,32,24), ballMat=new THREE.MeshStandardMaterial({color:0x1749a8,metalness:.24,roughness:.22});
-const ballMesh=new THREE.Mesh(ballGeo,ballMat);ballMesh.castShadow=true;scene.add(ballMesh);
-const ballBody=new CANNON.Body({mass:7,material:matBall,shape:new CANNON.Sphere(.34),position:new CANNON.Vec3(0,.5,5.3),linearDamping:.08,angularDamping:.12});ballBody.sleep();world.addBody(ballBody);
-let dragging=false, thrown=false, dragStart=null, lastThrowTime=0, score=0, frame=1, throwCount=0, pinsDown=0, roundPins=0;
-const scoreEl=document.querySelector('#score'),frameEl=document.querySelector('#frame'),toast=document.querySelector('#toast');
-function syncBall(){ballMesh.position.set(ballBody.position.x,ballBody.position.y,ballBody.position.z);ballMesh.quaternion.set(ballBody.quaternion.x,ballBody.quaternion.y,ballBody.quaternion.z,ballBody.quaternion.w)}
-function resetBall(){ballBody.velocity.set(0,0,0);ballBody.angularVelocity.set(0,0,0);ballBody.position.set(0,.5,5.3);ballBody.quaternion.set(0,0,0,1);ballBody.sleep();thrown=false;dragging=false;syncBall();toast.textContent='ボールをつかんで投げよう！'}
-function resetRack(){pins.forEach(p=>{p.body.velocity.set(0,0,0);p.body.angularVelocity.set(0,0,0);p.body.position.set(p.mesh.position.x,.42,p.mesh.position.z);p.body.quaternion.set(0,0,0,1);p.body.wakeUp();p.fallen=false});}
-function startTurn(){resetRack();resetBall();roundPins=0;throwCount=0}
-function newGame(){score=0;frame=1;pinsDown=0;scoreEl.textContent=score;frameEl.textContent=frame;setupPins();startTurn()}
-document.querySelector('#reset').onclick=()=>{if(throwCount===0)resetBall();else{resetRack();resetBall();throwCount=0}};
-document.querySelector('#newgame').onclick=newGame;
-setupPins();syncBall();
-function worldPointFromPointer(e){const r=renderer.domElement.getBoundingClientRect();const x=(e.clientX-r.left)/r.width*2-1;const y=-(e.clientY-r.top)/r.height*2+1;const ray=new THREE.Raycaster();ray.setFromCamera(new THREE.Vector2(x,y),camera);const plane=new THREE.Plane(new THREE.Vector3(0,0,1),-5.3);const pt=new THREE.Vector3();ray.ray.intersectPlane(plane,pt);return pt}
-renderer.domElement.addEventListener('pointerdown',e=>{if(renderer.xr.isPresenting||thrown)return;const pt=worldPointFromPointer(e);if(Math.hypot(pt.x-ballBody.position.x,pt.y-ballBody.position.y)<1.8&&pt.z>3){dragging=true;dragStart=pt;renderer.domElement.setPointerCapture(e.pointerId);toast.textContent='後ろへ引いて、離して投球！'}});
-renderer.domElement.addEventListener('pointermove',e=>{if(!dragging)return;const pt=worldPointFromPointer(e);ballBody.position.x=THREE.MathUtils.clamp(pt.x,-2.8,2.8);ballBody.position.z=THREE.MathUtils.clamp(5.3+(pt.y-.5)*.0,4.1,6);syncBall()});
-renderer.domElement.addEventListener('pointerup',e=>{if(!dragging)return;const pt=worldPointFromPointer(e);const dx=dragStart.x-pt.x;const dy=dragStart.y-pt.y;ballBody.wakeUp();ballBody.velocity.set(THREE.MathUtils.clamp(dx*2.5,-5,5),1.0,THREE.MathUtils.clamp(5+Math.abs(dy)*1.5,5,17));ballBody.angularVelocity.set(0,0,dx*5);thrown=true;dragging=false;throwCount++;toast.textContent='ストライクを狙え！'});
-// VR controller grip: hold grip to attach ball, release with controller swing velocity
-const grips=[],held=new Map(),samples=new Map();
-for(let i=0;i<2;i++){const grip=renderer.xr.getControllerGrip(i);scene.add(grip);grips.push(grip);const ctl=renderer.xr.getController(i);scene.add(ctl);ctl.addEventListener('connected',e=>{ctl.userData.handedness=e.data.handedness});ctl.addEventListener('squeezestart',()=>{if(thrown||held.size)return;held.set(i,true);ballBody.sleep();});ctl.addEventListener('squeezeend',()=>{if(!held.has(i))return;held.delete(i);const s=samples.get(i)||[];let v=new THREE.Vector3(0,0,-8);if(s.length>1){const a=s[0],b=s[s.length-1];v.copy(b.p).sub(a.p).multiplyScalar(1/Math.max(.02,b.t-a.t));v.clampLength(0,16)}ballBody.wakeUp();const pos=grips[i].getWorldPosition(new THREE.Vector3());ballBody.position.set(pos.x,pos.y,pos.z);ballBody.velocity.set(v.x,v.y,Math.max(3,-v.z));ballBody.angularVelocity.set(v.y*2,0,-v.x*2);thrown=true;throwCount++;toast.textContent='投球！ピンを倒そう！'});}
-// XR controller ball follows held grip
-const clock=new THREE.Clock();let elapsed=0;
-function updatePins(){let fellNow=0;for(const p of pins){const b=p.body;p.mesh.position.set(b.position.x,b.position.y-.02,b.position.z);p.mesh.quaternion.set(b.quaternion.x,b.quaternion.y,b.quaternion.z,b.quaternion.w);if(!p.fallen&&b.position.y<.2){p.fallen=true;fellNow++}else if(!p.fallen&&Math.abs(b.quaternion.x)+Math.abs(b.quaternion.z)>.42){p.fallen=true;fellNow++}}if(fellNow){roundPins+=fellNow;toast.textContent=`${fellNow}本倒した！ 合計 ${roundPins} 本`;}}
-function animate(){renderer.setAnimationLoop(()=>{const dt=Math.min(clock.getDelta(),.033);elapsed+=dt;
- if(held.size){const i=[...held.keys()][0];const pos=grips[i].getWorldPosition(new THREE.Vector3());ballBody.position.set(pos.x,pos.y-.12,pos.z-.08);ballBody.velocity.set(0,0,0);ballBody.wakeUp();let arr=samples.get(i)||[];arr.push({p:pos.clone(),t:elapsed});if(arr.length>6)arr.shift();samples.set(i,arr)}
- if(thrown){world.step(1/60,dt,3);syncBall();updatePins();if(ballBody.position.y<-.8||ballBody.position.z<-18||ballBody.position.z>9){thrown=false;setTimeout(()=>{score+=roundPins;scoreEl.textContent=score;toast.textContent=`${roundPins}本！ 次の投球へ`;if(throwCount>=2||roundPins===10){frame=Math.min(10,frame+1);frameEl.textContent=frame;setupPins();roundPins=0;throwCount=0;}resetBall()},1200)}}
- renderer.render(scene,camera);
- });}
-animate();
-renderer.xr.addEventListener('sessionstart',()=>{toast.textContent='グリップボタンでボールをつかみ、腕を振って離そう'});renderer.xr.addEventListener('sessionend',()=>{toast.textContent='PC操作：ボールをドラッグして投球'});
+function setupPins(){for(const p of pinSet)scene.remove(p.g);pinSet.length=0;const cx=0;[ [0,-18.2],[-.32,-18.8],[.32,-18.8],[-.64,-19.4],[0,-19.4],[.64,-19.4],[-.96,-20],[ -.32,-20],[.32,-20],[.96,-20] ].forEach(([x,z])=>createPin(cx+x,z))}
+setupPins();
+const ballMaterial=material(0x153cbe,.19,.25);const ballGeometry=new THREE.SphereGeometry(.37,40,32);let ball;
+function createBall(){if(ball)scene.remove(ball);ball=new THREE.Mesh(ballGeometry,ballMaterial);ball.position.set(0,.43,4.0);ball.castShadow=true;ball.receiveShadow=true;scene.add(ball);ballVelocity.set(0,0,0);ballSpin.set(0,0,0);moving=false}
+const ballVelocity=new THREE.Vector3(),ballSpin=new THREE.Vector3();let moving=false,score=0,rolls=0;
+createBall();
+const aim=document.querySelector('#aim'),power=document.querySelector('#power');
+aim.addEventListener('input',()=>document.querySelector('#aimv').textContent=aim.value+'°');power.addEventListener('input',()=>document.querySelector('#powerv').textContent=power.value+'%');
+function status(t){document.querySelector('#status').textContent=t}
+function launch(vx,vz,strength){
+ if(moving)return;
+ createBall();ballVelocity.set(vx,0,vz);ballVelocity.multiplyScalar(strength);moving=true;rolls++;document.querySelector('#throw').disabled=true;status('投球中！ピンに当たるか見てみよう。');
+}
+function desktopThrow(){const angle=Number(aim.value)*Math.PI/180;const s=Number(power.value)/100;launch(Math.sin(angle)*3.8,-(10+9*s),.72+s*.35)}
+document.querySelector('#throw').addEventListener('click',desktopThrow);
+document.querySelector('#reset').addEventListener('click',()=>{for(const p of pinSet){p.g.position.copy(p.home);p.g.rotation.set(0,0,0);p.v.set(0,0,0);p.w.set(0,0,0);p.down=false}score=0;document.querySelector('#score').textContent='0';createBall();document.querySelector('#throw').disabled=false;status('リセットしました。VRではコントローラーを振って投げよう。')});
+// WebXR controllers and visual models
+const controllerFactory=new XRControllerModelFactory(), controllers=[], controllerGrips=[];
+for(let i=0;i<2;i++){
+ const c=renderer.xr.getController(i);scene.add(c);controllers.push(c);
+ const grip=renderer.xr.getControllerGrip(i);grip.add(controllerFactory.createControllerModel(grip));scene.add(grip);controllerGrips.push(grip);
+ c.userData.prev=new THREE.Vector3();c.userData.hasPrev=false;c.userData.lastSpeed=0;c.userData.lastPos=new THREE.Vector3();c.userData.armed=false;
+ c.addEventListener('selectstart',()=>{c.userData.armed=true;c.userData.startPos.copy(c.position);c.userData.startTime=performance.now()});
+ c.userData.startPos=new THREE.Vector3();
+ c.addEventListener('selectend',()=>{
+   if(!renderer.xr.isPresenting||moving)return;
+   const delta=new THREE.Vector3().subVectors(c.position,c.userData.startPos);
+   // Use the measured controller velocity; if the browser reports little movement, retain a safe, playable throw.
+   const speed=c.userData.lastSpeed;
+   const forward=new THREE.Vector3(0,0,-1).applyQuaternion(c.quaternion);
+   const horizontal=new THREE.Vector3(forward.x,0,forward.z).normalize();
+   const forwardSpeed=Math.max(2.5,Math.min(14,Math.abs(speed)*5+Math.max(0,-delta.z)*8));
+   const side=Math.max(-4,Math.min(4,delta.x*10+c.position.x*.4));
+   launch(side,-forwardSpeed,Math.max(.65,Math.min(1.5,.7+Math.abs(speed)*.22)));
+   c.userData.armed=false;
+ });
+}
+controllers.forEach(c=>c.addEventListener('connected',e=>{c.userData.handedness=e.data.handedness}));
+document.querySelector('#vr').addEventListener('click',async()=>{
+ try{
+  if(!navigator.xr){status('WebXR非対応です。Meta Quest Browserなどの対応ブラウザを使ってください。');return}
+  if(!await navigator.xr.isSessionSupported('immersive-vr')){status('VRが利用できません。ヘッドセット接続と対応ブラウザを確認してください。');return}
+  const session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor','hand-tracking']});
+  await renderer.xr.setSession(session);status('VR中：コントローラーのトリガーを押しながら前に振り、離して投球！');
+ }catch(e){status('VRを開始できません。HTTPS、ヘッドセット接続、ブラウザ設定を確認してください。')}
+});
+renderer.xr.addEventListener('sessionstart',()=>{orbit.enabled=false;document.querySelector('#controls').style.opacity='.7'});
+renderer.xr.addEventListener('sessionend',()=>{orbit.enabled=true;document.querySelector('#controls').style.opacity='1';status('VR終了。もう一度遊べます。')});
+// Mouse aim by double-clicking the lane
+const ray=new THREE.Raycaster(),mouse=new THREE.Vector2();
+renderer.domElement.addEventListener('dblclick',e=>{if(renderer.xr.isPresenting)return;mouse.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);ray.setFromCamera(mouse,camera);const hit=ray.intersectObjects(scene.children.filter(o=>o.geometry&&o.geometry.type==='BoxGeometry'),false);if(hit.length){const x=hit[0].point.x;aim.value=Math.max(-18,Math.min(18,Math.round(x*3)));aim.dispatchEvent(new Event('input'))}});
+function physics(dt){
+ if(moving){
+  ball.position.addScaledVector(ballVelocity,dt);ballVelocity.x*=Math.pow(.995,dt*60);ballVelocity.z*=Math.pow(.998,dt*60);ball.rotation.x+=ballVelocity.z*dt*1.4;ball.rotation.z-=ballVelocity.x*dt*1.4;
+  for(const p of pinSet){if(p.down)continue;const dx=p.g.position.x-ball.position.x,dz=p.g.position.z-ball.position.z,d=Math.hypot(dx,dz);if(d<.66&&Math.abs(ball.position.z-p.g.position.z)<.9){p.down=true;p.v.x=ballVelocity.x*.52+dx/(d||1)*1.7;p.v.z=ballVelocity.z*.45+dz/(d||1)*1.7;p.v.y=2.2;p.w.set((Math.random()-.5)*4,(Math.random()-.5)*3,(Math.random()-.5)*4)}}
+  if(ball.position.z < -22 || Math.abs(ball.position.x)>8 || Math.abs(ballVelocity.z)<1){moving=false;document.querySelector('#throw').disabled=false;status('投球終了。方向や強さを変えて、もう一度！')}
+ }
+ for(const p of pinSet){if(!p.down)continue;p.v.y-=9.8*dt;p.g.position.addScaledVector(p.v,dt);p.g.rotation.x+=p.w.x*dt;p.g.rotation.y+=p.w.y*dt;p.g.rotation.z+=p.w.z*dt;
+  if(p.g.position.y<-.06){p.g.position.y=-.06;p.v.y=Math.abs(p.v.y)*.16;p.v.x*=.72;p.v.z*=.72;p.w.multiplyScalar(.78)}
+  p.v.x*=Math.pow(.986,dt*60);p.v.z*=Math.pow(.986,dt*60);p.w.multiplyScalar(Math.pow(.99,dt*60))
+ }
+ // Pin-to-pin transfer helps create a chain reaction.
+ for(let i=0;i<pinSet.length;i++)for(let j=i+1;j<pinSet.length;j++){const a=pinSet[i],b=pinSet[j];if(!a.down&&!b.down)continue;const dx=b.g.position.x-a.g.position.x,dz=b.g.position.z-a.g.position.z,d=Math.hypot(dx,dz);if(d<.48){if(a.down&&!b.down){b.down=true;b.v.x=a.v.x*.45+dx/(d||1)*1.4;b.v.z=a.v.z*.45+dz/(d||1)*1.4;b.v.y=1.6}else if(b.down&&!a.down){a.down=true;a.v.x=b.v.x*.45-dx/(d||1)*1.4;a.v.z=b.v.z*.45-dz/(d||1)*1.4;a.v.y=1.6}}}
+ score=pinSet.filter(p=>p.down&&(p.g.position.y<.35||Math.abs(p.g.rotation.x)>.55||Math.abs(p.g.rotation.z)>.55)).length;document.querySelector('#score').textContent=score;
+}
+let last=performance.now();
+renderer.setAnimationLoop((time,frame)=>{
+ const dt=Math.min(.04,(time-last)/1000||.016);last=time;
+ if(renderer.xr.isPresenting){for(const c of controllers){if(c.userData.hasPrev){const delta=c.position.clone().sub(c.userData.prev);c.userData.lastSpeed=delta.length()/Math.max(dt,.001)}c.userData.prev.copy(c.position);c.userData.hasPrev=true}}
+ physics(dt);if(!renderer.xr.isPresenting)orbit.update();renderer.render(scene,camera)
+});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script>
-</body></html>
+</body>
+</html>
