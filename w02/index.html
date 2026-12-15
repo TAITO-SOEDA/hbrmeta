@@ -1,205 +1,1470 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>幽廊 II — 鳴く迷宮</title>
-<style>
-*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#050506;color:#eee;font-family:system-ui,sans-serif}
-canvas{display:block}#hud{position:fixed;inset:0;pointer-events:none;z-index:2;text-shadow:0 2px 8px #000}
-#brand{position:absolute;top:14px;left:50%;transform:translateX(-50%);text-align:center;letter-spacing:.22em}
-#brand b{font-size:24px;font-weight:500}#brand small{display:block;font-size:9px}
-#stats{position:absolute;left:14px;bottom:14px;padding:10px 12px;background:#0009;border:1px solid #ffffff25;border-radius:8px;font-size:13px}
-#message{position:absolute;bottom:18px;left:50%;transform:translateX(-50%);max-width:90%;text-align:center;background:#000a;padding:10px 14px;border-radius:8px;font-size:14px}
-#reticle{position:absolute;left:50%;top:50%;width:6px;height:6px;border-radius:50%;background:#eee;box-shadow:0 0 8px #fff;transform:translate(-50%,-50%)}
-#screen{position:fixed;inset:0;z-index:5;display:grid;place-items:center;background:radial-gradient(ellipse,#1b1518,#050506 75%);padding:22px;text-align:center}
-#panel{max-width:650px}h1{font-size:clamp(32px,7vw,58px);font-weight:500;letter-spacing:.22em;margin:0 0 4px}
-.sub{color:#b9a9a9;letter-spacing:.18em;margin-bottom:22px}p{line-height:1.85;color:#d0c8c8}
-button{border:0;border-radius:6px;background:#852329;color:white;padding:13px 22px;font-size:16px;margin:7px;cursor:pointer}
-button.alt{background:#383235}#note{font-size:12px;color:#9c9292}
-#fade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:4;transition:opacity .4s}
-</style>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ドドリア</title>
+<!-- A-Frame 1.8.0 (バージョン固定)。公式CDNが読めない場合はjsDelivrの同バージョンにフォールバック -->
+<script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+<script>window.AFRAME || document.write('<script src="https://cdn.jsdelivr.net/npm/aframe@1.8.0/dist/aframe.min.js"><\/script>');</script>
+<style>html,body{margin:0;background:#070810}</style>
 </head>
 <body>
-<div id="hud"><div id="brand"><b>幽廊 II</b><small>鳴く迷宮</small></div><div id="reticle"></div>
-<div id="stats">お守り <span id="amulets">0</span>/3　｜　灯り <span id="lightstate">ON</span>　｜　隠れ場所 <span id="hideState">外</span></div>
-<div id="message">3つのお守りを集め、朱色の門から脱出しろ。</div></div>
-<div id="fade"></div>
-<div id="screen"><div id="panel"><h1>幽廊 II</h1><div class="sub">鳴く迷宮</div>
-<p>屋敷の奥に広がる迷宮。<br>足音を聞きつける怪異が、暗闇をさまよっている。<br>押し入れに隠れ、3つのお守りを集めて脱出しろ。</p>
-<button id="begin">探索を始める</button><button class="alt" id="beginVR">VRでプレイ</button>
-<p id="note">Meta Quest 3：Quest BrowserでHTTPSのページを開いてください。VR開始後、左スティックで前後左右に移動、右スティック左右で旋回。右トリガーで灯り、左トリガーで隠れる／出る。</p></div></div>
-<script type="module">
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-const scene=new THREE.Scene();scene.background=new THREE.Color(0x050506);scene.fog=new THREE.FogExp2(0x090708,.035);
-const camera=new THREE.PerspectiveCamera(76,innerWidth/innerHeight,.05,100);camera.position.set(0,1.65,0);
-const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));renderer.setSize(innerWidth,innerHeight);renderer.xr.enabled=true;renderer.shadowMap.enabled=true;document.body.appendChild(renderer.domElement);
-scene.add(new THREE.HemisphereLight(0x39313b,0x080606,.28));scene.add(new THREE.AmbientLight(0x20171a,.22));
-const lamp=new THREE.SpotLight(0xffe2b6,48,14,Math.PI/7,.5,1.5);lamp.position.set(0,0,0);lamp.target.position.set(0,0,-1);camera.add(lamp,lamp.target);scene.add(camera);
-const M={
- floor:new THREE.MeshStandardMaterial({color:0x282222,roughness:1}),wall:new THREE.MeshStandardMaterial({color:0x211a1a,roughness:1}),
- wood:new THREE.MeshStandardMaterial({color:0x422a21,roughness:.95}),paper:new THREE.MeshStandardMaterial({color:0x8d674d,roughness:1}),
- black:new THREE.MeshStandardMaterial({color:0x050405,roughness:1}),red:new THREE.MeshStandardMaterial({color:0x671319,emissive:0x240306}),
- gold:new THREE.MeshStandardMaterial({color:0xc69b56,emissive:0x482807}),closet:new THREE.MeshStandardMaterial({color:0x38221e,roughness:.9})
-};
-function cube(x,y,z,sx,sy,sz,mat){let o=new THREE.Mesh(new THREE.BoxGeometry(sx,sy,sz),mat);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;scene.add(o);return o}
-const CELL=4, wallH=3.2, grid=[
-"#################",
-"#S....#.....#...#",
-"###.#.#.###.#.#.#",
-"#...#...#...#.#.#",
-"#.#####.#.###.#.#",
-"#.....#.#.....#.#",
-"#.##..#...###.#.#",
-"#..#..###.#...#.#",
-"##.#......#.#...#",
-"#..####.###.###.#",
-"#......#.....#..#",
-"#.####.#.###.#.##",
-"#....#...#...#..#",
-"###.#####.#.##..#",
-"#...#.....#.....#",
-"#.#...###...###E#",
-"#################"
+<a-scene renderer="antialias: false; foveationLevel: 1; highRefreshRate: true"
+         webxr="optionalFeatures: local-floor, bounded-floor"
+         background="color: #070810"
+         fog="type: linear; color: #070810; near: 4; far: 30"
+         cursor="rayOrigin: mouse" raycaster="objects: .clickable"
+         dodoria-input dodoria-player dodoria-wanderers dodoria-fx>
+  <a-entity id="amb" light="type: ambient; color: #ffffff; intensity: 0.8"></a-entity>
+  <a-entity id="sun" light="type: directional; color: #fff0dd; intensity: 0.6" position="-1 2 1.5"></a-entity>
+  <a-entity id="rig" position="0 0 0">
+    <a-entity id="head" camera="near: 0.05; far: 80" look-controls position="0 1.2 0"></a-entity>
+    <a-entity id="leftHand" meta-touch-controls="hand: left"></a-entity>
+    <a-entity id="rightHand" laser-controls="hand: right" raycaster="objects: .clickable; far: 8; lineColor: #9fe8ff; lineOpacity: 0.9"></a-entity>
+  </a-entity>
+</a-scene>
+
+<script>
+/* =====================================================================
+   ドドリア  -  Meta Quest 3 向け WebXR ゲーム (A-Frame 1.8.0 / 単一HTML)
+   ---------------------------------------------------------------------
+   1. 純関数 (迷路生成・配置・スコア・実績・画面遷移)  ← node で単体テスト
+   2. ランタイム (描画・入力・AI・UI)
+   ===================================================================== */
+
+// ==PURE-START==
+var CFG = { N: 13, S: 2.2, WALL_H: 2.8, PLAYER_R: 0.3, WANDERERS: 3, MAGATAMA: 3, MAX_CATCH: 3,
+            DOORS: 9, HIDES: 8, PICKUPS: 4, REST_SEC: 600 };
+var DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    var t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+var _bfsQ = null;
+// 格子の幅優先探索。out[idx] = 距離 (到達不可は -1)。
+function bfsGrid(grid, W, H, src, out) {
+  if (!_bfsQ || _bfsQ.length < W * H) _bfsQ = new Int32Array(W * H);
+  out.fill(-1);
+  var q = _bfsQ, qh = 0, qt = 0;
+  out[src] = 0; q[qt++] = src;
+  while (qh < qt) {
+    var c = q[qh++], cx = c % W, cz = (c / W) | 0;
+    for (var k = 0; k < 4; k++) {
+      var nx = cx + DIRS[k][0], nz = cz + DIRS[k][1];
+      if (nx < 0 || nz < 0 || nx >= W || nz >= H) continue;
+      var n = nz * W + nx;
+      if (grid[n] === 0 && out[n] < 0) { out[n] = out[c] + 1; q[qt++] = n; }
+    }
+  }
+}
+
+function generateMaze(N, seed) {
+  var W = 2 * N + 1, H = W, rng = mulberry32(seed), grid = new Uint8Array(W * H).fill(1);
+  function id(x, z) { return z * W + x; }
+  var stack = [[1, 1]]; grid[id(1, 1)] = 0;
+  while (stack.length) {
+    var c = stack[stack.length - 1], nb = [];
+    for (var k = 0; k < 4; k++) {
+      var nx = c[0] + DIRS[k][0] * 2, nz = c[1] + DIRS[k][1] * 2;
+      if (nx > 0 && nz > 0 && nx < W - 1 && nz < H - 1 && grid[id(nx, nz)] === 1) nb.push(k);
+    }
+    if (!nb.length) { stack.pop(); continue; }
+    var kk = nb[Math.floor(rng() * nb.length)];
+    grid[id(c[0] + DIRS[kk][0], c[1] + DIRS[kk][1])] = 0;
+    var tx = c[0] + DIRS[kk][0] * 2, tz = c[1] + DIRS[kk][1] * 2;
+    grid[id(tx, tz)] = 0; stack.push([tx, tz]);
+  }
+  // 少しだけ壁を抜いて周回路を作る(行き止まりに詰まない・扉で足止めしやすい)
+  for (var z = 1; z < H - 1; z++) for (var x = 1; x < W - 1; x++) {
+    if (grid[id(x, z)] === 1 && ((x & 1) !== (z & 1))) {
+      var a, b;
+      if (x % 2 === 0) { a = id(x - 1, z); b = id(x + 1, z); } else { a = id(x, z - 1); b = id(x, z + 1); }
+      if (grid[a] === 0 && grid[b] === 0 && rng() < 0.12) grid[id(x, z)] = 0;
+    }
+  }
+  var start = id(1, 1), dist = new Int16Array(W * H);
+  bfsGrid(grid, W, H, start, dist);
+  var goal = start, best = -1;
+  for (var i = 0; i < W * H; i++) {
+    var ix = i % W, iz = (i / W) | 0;
+    if ((ix & 1) && (iz & 1) && dist[i] > best) { best = dist[i]; goal = i; }
+  }
+  return { N: N, W: W, H: H, grid: grid, start: start, goal: goal, dist: dist };
+}
+
+function openDirs(m, idx) {
+  var x = idx % m.W, z = (idx / m.W) | 0, r = [];
+  for (var k = 0; k < 4; k++) {
+    var nx = x + DIRS[k][0], nz = z + DIRS[k][1];
+    if (nx >= 0 && nz >= 0 && nx < m.W && nz < m.H && m.grid[nz * m.W + nx] === 0) r.push(k);
+  }
+  return r;
+}
+function gdist(m, a, b) {
+  var ax = a % m.W, az = (a / m.W) | 0, bx = b % m.W, bz = (b / m.W) | 0;
+  return Math.hypot(ax - bx, az - bz);
+}
+function cheb(m, a, b) {
+  var ax = a % m.W, az = (a / m.W) | 0, bx = b % m.W, bz = (b / m.W) | 0;
+  return Math.max(Math.abs(ax - bx), Math.abs(az - bz));
+}
+function shuffle(arr, rng) {
+  for (var i = arr.length - 1; i > 0; i--) {
+    var j = Math.floor(rng() * (i + 1)), t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+  }
+  return arr;
+}
+
+// 勾玉・扉・隠れ場所・ふくろ・徘徊者の初期位置・提灯を配置する
+function placeFeatures(m, seed) {
+  var rng = mulberry32(seed ^ 0x9e3779b9), used = {}, i;
+  used[m.start] = 1; used[m.goal] = 1;
+  var odd = [], all = [];
+  for (i = 0; i < m.W * m.H; i++) {
+    if (m.grid[i] !== 0) continue;
+    all.push(i);
+    if (((i % m.W) & 1) && (((i / m.W) | 0) & 1)) odd.push(i);
+  }
+  // 勾玉: スタート・ゴールから遠く、互いにも離れた行き止まり優先
+  var dead = odd.filter(function (c) { return c !== m.start && c !== m.goal && openDirs(m, c).length === 1 && m.dist[c] >= 12; });
+  var cand = dead.length >= 6 ? dead : odd.filter(function (c) { return c !== m.start && c !== m.goal && m.dist[c] >= 12; });
+  var anchors = [m.start, m.goal], magatama = [];
+  for (var n = 0; n < CFG.MAGATAMA; n++) {
+    var bc = -1, bs = -1;
+    for (i = 0; i < cand.length; i++) {
+      var c = cand[i]; if (used[c]) continue;
+      var md = 1e9;
+      for (var j = 0; j < anchors.length; j++) md = Math.min(md, gdist(m, c, anchors[j]));
+      var sc = md * (0.85 + 0.3 * rng());
+      if (sc > bs) { bs = sc; bc = c; }
+    }
+    magatama.push(bc); used[bc] = 1; anchors.push(bc);
+  }
+  // 扉: まっすぐな通路の途中
+  var doorCand = shuffle(all.filter(function (c) {
+    var d = openDirs(m, c);
+    if (d.length !== 2) return false;
+    var s = d[0] + ',' + d[1];
+    if (s !== '0,1' && s !== '2,3') return false;
+    return m.dist[c] >= 6;
+  }), rng);
+  var doors = [];
+  doorCand.forEach(function (c) {
+    if (doors.length >= CFG.DOORS || used[c]) return;
+    for (var q = 0; q < anchors.length; q++) if (cheb(m, c, anchors[q]) < 3) return;
+    for (var q2 = 0; q2 < doors.length; q2++) if (cheb(m, c, doors[q2].idx) < 4) return;
+    var d = openDirs(m, c);
+    doors.push({ idx: c, axis: d[0] === 0 ? 'x' : 'z' }); used[c] = 1;
+  });
+  // 隠れ場所: 壁ぎわに置く
+  var hideCand = shuffle(all.filter(function (c) { return !used[c] && m.dist[c] >= 4 && openDirs(m, c).length < 4; }), rng);
+  var hides = [];
+  hideCand.forEach(function (c) {
+    if (hides.length >= CFG.HIDES || used[c]) return;
+    for (var q = 0; q < hides.length; q++) if (cheb(m, c, hides[q].idx) < 4) return;
+    var open = openDirs(m, c), wallDirs = [];
+    for (var k = 0; k < 4; k++) if (open.indexOf(k) < 0) wallDirs.push(k);
+    if (!wallDirs.length) return;
+    var kk = wallDirs[Math.floor(rng() * wallDirs.length)];
+    hides.push({ idx: c, sx: DIRS[kk][0], sz: DIRS[kk][1] }); used[c] = 1;
+  });
+  // ふくろ(アイテム)
+  var pickCand = shuffle(odd.filter(function (c) { return !used[c] && m.dist[c] >= 8; }), rng), pickups = [];
+  pickCand.forEach(function (c) {
+    if (pickups.length >= CFG.PICKUPS) return;
+    for (var q = 0; q < pickups.length; q++) if (cheb(m, c, pickups[q]) < 6) return;
+    pickups.push(c); used[c] = 1;
+  });
+  // 徘徊者の初期位置: スタートから遠く互いに離れる
+  var wanderers = [], minD = 16;
+  var wc = shuffle(odd.filter(function (c) { return !used[c]; }), rng);
+  while (wanderers.length < CFG.WANDERERS && minD > 2) {
+    for (i = 0; i < wc.length && wanderers.length < CFG.WANDERERS; i++) {
+      var w = wc[i];
+      if (wanderers.indexOf(w) >= 0 || gdist(m, w, m.start) < minD) continue;
+      var ok = true;
+      for (var q3 = 0; q3 < wanderers.length; q3++) if (gdist(m, w, wanderers[q3]) < 8) ok = false;
+      if (ok) wanderers.push(w);
+    }
+    minD -= 3;
+  }
+  var lanterns = odd.filter(function (c) { return rng() < 0.22; });
+  return { magatama: magatama, doors: doors, hides: hides, pickups: pickups, wanderers: wanderers, lanterns: lanterns };
+}
+
+// スコア計算 (勝利: 基本1000 + 時間ボーナス最大900 / 勾玉1つ300 / 捕まるごとに-150)
+function calcScore(r) {
+  var s = r.magatama * 300;
+  if (r.win) s += 1000 + Math.max(0, Math.floor((1800 - r.seconds) / 2));
+  s -= r.caught * 150;
+  return Math.max(0, Math.round(s));
+}
+function formatTime(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  var m = Math.floor(sec / 60), s = sec % 60;
+  return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s;
+}
+
+// 実績
+var ACH = [
+  { id: 'first',   name: 'はじめの勾玉',     desc: '勾玉を1つ手に入れる',           test: function (s) { return s.magatama >= 1; } },
+  { id: 'three',   name: '三つ揃い',         desc: '勾玉を3つ集める',               test: function (s) { return s.magatama >= 3; } },
+  { id: 'escape',  name: '迷宮脱出',         desc: 'ゴールにたどり着いて勝利する',   test: function (s) { return !!s.win; } },
+  { id: 'clean',   name: '無傷の脱出',       desc: '一度も捕まらずに勝利する',       test: function (s) { return !!s.win && s.caught === 0; } },
+  { id: 'fast',    name: '韋駄天',           desc: '12分以内に勝利する',             test: function (s) { return !!s.win && s.seconds <= 720; } },
+  { id: 'survive', name: '十分間の生還',     desc: '10分間探索をつづける',           test: function (s) { return s.seconds >= 600; } },
+  { id: 'hide',    name: 'かくれ上手',       desc: '隠れ場所に3回かくれる',           test: function (s) { return s.hides >= 3; } },
+  { id: 'door',    name: '戸締まり名人',     desc: '扉を10回あけしめする',           test: function (s) { return s.doorOps >= 10; } },
+  { id: 'item',    name: 'お札の使い手',     desc: 'アイテムを5回使う',               test: function (s) { return s.itemsUsed >= 5; } },
+  { id: 'dark',    name: '闇のなかの探索者', desc: 'ライトを消して勾玉を取る',       test: function (s) { return s.darkMagatama >= 1; } }
 ];
-const rows=grid.length,cols=grid[0].length;
-const world=(r,c)=>({x:(c-(cols-1)/2)*CELL,z:(r-(rows-1)/2)*CELL});
-const solids=[];
-for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
- const p=world(r,c);
- if(grid[r][c]==='#'){cube(p.x,wallH/2,p.z,CELL,wallH,CELL,M.wall);solids.push({x:p.x,z:p.z});}
- else cube(p.x,-.14,p.z,CELL,.28,CELL,M.floor);
+function newStats() { return { magatama: 0, caught: 0, seconds: 0, win: false, hides: 0, doorOps: 0, itemsUsed: 0, darkMagatama: 0 }; }
+function evaluateAchievements(stats, unlocked) {
+  var out = [];
+  ACH.forEach(function (a) { if (!unlocked[a.id] && a.test(stats)) out.push(a.id); });
+  return out;
 }
-// Roof beams, occasional shoji strips, lanterns
-const lanterns=[];
-for(let r=1;r<rows-1;r++)for(let c=1;c<cols-1;c++){
- if(grid[r][c]!=='#'&&((r*7+c*3)%11===0)){
-  const p=world(r,c);cube(p.x,2.42,p.z,.42,.58,.42,M.paper);
-  const l=new THREE.PointLight(0xff994b,1.6,7);l.position.set(p.x,2.25,p.z);scene.add(l);lanterns.push(l);
- }
-}
-// Start and exit
-const start=world(1,1),exit=world(15,15);camera.position.set(start.x,1.65,start.z);
-cube(exit.x,1.35,exit.z,1.8,2.7,.28,M.red);const exitLight=new THREE.PointLight(0xc21e28,2.4,8);exitLight.position.set(exit.x,1.8,exit.z-1);scene.add(exitLight);
-// cupboards/closets on selected open cells
-const closetCells=[[3,3],[5,9],[8,13],[11,5],[13,13]];
-const closets=[];
-for(const [r,c] of closetCells){const p=world(r,c);const g=new THREE.Group();g.position.set(p.x,0,p.z);const shell=new THREE.Mesh(new THREE.BoxGeometry(1.5,2.5,.9),M.closet);shell.position.y=1.25;g.add(shell);
- const door=new THREE.Mesh(new THREE.BoxGeometry(.72,2.25,.08),M.wood);door.position.set(-.38,1.25,.49);g.add(door);const door2=door.clone();door2.position.x=.38;g.add(door2);scene.add(g);closets.push({x:p.x,z:p.z,group:g});}
-// charms
-const charmCells=[[3,13],[9,2],[13,7]],charms=[];
-for(const [r,c] of charmCells){const p=world(r,c);const g=new THREE.Group();g.position.set(p.x,1.2,p.z);const sheet=new THREE.Mesh(new THREE.PlaneGeometry(.42,.58),M.gold);g.add(sheet);const mark=new THREE.Mesh(new THREE.BoxGeometry(.07,.25,.03),M.red);mark.position.z=.03;g.add(mark);scene.add(g);charms.push(g);const pl=new THREE.PointLight(0xffbd65,.7,2.4);pl.position.set(p.x,1.4,p.z);scene.add(pl);}
-// Enemy ghosts with simple pursuit states. They navigate directly when close and otherwise haunt corridors.
-function makeGhost(x,z,kind){
- const g=new THREE.Group(), bodymat=new THREE.MeshStandardMaterial({color:kind===1?0x141013:0x080708,roughness:1});
- const torso=new THREE.Mesh(new THREE.CapsuleGeometry(kind===1?.28:.34,kind===1?.75:1.0,4,8),bodymat);torso.position.y=1.1;g.add(torso);
- const face=new THREE.Mesh(new THREE.SphereGeometry(.27,12,10),bodymat);face.position.y=1.9;g.add(face);
- const eyes=new THREE.MeshBasicMaterial({color:kind===1?0xd9b8a0:0xb81920});
- for(const ex of [-.1,.1]){const e=new THREE.Mesh(new THREE.SphereGeometry(.035,8,8),eyes);e.position.set(ex,1.92,-.24);g.add(e);}
- g.position.set(x,0,z);scene.add(g);return {group:g,kind,alert:0,patrol:Math.random()*Math.PI*2};
-}
-const ghostStarts=[[world(7,13),0],[world(12,3),1],[world(3,9),0]];
-const ghosts=ghostStarts.map(([p,k])=>makeGhost(p.x,p.z,k));
-let collected=0,started=false,ended=false,hidden=false,lightOn=true,elapsed=0,noise=0,scareCooldown=0;
-const msg=document.querySelector('#message'),amulets=document.querySelector('#amulets'),lightstate=document.querySelector('#lightstate'),hideState=document.querySelector('#hideState');
-const screen=document.querySelector('#screen'),fade=document.querySelector('#fade');
-function say(t){msg.textContent=t}
-function end(win){if(ended)return;ended=true;fade.style.opacity=1;setTimeout(()=>{screen.style.display='grid';document.querySelector('#panel').innerHTML=win?
-'<h1>脱出</h1><div class="sub">夜明けの向こうへ</div><p>3つのお守りを携え、あなたは迷宮を抜けた。<br>だが、背後から戸を叩く音がする。</p><button onclick="location.reload()">もう一度遊ぶ</button>':
-'<h1>見ツケタ</h1><div class="sub">闇に呑まれた</div><p>息を潜めた暗闇に、白い顔が浮かんだ。</p><button onclick="location.reload()">もう一度遊ぶ</button>';fade.style.opacity=0;},550);}
-function toggleLamp(){lightOn=!lightOn;lamp.intensity=lightOn?48:0;lightstate.textContent=lightOn?'ON':'OFF';}
-function toggleHide(){if(hidden){hidden=false;camera.position.y=1.65;hideState.textContent='外';say('押し入れから出た。');}else{const near=closets.find(c=>Math.hypot(c.x-camera.position.x,c.z-camera.position.z)<2.1);if(near){hidden=true;camera.position.set(near.x,1.15,near.z);hideState.textContent='隠れ中';say('息を潜めろ……');}else say('近くに隠れられる押し入れがない。');}}
-const keys={};addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='KeyF')toggleLamp();if(e.code==='KeyE')toggleHide();});
-addEventListener('keyup',e=>keys[e.code]=false);
-document.querySelector('#begin').onclick=()=>{started=true;screen.style.display='none';};
-document.querySelector('#beginVR').onclick=async()=>{try{if(!navigator.xr)throw Error();const s=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});await renderer.xr.setSession(s);started=true;screen.style.display='none';}catch(e){say('VRを開始できません。HTTPSのQuest Browserで開いてください。');}};
-const controllerA=renderer.xr.getController(0),controllerB=renderer.xr.getController(1);scene.add(controllerA,controllerB);
-let prevButtons=[false,false,false,false];
 
-// Quest 3のWebXR入力は inputSource.handedness で左右を判別する。
-// Quest BrowserのXR gamepadでは通常、親指スティックは先頭の2軸。
-function readStick(inputSource){
- if(!inputSource || !inputSource.gamepad) return {x:0,y:0};
- const axes=inputSource.gamepad.axes || [];
- let x=0,y=0;
- if(axes.length>=2){x=axes[0]||0;y=axes[1]||0;}
- const deadzone=.18;
- const magnitude=Math.hypot(x,y);
- if(magnitude<deadzone)return {x:0,y:0};
- const scale=Math.min(1,(magnitude-deadzone)/(1-deadzone))/magnitude;
- return {x:x*scale,y:y*scale};
-}
-function move(dt){
- const session=renderer.xr.getSession();
- if(session){
-  const sources=[...session.inputSources];
-  const left=sources.find(x=>x.gamepad&&x.handedness==='left');
-  const right=sources.find(x=>x.gamepad&&x.handedness==='right');
-
-  // 左スティック：前後左右移動
-  if(left&&!hidden){
-   const stick=readStick(left);
-   const forward=-stick.y, strafe=stick.x;
-   const d=new THREE.Vector3();camera.getWorldDirection(d);d.y=0;d.normalize();
-   const side=new THREE.Vector3().crossVectors(d,new THREE.Vector3(0,1,0));
-   camera.position.addScaledVector(d,forward*dt*2.2);
-   camera.position.addScaledVector(side,strafe*dt*2.2);
-   if(Math.abs(forward)+Math.abs(strafe)>.15)noise=Math.max(noise,.22);
+// 画面遷移 (title / playing / result)
+function reduceScreen(screen, ev) {
+  if (screen === 'title' && ev === 'START') return 'playing';
+  if (screen === 'playing') {
+    if (ev === 'WIN' || ev === 'LOSE') return 'result';
+    if (ev === 'QUIT') return 'title';
   }
-
-  // 右スティック：左右旋回（上下入力は使わない）
-  if(right){
-   const stick=readStick(right);
-   camera.rotation.y -= stick.x*dt*1.8;
+  if (screen === 'result') {
+    if (ev === 'RETRY') return 'playing';
+    if (ev === 'TITLE') return 'title';
   }
+  return screen;
+}
+// ==PURE-END==
 
-  // 右トリガー：懐中電灯、左トリガー：隠れる／出る
-  const rightPressed=!!right?.gamepad?.buttons?.[0]?.pressed;
-  const leftPressed=!!left?.gamepad?.buttons?.[0]?.pressed;
-  if(rightPressed&&!prevButtons[0])toggleLamp();
-  if(leftPressed&&!prevButtons[1])toggleHide();
-  prevButtons[0]=rightPressed;
-  prevButtons[1]=leftPressed;
- }else if(!hidden){
-  const d=new THREE.Vector3();camera.getWorldDirection(d);d.y=0;d.normalize();const right=new THREE.Vector3().crossVectors(d,new THREE.Vector3(0,1,0)).negate();const v=dt*2.1;
-  if(keys.KeyW||keys.ArrowUp)camera.position.addScaledVector(d,v);if(keys.KeyS||keys.ArrowDown)camera.position.addScaledVector(d,-v);
-  if(keys.KeyA||keys.ArrowLeft)camera.position.addScaledVector(right,-v);if(keys.KeyD||keys.ArrowRight)camera.position.addScaledVector(right,v);
-  if(keys.KeyQ)camera.rotation.y+=dt*1.5;if(keys.KeyR)camera.rotation.y-=dt*1.5;
- }
- // Simple wall collision, keep player in walkable cells
- if(!hidden){for(const w of solids){const dx=camera.position.x-w.x,dz=camera.position.z-w.z;if(Math.abs(dx)<CELL*.56&&Math.abs(dz)<CELL*.56){if(Math.abs(dx)>Math.abs(dz))camera.position.x=w.x+Math.sign(dx)*CELL*.56;else camera.position.z=w.z+Math.sign(dz)*CELL*.56;}}}
- camera.position.y=hidden?1.15:1.65;
+/* =====================================================================
+   ランタイム
+   ===================================================================== */
+var THREE = AFRAME.THREE;
+var G = { ready: false };
+var S = CFG.S;
+
+/* ---------- ゲーム状態 (ここ1か所で管理) ---------- */
+var state = {
+  screen: 'title',            // title / playing / result
+  phase: 'idle',              // idle / tutorial / play
+  paused: false, pauseKind: '',
+  time: 0, nextRest: CFG.REST_SEC,
+  magatama: 0, caught: 0, light: true, hidden: false, hideLeft: 0, hideCool: 0,
+  items: [2, 2, 2], sel: 0, itemCd: 0, stamina: 1, staminaLock: false,
+  invuln: 0, guide: 0, decoy: 0, seed: 1, tutPage: 0,
+  stats: newStats(), result: null,
+  fade: { mode: 'none', t: 0, cb: null },
+  input: { mx: 0, my: 0, dash: false, keys: {} },
+  opts: { move: 'smooth', turn: 30 },
+  save: { hi: 0, bestTime: 0, ach: {}, plays: 0, wins: 0, tutorialSeen: false }
+};
+
+/* ---------- localStorage (try/catch) ---------- */
+var STORE_KEY = 'dodoria.v1';
+function loadSave() {
+  try {
+    var raw = localStorage.getItem(STORE_KEY);
+    if (!raw) return;
+    var o = JSON.parse(raw);
+    if (o && typeof o === 'object') {
+      ['hi', 'bestTime', 'plays', 'wins'].forEach(function (k) { if (typeof o[k] === 'number') state.save[k] = o[k]; });
+      if (o.ach && typeof o.ach === 'object') state.save.ach = o.ach;
+      if (o.tutorialSeen) state.save.tutorialSeen = true;
+      if (o.opts) {
+        if (o.opts.move === 'smooth' || o.opts.move === 'step') state.opts.move = o.opts.move;
+        if (o.opts.turn === 30 || o.opts.turn === 45) state.opts.turn = o.opts.turn;
+      }
+    }
+  } catch (e) { /* 保存できない環境でも遊べる */ }
 }
-function updateEnemies(dt){
- const view=new THREE.Vector3();camera.getWorldDirection(view);view.y=0;view.normalize();
- for(const g of ghosts){
-  const p=g.group.position,dx=camera.position.x-p.x,dz=camera.position.z-p.z,dist=Math.hypot(dx,dz);
-  const toPlayer=new THREE.Vector3(dx,0,dz).normalize(),seen=view.dot(toPlayer)>.45&&dist<13&&lightOn;
-  if(seen||noise>0)g.alert=Math.min(1,g.alert+dt*.75);else g.alert=Math.max(0,g.alert-dt*.12);
-  if(!hidden&&(g.alert>.2||dist<6)){
-   const speed=(g.kind===1?1.25:1.65)*(g.alert>.7?1.2:1);
-   p.x+=dx/(dist||1)*speed*dt;p.z+=dz/(dist||1)*speed*dt;
-  }else{
-   g.patrol+=dt*.25;p.x+=Math.sin(g.patrol)*dt*.22;p.z+=Math.cos(g.patrol)*dt*.22;
+function writeSave() {
+  try {
+    var o = { hi: state.save.hi, bestTime: state.save.bestTime, plays: state.save.plays, wins: state.save.wins,
+              ach: state.save.ach, tutorialSeen: state.save.tutorialSeen, opts: state.opts };
+    localStorage.setItem(STORE_KEY, JSON.stringify(o));
+  } catch (e) { /* ignore */ }
+}
+
+/* ---------- 3Dユーティリティ ---------- */
+var FONT = '"Hiragino Sans","Noto Sans JP","Noto Sans CJK JP","Yu Gothic","Meiryo",sans-serif';
+var PLANE_GEO = null;
+function planeGeo() { return PLANE_GEO || (PLANE_GEO = new THREE.PlaneGeometry(1, 1)); }
+function yawFor(dx, dz) { return Math.atan2(-dx, -dz); }   // -Z が (dx,dz) を向く回転
+
+// canvas に文字を描く平面(日本語はフォントファイルを使わずブラウザの標準フォントで描画)
+function TextPlane(w, h, base) {
+  this.w = w; this.h = h; this.base = base || {};
+  var ppm = this.base.ppm || 480;
+  var sc = Math.min(1, 1024 / (w * ppm), 1024 / (h * ppm));
+  this.mpx = ppm * sc;
+  var cv = document.createElement('canvas');
+  cv.width = Math.max(8, Math.round(w * this.mpx)); cv.height = Math.max(8, Math.round(h * this.mpx));
+  this.cv = cv; this.ctx = cv.getContext('2d');
+  var tex = new THREE.CanvasTexture(cv);
+  if (THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+  tex.generateMaterial = false; tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false;
+  this.tex = tex;
+  var ov = !!this.base.overlay;
+  this.mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, fog: false, depthWrite: false, depthTest: !ov, toneMapped: false });
+  this.mesh = new THREE.Mesh(planeGeo(), this.mat);
+  this.mesh.scale.set(w, h, 1);
+  if (ov) this.mesh.renderOrder = 1000;
+}
+TextPlane.prototype.draw = function (items, st) {
+  st = Object.assign({ bg: 'rgba(16,12,24,0.92)', border: '#c9a24a', align: 'center', pad: 0.08, valign: 'top', size: 0.08, color: '#ffffff', radius: 0.05 }, this.base, st || {});
+  var ctx = this.ctx, W = this.cv.width, H = this.cv.height, mpx = this.mpx, pad = st.pad * mpx;
+  ctx.clearRect(0, 0, W, H);
+  if (st.bg) {
+    var r = st.radius * mpx;
+    ctx.beginPath();
+    ctx.moveTo(r, 0); ctx.lineTo(W - r, 0); ctx.quadraticCurveTo(W, 0, W, r);
+    ctx.lineTo(W, H - r); ctx.quadraticCurveTo(W, H, W - r, H);
+    ctx.lineTo(r, H); ctx.quadraticCurveTo(0, H, 0, H - r);
+    ctx.lineTo(0, r); ctx.quadraticCurveTo(0, 0, r, 0); ctx.closePath();
+    ctx.fillStyle = st.bg; ctx.fill();
+    if (st.border) { ctx.lineWidth = Math.max(2, 0.012 * mpx); ctx.strokeStyle = st.border; ctx.stroke(); }
   }
-  g.group.lookAt(camera.position.x,1.3,camera.position.z);
-  if(!hidden&&dist<1.25){end(false);}
-  if(dist<7&&scareCooldown<=0){say(hidden?'押し入れの外で、何かが息をしている。':'足音が近づいている……');scareCooldown=7;}
- }
+  if (typeof items === 'string') items = [{ t: items }];
+  var rows = [], total = 0, maxW = W - pad * 2;
+  items.forEach(function (it) {
+    if (typeof it === 'string') it = { t: it };
+    var px = (it.s || st.size) * mpx;
+    ctx.font = (it.b ? '700 ' : '500 ') + px + 'px ' + FONT;
+    var paras = String(it.t).split('\n');
+    paras.forEach(function (p) {
+      var line = '';
+      for (var i = 0; i < p.length; i++) {
+        var t = line + p[i];
+        if (ctx.measureText(t).width > maxW && line) { rows.push({ t: line, px: px, c: it.c || st.color, b: it.b }); line = p[i]; } else line = t;
+      }
+      rows.push({ t: line, px: px, c: it.c || st.color, b: it.b });
+      total += px * 1.32;
+    });
+    total += (it.gap || 0) * mpx;
+    if (it.gap) rows.push({ gap: it.gap * mpx });
+  });
+  // 折り返しで増えた行も数え直す
+  total = 0; rows.forEach(function (r2) { total += r2.gap ? r2.gap : r2.px * 1.32; });
+  var y = st.valign === 'middle' ? (H - total) / 2 : pad;
+  ctx.textBaseline = 'top';
+  ctx.textAlign = st.align === 'left' ? 'left' : 'center';
+  rows.forEach(function (r2) {
+    if (r2.gap) { y += r2.gap; return; }
+    ctx.font = (r2.b ? '700 ' : '500 ') + r2.px + 'px ' + FONT;
+    ctx.fillStyle = r2.c;
+    ctx.fillText(r2.t, st.align === 'left' ? pad : W / 2, y);
+    y += r2.px * 1.32;
+  });
+  this.tex.needsUpdate = true;
+};
+
+function mkEntity(parent, obj, name) {
+  var el = document.createElement('a-entity');
+  if (obj) el.setObject3D(name || 'mesh', obj);
+  (parent || G.sc).appendChild(el);
+  return el;
 }
-const clock=new THREE.Clock();
-renderer.setAnimationLoop(()=>{
- const dt=Math.min(clock.getDelta(),.05);if(started&&!ended){
-  elapsed+=dt;scareCooldown=Math.max(0,scareCooldown-dt);noise=Math.max(0,noise-dt);
-  move(dt);updateEnemies(dt);
-  for(const ch of charms){ch.rotation.y+=dt*.8;if(ch.visible&&camera.position.distanceTo(ch.position)<1.35){ch.visible=false;collected++;amulets.textContent=collected;say('お守りを手に入れた。');}}
-  if(camera.position.distanceTo(new THREE.Vector3(exit.x,1.5,exit.z))<2.2){if(collected===3)end(true);else say('朱色の門は閉ざされている。お守りが足りない。');}
-  lanterns.forEach((l,i)=>l.intensity=1.35+Math.sin(elapsed*2.6+i)*.25);
-  // Walking creates sound pulses; sprinting is deliberately omitted for stealth.
-  if(!hidden&&(keys.KeyW||keys.KeyA||keys.KeyS||keys.KeyD))noise=Math.max(noise,.22);
- }
- renderer.render(scene,camera);
+
+// 複数のプリミティブを1つの頂点カラーGeometryにまとめる(ドローコール節約)
+function mergeParts(parts) {
+  var pos = [], nor = [], col = [];
+  var m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sv = new THREE.Vector3(), color = new THREE.Color();
+  parts.forEach(function (pt) {
+    var g = pt.g.index ? pt.g.toNonIndexed() : pt.g.clone();
+    var r = pt.r || [0, 0, 0], p = pt.p || [0, 0, 0], s = pt.s || [1, 1, 1];
+    e.set(r[0], r[1], r[2]); q.setFromEuler(e); v.set(p[0], p[1], p[2]); sv.set(s[0], s[1], s[2]);
+    m.compose(v, q, sv); g.applyMatrix4(m); color.set(pt.c);
+    var P = g.attributes.position.array, N = g.attributes.normal.array;
+    for (var i = 0; i < P.length; i += 3) { pos.push(P[i], P[i + 1], P[i + 2]); nor.push(N[i], N[i + 1], N[i + 2]); col.push(color.r, color.g, color.b); }
+    g.dispose();
+  });
+  var geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return geo;
+}
+var Box = function (w, h, d) { return new THREE.BoxGeometry(w, h, d); };
+var Cyl = function (rt, rb, h, n) { return new THREE.CylinderGeometry(rt, rb, h, n || 10); };
+var Cone = function (r, h, n) { return new THREE.ConeGeometry(r, h, n || 10); };
+var Sph = function (r) { return new THREE.SphereGeometry(r, 10, 8); };
+
+/* ---------- テクスチャ(canvas生成・1024px以下) ---------- */
+function canvasTex(size, fn, repeat) {
+  var cv = document.createElement('canvas'); cv.width = cv.height = size;
+  fn(cv.getContext('2d'), size);
+  var t = new THREE.CanvasTexture(cv);
+  if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
+  if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; }
+  t.anisotropy = 2;
+  return t;
+}
+function shojiTex() {
+  return canvasTex(256, function (c, s) {
+    c.fillStyle = '#5a3a24'; c.fillRect(0, 0, s, s);                 // 下: 板
+    c.fillStyle = '#4a2f1c'; for (var i = 0; i < s; i += 16) c.fillRect(0, i, s, 2);
+    var top = s * 0.28;                                              // 上: 障子紙
+    c.fillStyle = '#efe6cf'; c.fillRect(0, 0, s, s - top);
+    c.fillStyle = '#2e1e12';
+    c.fillRect(0, 0, s, 10); c.fillRect(0, 0, 10, s); c.fillRect(s - 10, 0, 10, s);
+    c.fillRect(0, s - top - 6, s, 12);
+    for (var x = 1; x < 4; x++) c.fillRect(x * s / 4 - 3, 0, 6, s - top);
+    for (var y = 1; y < 6; y++) c.fillRect(0, y * (s - top) / 6 - 2, s, 4);
+  });
+}
+function tatamiTex() {
+  return canvasTex(256, function (c, s) {
+    c.fillStyle = '#9fa56a'; c.fillRect(0, 0, s, s);
+    for (var i = 0; i < 700; i++) { c.fillStyle = (i & 1) ? 'rgba(80,90,40,.25)' : 'rgba(210,215,150,.25)'; c.fillRect(Math.random() * s, Math.random() * s, 1, 6); }
+    c.fillStyle = '#1f2a1a';
+    c.fillRect(0, 0, s, 6); c.fillRect(0, s - 6, s, 6); c.fillRect(0, 0, 4, s); c.fillRect(s / 2 - 3, 0, 6, s); c.fillRect(s - 4, 0, 4, s);
+  }, true);
+}
+function vignetteTex() {
+  var cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  var c = cv.getContext('2d'), g = c.createRadialGradient(128, 128, 40, 128, 128, 128);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.55, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
+  c.fillStyle = g; c.fillRect(0, 0, 256, 256);
+  var t = new THREE.CanvasTexture(cv); if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+
+/* =====================================================================
+   ワールド構築
+   ===================================================================== */
+var World = {
+  build: function (seed) {
+    var m = generateMaze(CFG.N, seed), f = placeFeatures(m, seed);
+    G.maze = m; G.feat = f; G.W = m.W; G.H = m.H; G.grid = m.grid;
+    G.chaseField = new Int16Array(m.W * m.H);
+    G.doorAt = new Int16Array(m.W * m.H).fill(-1);
+    // 壁メッシュ (露出面のみ・1ドローコール)
+    var pos = [], nor = [], uv = [], idx = [], vi = 0, H = CFG.WALL_H;
+    function quad(a, b, n) {
+      var p0 = [a[0], 0, a[1]], p1 = [b[0], 0, b[1]], p2 = [b[0], H, b[1]], p3 = [a[0], H, a[1]];
+      [p0, p1, p2, p3].forEach(function (p) { pos.push(p[0], p[1], p[2]); nor.push(n[0], 0, n[1]); });
+      uv.push(0, 0, 1, 0, 1, 1, 0, 1);
+      var e1 = [p1[0] - p0[0], p1[2] - p0[2]], e2x = p2[0] - p0[0], e2y = p2[1] - p0[1], e2z = p2[2] - p0[2];
+      // 法線との向き判定 (cross(e1,e2) · n)
+      var cx = (0) * e2z - (p1[2] - p0[2]) * e2y, cz = (p1[0] - p0[0]) * e2y - 0 * e2x;
+      var dot = cx * n[0] + cz * n[1];
+      if (dot >= 0) idx.push(vi, vi + 1, vi + 2, vi, vi + 2, vi + 3); else idx.push(vi, vi + 2, vi + 1, vi, vi + 3, vi + 2);
+      vi += 4;
+    }
+    for (var gz = 0; gz < m.H; gz++) for (var gx = 0; gx < m.W; gx++) {
+      if (m.grid[gz * m.W + gx] !== 1) continue;
+      var x0 = gx * S, x1 = x0 + S, z0 = gz * S, z1 = z0 + S;
+      function open(ax, az) { return ax >= 0 && az >= 0 && ax < m.W && az < m.H && m.grid[az * m.W + ax] === 0; }
+      if (open(gx - 1, gz)) quad([x0, z0], [x0, z1], [-1, 0]);
+      if (open(gx + 1, gz)) quad([x1, z0], [x1, z1], [1, 0]);
+      if (open(gx, gz - 1)) quad([x0, z0], [x1, z0], [0, -1]);
+      if (open(gx, gz + 1)) quad([x0, z1], [x1, z1], [0, 1]);
+    }
+    var wg = new THREE.BufferGeometry();
+    wg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    wg.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    wg.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    wg.setIndex(idx);
+    if (G.wallMesh) { G.wallMesh.geometry.dispose(); G.wallMesh.geometry = wg; }
+    else {
+      G.wallMesh = new THREE.Mesh(wg, new THREE.MeshLambertMaterial({ map: shojiTex() }));
+      mkEntity(G.world, G.wallMesh);
+    }
+    // 床・天井
+    var size = m.W * S;
+    if (!G.floorMesh) {
+      var ft = tatamiTex(); ft.repeat.set(size / 1.8, size / 1.8);
+      G.floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshLambertMaterial({ map: ft }));
+      G.floorMesh.rotation.x = -Math.PI / 2; G.floorMesh.position.set(size / 2, 0, size / 2);
+      mkEntity(G.world, G.floorMesh);
+      var ceil = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshLambertMaterial({ color: 0x2a1c12 }));
+      ceil.rotation.x = Math.PI / 2; ceil.position.set(size / 2, H, size / 2);
+      mkEntity(G.world, ceil);
+    }
+    // 提灯(装飾・1ドローコール)
+    var lp = [];
+    f.lanterns.forEach(function (c) {
+      var cx = (c % m.W + 0.5) * S, cz = (((c / m.W) | 0) + 0.5) * S;
+      lp.push({ g: Box(0.28, 0.4, 0.28), c: '#ff8f3a', p: [cx, 2.3, cz] });
+      lp.push({ g: Box(0.34, 0.05, 0.34), c: '#2a1a10', p: [cx, 2.55, cz] });
+      lp.push({ g: Box(0.34, 0.05, 0.34), c: '#2a1a10', p: [cx, 2.05, cz] });
+      lp.push({ g: Box(0.02, 0.25, 0.02), c: '#2a1a10', p: [cx, 2.7, cz] });
+    });
+    var lg = mergeParts(lp);
+    if (G.lanternMesh) { G.lanternMesh.geometry.dispose(); G.lanternMesh.geometry = lg; }
+    else { G.lanternMesh = new THREE.Mesh(lg, new THREE.MeshBasicMaterial({ vertexColors: true })); mkEntity(G.world, G.lanternMesh); }
+    // 扉
+    for (var i = 0; i < G.doors.length; i++) {
+      var d = G.doors[i], fd = f.doors[i];
+      if (!fd) { d.active = false; d.el.object3D.visible = false; continue; }
+      d.active = true; d.idx = fd.idx; d.axis = fd.axis; d.open = false; d.t = 0; d.wait = 0;
+      d.cx = (fd.idx % m.W + 0.5) * S; d.cz = (((fd.idx / m.W) | 0) + 0.5) * S;
+      d.el.object3D.visible = true; d.el.object3D.position.set(d.cx, 0, d.cz);
+      d.el.object3D.rotation.y = fd.axis === 'x' ? Math.PI / 2 : 0;
+      d.mesh.position.x = 0; G.doorAt[fd.idx] = i;
+    }
+    // 隠れ場所
+    for (i = 0; i < G.hides.length; i++) {
+      var h = G.hides[i], fh = f.hides[i];
+      if (!fh) { h.active = false; h.el.object3D.visible = false; continue; }
+      h.active = true; h.idx = fh.idx; h.sx = fh.sx; h.sz = fh.sz;
+      var ccx = (fh.idx % m.W + 0.5) * S, ccz = (((fh.idx / m.W) | 0) + 0.5) * S;
+      h.x = ccx + fh.sx * (S / 2 - 0.275); h.z = ccz + fh.sz * (S / 2 - 0.275);
+      h.hx = fh.sx !== 0 ? 0.275 : 0.45; h.hz = fh.sz !== 0 ? 0.275 : 0.45;
+      h.el.object3D.visible = true; h.el.object3D.position.set(h.x, 0, h.z);
+      h.el.object3D.rotation.y = yawFor(fh.sx, fh.sz);
+    }
+    // 勾玉・ふくろ・ゴール
+    for (i = 0; i < G.mags.length; i++) {
+      var mg = G.mags[i], c = f.magatama[i];
+      mg.got = false; mg.x = (c % m.W + 0.5) * S; mg.z = (((c / m.W) | 0) + 0.5) * S;
+      mg.el.object3D.visible = true; mg.el.object3D.position.set(mg.x, 1.0, mg.z);
+    }
+    for (i = 0; i < G.picks.length; i++) {
+      var pk = G.picks[i], pc = f.pickups[i];
+      if (pc === undefined) { pk.got = true; pk.el.object3D.visible = false; continue; }
+      pk.got = false; pk.x = (pc % m.W + 0.5) * S; pk.z = (((pc / m.W) | 0) + 0.5) * S;
+      pk.el.object3D.visible = true; pk.el.object3D.position.set(pk.x, 0.6, pk.z);
+    }
+    G.goal.x = (m.goal % m.W + 0.5) * S; G.goal.z = (((m.goal / m.W) | 0) + 0.5) * S;
+    G.goal.el.object3D.position.set(G.goal.x, 0, G.goal.z);
+    // ゴールの鳥居は通路の向きに合わせる
+    var gd = openDirs(m, m.goal)[0];
+    G.goal.el.object3D.rotation.y = (gd === 0 || gd === 1) ? Math.PI / 2 : 0;
+    G.goal.mat.color.setScalar(0.35);
+  },
+  cellCenter: function (c) { return [(c % G.W + 0.5) * S, (((c / G.W) | 0) + 0.5) * S]; }
+};
+
+// 壁・扉・隠れ場所との衝突 (円 vs AABB)
+function blockedAt(x, z, r, doors, hides) {
+  var gx = Math.floor(x / S), gz = Math.floor(z / S);
+  for (var dz = -1; dz <= 1; dz++) for (var dx = -1; dx <= 1; dx++) {
+    var cx = gx + dx, cz = gz + dz, wall = (cx < 0 || cz < 0 || cx >= G.W || cz >= G.H) ? true : G.grid[cz * G.W + cx] === 1;
+    if (!wall) continue;
+    var nx = clamp(x, cx * S, (cx + 1) * S), nz = clamp(z, cz * S, (cz + 1) * S);
+    if ((x - nx) * (x - nx) + (z - nz) * (z - nz) < r * r) return true;
+  }
+  var i, o;
+  if (doors) for (i = 0; i < G.doors.length; i++) {
+    o = G.doors[i]; if (!o.active || o.t > 0.8) continue;
+    var hx = o.axis === 'x' ? 0.07 : S / 2, hz = o.axis === 'x' ? S / 2 : 0.07;
+    var ax = clamp(x, o.cx - hx, o.cx + hx), az = clamp(z, o.cz - hz, o.cz + hz);
+    if ((x - ax) * (x - ax) + (z - az) * (z - az) < r * r) return true;
+  }
+  if (hides) for (i = 0; i < G.hides.length; i++) {
+    o = G.hides[i]; if (!o.active) continue;
+    var bx = clamp(x, o.x - o.hx, o.x + o.hx), bz = clamp(z, o.z - o.hz, o.z + o.hz);
+    if ((x - bx) * (x - bx) + (z - bz) * (z - bz) < r * r) return true;
+  }
+  return false;
+}
+// 視線チェック (壁と閉じた扉で遮られる)
+function hasLOS(x0, z0, x1, z1) {
+  var dx = x1 - x0, dz = z1 - z0, d = Math.hypot(dx, dz), n = Math.ceil(d / 0.5);
+  for (var i = 1; i < n; i++) {
+    var x = x0 + dx * i / n, z = z0 + dz * i / n, gx = Math.floor(x / S), gz = Math.floor(z / S);
+    if (gx < 0 || gz < 0 || gx >= G.W || gz >= G.H) return false;
+    var c = gz * G.W + gx;
+    if (G.grid[c] === 1) return false;
+    var di = G.doorAt[c];
+    if (di >= 0 && G.doors[di].t < 0.5) return false;
+  }
+  return true;
+}
+
+/* =====================================================================
+   UI (3Dボタン: .clickable + click)
+   ===================================================================== */
+var UI = {
+  panels: {}, current: null, prev: null,
+  make: function (name, w, h) {
+    var p = { name: name, w: w, h: h, buttons: [], tp: new TextPlane(w, h, { ppm: 420 }) };
+    p.el = document.createElement('a-entity');
+    G.sc.appendChild(p.el);
+    var bg = document.createElement('a-entity'); bg.setObject3D('mesh', p.tp.mesh); p.el.appendChild(bg);
+    p.el.object3D.visible = false;
+    UI.panels[name] = p; return p;
+  },
+  button: function (p, label, x, y, w, h, cb, color) {
+    var b = { label: label, w: w, h: h, color: color || '#8a2020', hover: false, cb: cb };
+    b.tp = new TextPlane(w, h, { ppm: 420 });
+    b.el = document.createElement('a-entity');
+    b.el.setObject3D('mesh', b.tp.mesh); b.el.object3D.position.set(x, y, 0.02);
+    b.el.setAttribute('class', 'clickable');
+    b.el.classList.remove('clickable');          // 非表示のパネルは押せないようにする
+    b.draw = function () {
+      b.tp.draw([{ t: b.label, s: Math.min(h * 0.46, 0.11), b: 1 }], { bg: b.hover ? '#d14040' : b.color, border: '#ffe9a8', valign: 'middle', pad: 0.02, radius: 0.04 });
+    };
+    b.el.addEventListener('click', function () { if (p.el.object3D.visible && !G.fadeBlock) b.cb(); });
+    b.el.addEventListener('mouseenter', function () { b.hover = true; b.draw(); });
+    b.el.addEventListener('mouseleave', function () { b.hover = false; b.draw(); });
+    p.el.appendChild(b.el); b.draw(); p.buttons.push(b); return b;
+  },
+  setVisible: function (p, vis) {
+    p.el.object3D.visible = vis;
+    p.buttons.forEach(function (b) { if (vis) b.el.classList.add('clickable'); else b.el.classList.remove('clickable'); b.hover = false; });
+  },
+  refreshRay: function () {
+    ['rh'].forEach(function (k) { var c = G[k] && G[k].components.raycaster; if (c) c.refreshObjects(); });
+    var sc = G.sc.components.raycaster; if (sc) sc.refreshObjects();
+  },
+  hideAll: function () { for (var k in UI.panels) UI.setVisible(UI.panels[k], false); UI.current = null; },
+  // パネルを頭の正面 2.2m に出す(座ったまま/向きが違っても見つけられる)
+  show: function (name, keepPos) {
+    var p = UI.panels[name], old = UI.current && UI.panels[UI.current];
+    for (var k in UI.panels) if (k !== name) UI.setVisible(UI.panels[k], false);
+    if (keepPos && old) {
+      p.el.object3D.position.copy(old.el.object3D.position); p.el.object3D.rotation.y = old.el.object3D.rotation.y;
+    } else {
+      G.rig.object3D.updateMatrixWorld(true);
+      var h = Player.head();
+      p.el.object3D.position.set(h.x + h.fx * 2.2, Math.max(h.y - 0.1, 0.9), h.z + h.fz * 2.2);
+      p.el.object3D.rotation.y = yawFor(h.fx, h.fz);
+    }
+    UI.setVisible(p, true); UI.current = name;
+    UI.refreshRay();
+    Player.setRay(true);
+  },
+  hide: function () { UI.hideAll(); UI.refreshRay(); Player.setRay(false); },
+
+  build: function () {
+    var T = UI.panels, p;
+    // ---- タイトル ----
+    p = UI.make('title', 2.4, 2.4);
+    UI.button(p, 'スタート', 0, -0.28, 1.3, 0.28, function () { Game.start(); }, '#a82020');
+    UI.button(p, 'あそびかた', -0.62, -0.62, 1.1, 0.24, function () { Game.openTutorial(true); });
+    UI.button(p, '実績', 0.62, -0.62, 1.1, 0.24, function () { UI.prev = 'title'; UI.refreshAch(); UI.show('ach'); });
+    UI.button(p, '設定', -0.62, -0.92, 1.1, 0.24, function () { UI.prev = 'title'; UI.refreshSettings(); UI.show('settings'); });
+    UI.button(p, 'VRをおわる', 0.62, -0.92, 1.1, 0.24, function () { try { G.sc.exitVR(); } catch (e) {} }, '#444a66');
+    // ---- チュートリアル ----
+    p = UI.make('tutorial', 2.4, 1.9);
+    G.tutNext = UI.button(p, 'つぎへ', 0.6, -0.7, 1.0, 0.26, function () { Game.tutorialNext(); }, '#a82020');
+    UI.button(p, 'スキップ', -0.6, -0.7, 1.0, 0.26, function () { Game.tutorialDone(); }, '#444a66');
+    // ---- ポーズ ----
+    p = UI.make('pause', 2.0, 1.9);
+    UI.button(p, 'さいかい', 0, 0.0, 1.2, 0.26, function () { Game.resume(); }, '#a82020');
+    UI.button(p, '設定', 0, -0.33, 1.2, 0.26, function () { UI.prev = 'pause'; UI.refreshSettings(); UI.show('settings', true); });
+    UI.button(p, 'ゲームをやめる', 0, -0.66, 1.4, 0.26, function () { UI.show('confirm', true); }, '#444a66');
+    // ---- 確認 ----
+    p = UI.make('confirm', 2.0, 1.3);
+    p.tp.draw([{ t: 'やめる?', s: 0.15, b: 1, c: '#ffe9a8' }, { t: 'ゲームをやめてタイトルにもどります', s: 0.085 }]);
+    UI.button(p, 'はい', -0.5, -0.38, 0.8, 0.26, function () { Game.quit(); }, '#a82020');
+    UI.button(p, 'いいえ', 0.5, -0.38, 0.8, 0.26, function () { UI.show('pause', true); }, '#444a66');
+    // ---- 設定 ----
+    p = UI.make('settings', 2.3, 2.1);
+    G.btnMove = UI.button(p, '', 0, 0.38, 1.9, 0.26, function () { state.opts.move = state.opts.move === 'smooth' ? 'step' : 'smooth'; UI.refreshSettings(); writeSave(); });
+    G.btnTurn = UI.button(p, '', 0, 0.06, 1.9, 0.26, function () { state.opts.turn = state.opts.turn === 30 ? 45 : 30; UI.refreshSettings(); writeSave(); });
+    UI.button(p, '高さ ▲', -0.5, -0.28, 0.9, 0.24, function () { G.rig.object3D.position.y += 0.1; });
+    UI.button(p, '高さ ▼', 0.5, -0.28, 0.9, 0.24, function () { G.rig.object3D.position.y -= 0.1; });
+    UI.button(p, 'もどる', 0, -0.72, 1.1, 0.26, function () { UI.show(UI.prev || 'title', true); }, '#444a66');
+    // ---- 実績 ----
+    p = UI.make('ach', 2.6, 2.5);
+    UI.button(p, 'もどる', 0, -1.0, 1.1, 0.26, function () { UI.show('title', true); }, '#444a66');
+    // ---- リザルト ----
+    p = UI.make('result', 2.4, 2.4);
+    UI.button(p, 'もう一度', -0.6, -0.95, 1.0, 0.28, function () { Game.retry(); }, '#a82020');
+    UI.button(p, 'タイトルへ', 0.6, -0.95, 1.0, 0.28, function () { Game.toTitle(); }, '#444a66');
+    UI.refreshTitle();
+  },
+  refreshTitle: function () {
+    var sv = state.save;
+    UI.panels.title.tp.draw([
+      { t: 'ドドリア', s: 0.36, b: 1, c: '#ffd77a' },
+      { t: '勾玉を3つあつめて、迷宮から脱出せよ', s: 0.085, gap: 0.04 },
+      { t: 'ハイスコア ' + sv.hi + '   最速 ' + (sv.bestTime ? formatTime(sv.bestTime) : '--:--'), s: 0.075, c: '#bfe3ff', gap: 0.03 },
+      { t: '※VRは10分ごとに休けいしましょう', s: 0.06, c: '#ffb0b0' }
+    ]);
+  },
+  refreshSettings: function () {
+    G.btnMove.label = state.opts.move === 'smooth' ? '移動: なめらか(ビネットつき)' : '移動: ワープ(一歩ずつ)';
+    G.btnTurn.label = 'ターン角: ' + state.opts.turn + '度  (X/Yボタン)';
+    G.btnMove.draw(); G.btnTurn.draw();
+    UI.panels.settings.tp.draw([{ t: '設定', s: 0.17, b: 1, c: '#ffe9a8' }, { t: '座ったままでも遊べます', s: 0.06, c: '#bfe3ff' }]);
+  },
+  refreshAch: function () {
+    var items = [{ t: '実績', s: 0.17, b: 1, c: '#ffe9a8', gap: 0.03 }];
+    ACH.forEach(function (a) {
+      var got = state.save.ach[a.id];
+      items.push({ t: (got ? '★ ' : '☆ ') + a.name + ' … ' + a.desc, s: 0.085, c: got ? '#ffe27a' : '#9aa0b8' });
+    });
+    UI.panels.ach.tp.draw(items, { align: 'left' });
+  },
+  refreshTutorial: function () {
+    var pages = [
+      [{ t: 'あそびかた (1/2)', s: 0.15, b: 1, c: '#ffe9a8', gap: 0.04 },
+       { t: '左スティック … あるく', s: 0.1 }, { t: 'X / Y ボタン … 左右にターン', s: 0.1 },
+       { t: '左グリップ(ZL) … ダッシュ', s: 0.1 }, { t: '左トリガー … 扉・かくれ場所', s: 0.1 }],
+      [{ t: 'あそびかた (2/2)', s: 0.15, b: 1, c: '#ffe9a8', gap: 0.04 },
+       { t: '右トリガー … ライト ON/OFF', s: 0.1 }, { t: '右スティック左右 … アイテム選択', s: 0.1 },
+       { t: '右グリップ(ZR) … アイテム使用', s: 0.1 },
+       { t: '勾玉を3つ集めて鳥居へ! 3回つかまると負け', s: 0.085, c: '#ffd0d0', gap: 0.03 }]
+    ];
+    UI.panels.tutorial.tp.draw(pages[state.tutPage]);
+    G.tutNext.label = state.tutPage === 1 ? 'はじめる' : 'つぎへ'; G.tutNext.draw();
+  },
+  refreshPause: function () {
+    var rest = state.pauseKind === 'rest';
+    UI.panels.pause.tp.draw([
+      { t: rest ? 'ひと休みしませんか' : 'ポーズ', s: 0.17, b: 1, c: '#ffe9a8', gap: 0.03 },
+      { t: rest ? Math.floor(state.time / 60) + '分あそびました。水を飲んで目を休めましょう。' : '勾玉 ' + state.magatama + '/3   捕まった ' + state.caught + '/3   ' + formatTime(state.time), s: 0.075 }
+    ]);
+  },
+  refreshResult: function () {
+    var r = state.result, items = [
+      { t: r.win ? '脱出成功!' : '捕まってしまった…', s: 0.24, b: 1, c: r.win ? '#ffd77a' : '#ff9a9a', gap: 0.03 },
+      { t: 'スコア ' + r.score + (r.newHi ? '  (ハイスコア更新!)' : ''), s: 0.12, b: 1 },
+      { t: '勾玉 ' + r.magatama + '/3   捕まった ' + r.caught + '回   ' + formatTime(r.seconds), s: 0.085, c: '#bfe3ff' }
+    ];
+    if (r.newAch.length) items.push({ t: '新しい実績: ' + r.newAch.map(function (id) { return ACH.filter(function (a) { return a.id === id; })[0].name; }).join('、'), s: 0.075, c: '#ffe27a', gap: 0.02 });
+    items.push({ t: '休けいもわすれずに', s: 0.065, c: '#ffb0b0', gap: 0.02 });
+    UI.panels.result.tp.draw(items);
+  }
+};
+
+/* ---------- HUD / 通知(視線にゆっくり追従。視野の端寄りに小さく) ---------- */
+var HUD = {
+  last: '', toastT: 0, yaw: 0, prompt: '',
+  build: function () {
+    G.hud = new THREE.Group(); G.hud.visible = false;
+    HUD.main = new TextPlane(1.9, 0.3, { ppm: 520, bg: 'rgba(10,8,18,0.7)', border: '', pad: 0.03, radius: 0.04, valign: 'middle' });
+    HUD.main.mesh.position.set(0, 0.6, 0); HUD.main.mat.depthTest = false; HUD.main.mesh.renderOrder = 900;
+    HUD.toastTp = new TextPlane(1.7, 0.2, { ppm: 520, bg: 'rgba(60,40,10,0.85)', border: '#ffe9a8', pad: 0.02, radius: 0.04, valign: 'middle' });
+    HUD.toastTp.mesh.position.set(0, 0.36, 0); HUD.toastTp.mat.depthTest = false; HUD.toastTp.mesh.renderOrder = 901; HUD.toastTp.mesh.visible = false;
+    HUD.prom = new TextPlane(1.5, 0.16, { ppm: 520, bg: 'rgba(10,8,18,0.75)', border: '', pad: 0.02, radius: 0.04, valign: 'middle' });
+    HUD.prom.mesh.position.set(0, -0.5, 0); HUD.prom.mat.depthTest = false; HUD.prom.mesh.renderOrder = 902; HUD.prom.mesh.visible = false;
+    G.hud.add(HUD.main.mesh, HUD.toastTp.mesh, HUD.prom.mesh);
+    mkEntity(G.sc, G.hud, 'mesh');
+    // 手首パネル(左コントローラー): ポーズ / 終了 (いつでも押せる)
+    G.wrist = new THREE.Group();
+    G.wristEl = document.createElement('a-entity'); G.lh.appendChild(G.wristEl); G.wristEl.setObject3D('mesh', G.wrist);
+    G.wristEl.object3D.position.set(0, 0.05, 0.07); G.wristEl.object3D.rotation.x = -Math.PI * 0.4;
+    function wb(label, x, color, cb) {
+      var b = { label: label, hover: false };
+      b.tp = new TextPlane(0.1, 0.055, { ppm: 700 });
+      b.el = document.createElement('a-entity'); b.el.setObject3D('mesh', b.tp.mesh); b.el.object3D.position.set(x, 0, 0);
+      b.draw = function () { b.tp.draw([{ t: label, s: 0.032, b: 1 }], { bg: b.hover ? '#d14040' : color, border: '#ffe9a8', valign: 'middle', pad: 0.005, radius: 0.012 }); };
+      b.el.addEventListener('click', function () { if (G.wristEl.object3D.visible) cb(); });
+      b.el.addEventListener('mouseenter', function () { b.hover = true; b.draw(); });
+      b.el.addEventListener('mouseleave', function () { b.hover = false; b.draw(); });
+      b.draw(); G.wristEl.appendChild(b.el); b.el.setAttribute('class', 'wristbtn'); G.wristBtns.push(b);
+    }
+    G.wristBtns = [];
+    wb('ポーズ', -0.055, '#8a2020', function () { Game.pause('pause'); });
+    wb('終了', 0.055, '#444a66', function () { Game.pause('pause'); UI.show('confirm', true); });
+    G.wristEl.object3D.visible = false;
+    // 視野ビネット / フェード (カメラに貼り付ける)
+    G.vig = new THREE.Mesh(planeGeo(), new THREE.MeshBasicMaterial({ map: vignetteTex(), transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
+    G.vig.scale.set(2.6, 2.6, 1); G.vig.position.set(0, 0, -0.4); G.vig.renderOrder = 990; G.vig.visible = false;
+    G.fadeM = new THREE.Mesh(planeGeo(), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false }));
+    G.fadeM.scale.set(2.6, 2.6, 1); G.fadeM.position.set(0, 0, -0.42); G.fadeM.renderOrder = 995; G.fadeM.visible = false;
+    G.cam.add(G.vig); G.cam.add(G.fadeM);
+  },
+  toast: function (msg, sec) { HUD.toastTp.draw([{ t: msg, s: 0.075, b: 1, c: '#ffffff' }]); HUD.toastTp.mesh.visible = true; HUD.toastT = sec || 3.5; },
+  update: function (dt) {
+    G.hud.visible = state.screen === 'playing' && state.phase === 'play' && !state.paused;
+    var h = Player.head(), tgt = Math.atan2(-h.fx, -h.fz), d = tgt - HUD.yaw;
+    while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
+    HUD.yaw += d * Math.min(1, dt * 5);
+    var fx = -Math.sin(HUD.yaw), fz = -Math.cos(HUD.yaw);
+    G.hud.position.set(h.x + fx * 1.6, h.y - 0.05, h.z + fz * 1.6);
+    G.hud.rotation.y = HUD.yaw;
+    if (HUD.toastT > 0) { HUD.toastT -= dt; if (HUD.toastT <= 0) HUD.toastTp.mesh.visible = false; }
+    var st = state, its = ['護符', '身代わり提灯', '導きの鈴'];
+    var stam = ''; var n = Math.round(st.stamina * 5); for (var i = 0; i < 5; i++) stam += i < n ? '■' : '□';
+    var l1 = '勾玉 ' + st.magatama + '/3    捕まった ' + st.caught + '/3    ' + formatTime(st.time);
+    var l2 = '◀ ' + its[st.sel] + ' ×' + st.items[st.sel] + ' ▶   ライト:' + (st.light ? 'あり' : 'なし') + '   体力 ' + stam;
+    var key = l1 + l2;
+    if (key !== HUD.last) { HUD.last = key; HUD.main.draw([{ t: l1, s: 0.085, b: 1 }, { t: l2, s: 0.07, c: '#bfe3ff' }]); }
+    var pr = Game.promptText();
+    if (pr !== HUD.prompt) {
+      HUD.prompt = pr;
+      if (pr) { HUD.prom.draw([{ t: pr.replace(/^!/, ''), s: 0.07, b: 1, c: pr.charAt(0) === '!' ? '#ff9a9a' : '#ffe9a8' }]); HUD.prom.mesh.visible = true; } else HUD.prom.mesh.visible = false;
+    }
+  }
+};
+
+/* =====================================================================
+   プレイヤー (移動・ターン・衝突・拾得)
+   ===================================================================== */
+var Player = {
+  H: { x: 0, y: 1.2, z: 0, fx: 0, fz: -1 }, stepCd: 0, vigA: 0, near: null, calibT: -1, goalMsgT: 0,
+  head: function () {
+    var H = Player.H;
+    if (!G.cam) return H;
+    var e = G.cam.matrixWorld.elements;
+    H.x = e[12]; H.y = e[13]; H.z = e[14];
+    var fx = -e[8], fz = -e[10], l = Math.hypot(fx, fz);
+    if (l > 0.25) { H.fx = fx / l; H.fz = fz / l; }
+    return H;
+  },
+  setRay: function (menu) {
+    if (!G.rh) return;
+    G.rh.setAttribute('raycaster', 'far', menu ? 8 : 1.4);
+  },
+  snap: function (dir) {
+    var a = dir * state.opts.turn * Math.PI / 180, rig = G.rig.object3D, h = Player.head();
+    var dx = h.x - rig.position.x, dz = h.z - rig.position.z, c = Math.cos(a), s = Math.sin(a);
+    var nx = dx * c + dz * s, nz = -dx * s + dz * c;       // 頭の位置は変えずにリグだけ回す
+    rig.rotation.y += a;
+    rig.position.x += dx - nx; rig.position.z += dz - nz;
+  },
+  tryMove: function (dx, dz) {
+    var h = Player.head(), rig = G.rig.object3D, R = CFG.PLAYER_R;
+    if (!blockedAt(h.x + dx, h.z, R, true, true)) { rig.position.x += dx; h.x += dx; }
+    if (!blockedAt(h.x, h.z + dz, R, true, true)) { rig.position.z += dz; h.z += dz; }
+  },
+  placeAtStart: function () {
+    var m = G.maze, c = Game.startPos(), h = Player.head(), rig = G.rig.object3D;
+    var od = openDirs(m, m.start)[0], dir = DIRS[od];
+    rig.rotation.y = yawFor(dir[0], dir[1]);
+    // 頭の位置がスタート中心に来るようにリグを置く
+    rig.position.x = 0; rig.position.z = 0; G.rig.object3D.updateMatrixWorld(true);
+    var h2 = Player.head();
+    rig.position.x = c[0] - (h2.x - 0); rig.position.z = c[1] - (h2.z - 0);
+    state.hidden = false;
+  },
+  axes: function () {
+    var i = state.input, k = i.keys, mx = i.mx, my = i.my;
+    if (k.d || k.ArrowRight) mx += 1; if (k.a || k.ArrowLeft) mx -= 1;
+    if (k.s || k.ArrowDown) my += 1; if (k.w || k.ArrowUp) my -= 1;
+    return [clamp(mx, -1, 1), clamp(my, -1, 1)];
+  },
+  update: function (dt) {
+    var st = state, h = Player.head();
+    // 高さの自動補正(VR開始直後に一度だけ。座り/立ちの目の高さを0.7〜1.9mに収める)
+    if (Player.calibT >= 0) {
+      Player.calibT -= dt;
+      if (Player.calibT <= 0) {
+        Player.calibT = -1;
+        if (h.y > 2.0) { G.head.object3D.position.y = 0; }
+        else if (h.y < 0.5) { G.rig.object3D.position.y += 1.2 - h.y; }
+      }
+    }
+    var active = Game.active();
+    var wv = st.screen === 'playing' && st.phase === 'play' && !st.paused && G.sc.is('vr-mode');
+    if (wv !== G.wristEl.object3D.visible) {
+      G.wristEl.object3D.visible = wv;
+      G.wristBtns.forEach(function (b) { if (wv) b.el.classList.add('clickable'); else b.el.classList.remove('clickable'); });
+      UI.refreshRay();
+    }
+    if (!active) { Player.vigA += (0 - Player.vigA) * Math.min(1, dt * 6); G.vig.material.opacity = Player.vigA; G.vig.visible = Player.vigA > 0.01; return; }
+    st.invuln = Math.max(0, st.invuln - dt); st.itemCd = Math.max(0, st.itemCd - dt);
+    var ax = Player.axes(), mx = ax[0], my = ax[1], m = Math.min(1, Math.hypot(mx, my)), moving = false;
+    // 隠れている間は動けない・息が続かない
+    if (st.hidden) {
+      st.hideLeft -= dt;
+      if (st.hideLeft <= 0) Game.setHidden(false, true);
+    } else {
+      st.hideCool = Math.max(0, st.hideCool - dt);
+      var wantDash = (st.input.dash || st.input.keys.Shift) && !st.staminaLock && st.stamina > 0;
+      var fx = h.fx, fz = h.fz, rx = -fz, rz = fx;
+      if (state.opts.move === 'smooth') {
+        if (m > 0.12) {
+          var vx = fx * (-my) + rx * mx, vz = fz * (-my) + rz * mx, vl = Math.hypot(vx, vz) || 1;
+          var sp = (wantDash ? 3.2 : 1.8) * m;
+          Player.tryMove(vx / vl * sp * dt, vz / vl * sp * dt); moving = true;
+        }
+      } else {
+        Player.stepCd -= dt;
+        if (m > 0.7 && Player.stepCd <= 0) {
+          var sx = fx * (-my) + rx * mx, sz = fz * (-my) + rz * mx, sl = Math.hypot(sx, sz) || 1;
+          var len = wantDash ? 2.2 : 1.4;
+          for (var q = 0; q < 4; q++) Player.tryMove(sx / sl * len / 4, sz / sl * len / 4);
+          Player.stepCd = 0.4;
+        }
+      }
+      if (wantDash && moving) { st.stamina -= 0.33 * dt; if (st.stamina <= 0) { st.stamina = 0; st.staminaLock = true; } }
+      else { st.stamina = Math.min(1, st.stamina + 0.2 * dt); if (st.staminaLock && st.stamina > 0.3) st.staminaLock = false; }
+    }
+    // ビネット(なめらか移動中のみ)
+    var tv = (state.opts.move === 'smooth' && moving) ? ((st.input.dash || st.input.keys.Shift) ? 0.85 : 0.6) : 0;
+    Player.vigA += (tv - Player.vigA) * Math.min(1, dt * 6);
+    G.vig.material.opacity = Player.vigA; G.vig.visible = Player.vigA > 0.01;
+    // 拾得・ゴール
+    h = Player.head();
+    var i, o;
+    for (i = 0; i < G.mags.length; i++) {
+      o = G.mags[i]; if (o.got) continue;
+      if ((h.x - o.x) * (h.x - o.x) + (h.z - o.z) * (h.z - o.z) < 1.0) Game.getMagatama(o);
+    }
+    for (i = 0; i < G.picks.length; i++) {
+      o = G.picks[i]; if (o.got) continue;
+      if ((h.x - o.x) * (h.x - o.x) + (h.z - o.z) * (h.z - o.z) < 0.8) Game.getPickup(o);
+    }
+    Player.goalMsgT -= dt;
+    var gd = (h.x - G.goal.x) * (h.x - G.goal.x) + (h.z - G.goal.z) * (h.z - G.goal.z);
+    if (gd < 1.4) {
+      if (st.magatama >= CFG.MAGATAMA) Game.end(true);
+      else if (Player.goalMsgT <= 0) { HUD.toast('勾玉があと ' + (CFG.MAGATAMA - st.magatama) + ' つ必要です', 3); Player.goalMsgT = 4; }
+    }
+    // 近くの扉・隠れ場所
+    var best = null, bd = 1.9 * 1.9;
+    for (i = 0; i < G.doors.length; i++) {
+      o = G.doors[i]; if (!o.active) continue;
+      var d2 = (h.x - o.cx) * (h.x - o.cx) + (h.z - o.cz) * (h.z - o.cz);
+      if (d2 < bd) { bd = d2; best = { type: 'door', o: o }; }
+    }
+    for (i = 0; i < G.hides.length; i++) {
+      o = G.hides[i]; if (!o.active) continue;
+      var d3 = (h.x - o.x) * (h.x - o.x) + (h.z - o.z) * (h.z - o.z);
+      if (d3 < bd) { bd = d3; best = { type: 'hide', o: o }; }
+    }
+    Player.near = st.hidden ? { type: 'unhide' } : best;
+  }
+};
+
+/* =====================================================================
+   徘徊者 (パトロール / 追跡 / 囮 / 足止め)
+   ===================================================================== */
+var Wand = {
+  tick: 0,
+  blockOf: function (x, z) { return Math.floor(z / S) * G.W + Math.floor(x / S); },
+  randomOpen: function () {
+    var f = G.feat, c;
+    do { c = (Math.random() * G.W * G.H) | 0; } while (G.grid[c] !== 0);
+    return c;
+  },
+  setTarget: function (w, c) { bfsGrid(G.grid, G.W, G.H, c, w.field); w.fieldRef = w.field; w.next = -1; },
+  patrolNew: function (w) { w.state = 'patrol'; Wand.setTarget(w, Wand.randomOpen()); w.linger = Math.random() * 2; },
+  respawn: function () {
+    var f = G.feat;
+    G.wands.forEach(function (w, i) {
+      var c = f.wanderers[i % f.wanderers.length], p = Game.cellPos(c);
+      // 再配置時はプレイヤーから十分離れたセルを選ぶ
+      var h = Player.head(), tries = 0;
+      while (tries++ < 40) {
+        var cc = Wand.randomOpen(), pp = Game.cellPos(cc);
+        if (Math.hypot(pp[0] - h.x, pp[1] - h.z) > 22) { p = pp; break; }
+      }
+      w.x = p[0]; w.z = p[1]; w.stun = 0; w.loseT = 0; w.waitDoor = null; w.detT = Math.random() * 0.2;
+      w.el.object3D.position.set(w.x, 0, w.z); w.mat.color.setScalar(1);
+      Wand.patrolNew(w);
+    });
+  },
+  chasing: function () { for (var i = 0; i < G.wands.length; i++) if (G.wands[i].state === 'chase') return true; return false; },
+  nearestDist: function () {
+    var h = Player.H, best = 1e9;
+    for (var i = 0; i < G.wands.length; i++) best = Math.min(best, Math.hypot(G.wands[i].x - h.x, G.wands[i].z - h.z));
+    return best;
+  },
+  update: function (dt) {
+    var st = state, h = Player.head(), i, w;
+    Wand.tick += dt;
+    // 追跡用の距離場(0.4秒ごと)
+    if (Wand.tick >= 0.4) {
+      Wand.tick = 0;
+      var pb = Wand.blockOf(h.x, h.z);
+      if (G.grid[pb] === 0) bfsGrid(G.grid, G.W, G.H, pb, G.chaseField);
+    }
+    for (i = 0; i < G.wands.length; i++) {
+      w = G.wands[i];
+      if (w.state === 'stun') {
+        w.stun -= dt;
+        if (w.stun <= 0) { w.mat.color.setScalar(1); Wand.patrolNew(w); }
+        continue;
+      }
+      // --- 捕獲 ---
+      if (!st.hidden && st.invuln <= 0 && Math.hypot(h.x - w.x, h.z - w.z) < 0.8) { Game.caughtBy(w); break; }
+      // --- 検知 (0.2秒ごと) ---
+      w.detT -= dt;
+      if (w.detT <= 0) {
+        w.detT = 0.2;
+        var dd = Math.hypot(h.x - w.x, h.z - w.z);
+        var sight = st.light ? 10 : 5, canSee = false;
+        if (!st.hidden && st.invuln <= 0) canSee = dd < 1.8 || (dd < sight && hasLOS(w.x, w.z, h.x, h.z));
+        if (canSee) { if (w.state !== 'chase') { w.state = 'chase'; w.next = -1; } w.loseT = 0; w.los = true; w.lastX = h.x; w.lastZ = h.z; }
+        else if (w.state === 'chase') {
+          w.los = false;
+          w.loseT += 0.2 + (st.hidden ? 0.6 : 0);
+          if (w.loseT > 4) { Wand.setTarget(w, Wand.blockOf(w.lastX, w.lastZ)); w.state = 'patrol'; w.linger = 0; }
+        }
+      }
+      // --- 囮 ---
+      if (st.decoy > 0 && w.state === 'patrol' && G.decoyField && G.decoyField[Wand.blockOf(w.x, w.z)] >= 0 && G.decoyField[Wand.blockOf(w.x, w.z)] <= 8) {
+        w.state = 'investigate'; w.fieldRef = G.decoyField; w.next = -1;
+      }
+      if (w.state === 'investigate' && st.decoy <= 0) Wand.patrolNew(w);
+      // --- 移動 ---
+      var speed = w.state === 'chase' ? 2.3 : 1.3;
+      if (w.waitDoor) {
+        w.doorT -= dt;
+        if (w.doorT <= 0) { Game.setDoor(w.waitDoor, true, true); w.waitDoor = null; }
+        continue;
+      }
+      if (w.linger > 0) { w.linger -= dt; continue; }
+      var tx, tz, direct = false;
+      if (w.state === 'chase' && w.los && Math.hypot(h.x - w.x, h.z - w.z) < 7) { tx = h.x; tz = h.z; direct = true; }
+      else {
+        if (w.next < 0) {
+          var cur = Wand.blockOf(w.x, w.z), f = w.state === 'chase' ? G.chaseField : w.fieldRef, bv = f[cur], best = -1;
+          for (var k = 0; k < 4; k++) {
+            var cx = (cur % G.W) + DIRS[k][0], cz = ((cur / G.W) | 0) + DIRS[k][1];
+            if (cx < 0 || cz < 0 || cx >= G.W || cz >= G.H) continue;
+            var n = cz * G.W + cx;
+            if (G.grid[n] === 0 && f[n] >= 0 && f[n] < bv) { bv = f[n]; best = n; }
+          }
+          if (best < 0) {
+            if (w.state === 'chase') { /* プレイヤーと同じブロック */ tx = h.x; tz = h.z; direct = true; }
+            else if (w.state === 'investigate') { w.linger = 1; continue; }
+            else { Wand.patrolNew(w); w.linger = 0.5 + Math.random() * 1.5; continue; }
+          } else {
+            var di = G.doorAt[best];
+            if (di >= 0 && G.doors[di].t < 0.1 && !G.doors[di].open) { w.waitDoor = G.doors[di]; w.doorT = 2.5; continue; }
+            w.next = best;
+          }
+        }
+        if (!direct) { var ctr = Game.cellPos(w.next); tx = ctr[0]; tz = ctr[1]; }
+      }
+      var ddx = tx - w.x, ddz = tz - w.z, dl = Math.hypot(ddx, ddz);
+      if (dl > 0.001) {
+        var step = Math.min(dl, speed * dt), mx2 = ddx / dl * step, mz2 = ddz / dl * step;
+        if (!blockedAt(w.x + mx2, w.z, 0.3, true, false)) w.x += mx2;
+        if (!blockedAt(w.x, w.z + mz2, 0.3, true, false)) w.z += mz2;
+        w.yaw = Math.atan2(ddx, ddz);
+        w.el.object3D.rotation.y += (((w.yaw - w.el.object3D.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * Math.min(1, dt * 8);
+      }
+      if (!direct && dl < 0.12) w.next = -1;
+      w.el.object3D.position.set(w.x, 0, w.z);
+    }
+  }
+};
+
+/* =====================================================================
+   ゲーム進行
+   ===================================================================== */
+var Game = {
+  active: function () { return state.screen === 'playing' && state.phase === 'play' && !state.paused && state.fade.mode !== 'out'; },
+  cellPos: function (c) { return [(c % G.W + 0.5) * S, (((c / G.W) | 0) + 0.5) * S]; },
+  startPos: function () { return Game.cellPos(G.maze.start); },
+  promptText: function () {
+    if (state.screen !== 'playing' || state.phase !== 'play' || state.paused) return '';
+    if (state.hidden) return '隠れています(左トリガーででる)';
+    if (Wand.chasing()) return '!追われている!  走れ!';
+    var n = Player.near;
+    if (n) {
+      if (n.type === 'door') return '左トリガー: 扉を' + (n.o.open ? 'しめる' : 'あける');
+      if (n.type === 'hide' && state.hideCool <= 0) return '左トリガー: ここに隠れる';
+    }
+    return '';
+  },
+  start: function () {
+    state.screen = reduceScreen(state.screen, 'START');
+    state.seed = (Date.now() ^ (Math.random() * 1e9)) | 0;
+    state.time = 0; state.nextRest = CFG.REST_SEC; state.magatama = 0; state.caught = 0; state.light = true;
+    state.hidden = false; state.hideLeft = 0; state.hideCool = 0; state.items = [2, 2, 2]; state.sel = 0; state.itemCd = 0;
+    state.stamina = 1; state.staminaLock = false; state.invuln = 3; state.guide = 0; state.decoy = 0; state.paused = false;
+    state.stats = newStats(); state.result = null; state.fade = { mode: 'none', t: 0, cb: null };
+    World.build(state.seed);
+    Player.placeAtStart();
+    Wand.respawn();
+    G.world.object3D.visible = true; G.decor.object3D.visible = false;
+    G.hud.visible = true; HUD.last = ''; HUD.prompt = ''; HUD.prom.mesh.visible = false; HUD.toastTp.mesh.visible = false;
+    G.goal.mat.color.setScalar(0.35); G.arrow.object3D.visible = false; G.decoyEl.object3D.visible = false;
+    state.save.plays++; writeSave();
+    if (!state.save.tutorialSeen) Game.openTutorial(false);
+    else { state.phase = 'play'; UI.hide(); HUD.toast('勾玉を3つ集めて鳥居へ!', 4); }
+  },
+  openTutorial: function (fromTitle) {
+    state.tutFromTitle = fromTitle; state.tutPage = 0; state.phase = fromTitle ? 'idle' : 'tutorial';
+    UI.refreshTutorial(); UI.show('tutorial');
+  },
+  tutorialNext: function () {
+    if (state.tutPage === 0) { state.tutPage = 1; UI.refreshTutorial(); } else Game.tutorialDone();
+  },
+  tutorialDone: function () {
+    state.save.tutorialSeen = true; writeSave();
+    if (state.tutFromTitle) { UI.show('title'); return; }
+    state.phase = 'play'; UI.hide(); HUD.toast('勾玉を3つ集めて鳥居へ!', 4);
+  },
+  pause: function (kind) {
+    if (state.screen !== 'playing' || state.phase !== 'play' || state.paused) return;
+    state.paused = true; state.pauseKind = kind || 'pause';
+    UI.refreshPause(); UI.show('pause');
+  },
+  resume: function () { state.paused = false; UI.hide(); },
+  togglePause: function () {
+    if (state.screen !== 'playing' || state.phase === 'tutorial') return;
+    if (state.paused) { if (UI.current === 'pause') Game.resume(); } else Game.pause('pause');
+  },
+  quit: function () {
+    state.screen = reduceScreen(state.screen, 'QUIT');
+    Game.showTitle();
+  },
+  toTitle: function () { state.screen = reduceScreen(state.screen, 'TITLE'); Game.showTitle(); },
+  retry: function () { state.screen = 'title'; Game.start(); },
+  showTitle: function () { Game.menuRoom(); UI.refreshTitle(); UI.show('title'); },
+  // 和室のメニュー空間へ移す(結果やタイトルを迷路の中で見せない)
+  menuRoom: function () {
+    state.phase = 'idle'; state.paused = false; state.hidden = false;
+    G.world.object3D.visible = false; G.decor.object3D.visible = true; G.hud.visible = false; G.wristEl.object3D.visible = false;
+    G.vig.visible = false; G.fadeM.visible = false; state.fade.mode = 'none';
+    var rig = G.rig.object3D; rig.position.x = 0; rig.position.z = 0; rig.rotation.y = 0;
+    Env.set('menu');
+  },
+  setHidden: function (v, forced) {
+    if (v === state.hidden) return;
+    state.hidden = v;
+    if (v) { state.hideLeft = 12; state.stats.hides++; HUD.toast('息をひそめて…(12秒まで)', 3); }
+    else { state.hideCool = 3; if (forced) HUD.toast('息が続かない!', 2.5); }
+    Game.checkAch();
+  },
+  interact: function () {
+    if (!Game.active()) return;
+    var n = Player.near; if (!n) return;
+    if (n.type === 'unhide') { Game.setHidden(false); return; }
+    if (n.type === 'hide') { if (state.hideCool <= 0) Game.setHidden(true); return; }
+    if (n.type === 'door') {
+      var d = n.o, h = Player.H;
+      if (d.open) {                                  // しめる時は誰かが通路にいないか確認
+        var blocked = Math.hypot(h.x - d.cx, h.z - d.cz) < 0.8;
+        G.wands.forEach(function (w) { if (Math.hypot(w.x - d.cx, w.z - d.cz) < 1.0) blocked = true; });
+        if (blocked) { HUD.toast('いま閉められない', 2); return; }
+      }
+      Game.setDoor(d, !d.open, false);
+      state.stats.doorOps++; Game.checkAch();
+    }
+  },
+  setDoor: function (d, open) { d.open = open; },
+  toggleLight: function () {
+    if (!Game.active()) return;
+    var h = G.rh.components.raycaster; if (h && h.intersectedEls && h.intersectedEls.length) return;   // ボタンを押すときは切り替えない
+    state.light = !state.light;
+  },
+  selectItem: function (dir) { if (Game.active()) state.sel = (state.sel + dir + 3) % 3; },
+  useItem: function () {
+    var st = state; if (!Game.active() || st.hidden) return;
+    if (st.itemCd > 0) return;
+    if (st.items[st.sel] <= 0) { HUD.toast('このアイテムはもうない', 2); return; }
+    var h = Player.head();
+    if (st.sel === 0) {                               // 護符: 近くの徘徊者を足止め
+      var n = 0;
+      G.wands.forEach(function (w) {
+        if (Math.hypot(w.x - h.x, w.z - h.z) < 7) { w.state = 'stun'; w.stun = 5; w.mat.color.setScalar(0.3); n++; }
+      });
+      G.ring.t = 0; G.ring.el.object3D.position.set(h.x, 0.05, h.z); G.ring.el.object3D.visible = true;
+      HUD.toast(n ? '護符で ' + n + ' 体を足止め!(5秒)' : 'まわりに誰もいない', 2.5);
+    } else if (st.sel === 1) {                        // 身代わり提灯: 8秒間、徘徊者を引き寄せる
+      st.decoy = 9;
+      if (!G.decoyField) G.decoyField = new Int16Array(G.W * G.H);
+      bfsGrid(G.grid, G.W, G.H, Wand.blockOf(h.x, h.z), G.decoyField);
+      G.decoyEl.object3D.position.set(h.x, 0, h.z); G.decoyEl.object3D.visible = true;
+      HUD.toast('身代わり提灯を置いた(9秒)', 2.5);
+    } else {                                          // 導きの鈴: 最寄りの勾玉(なければ鳥居)の方向を床に示す
+      st.guide = 10; HUD.toast('導きの鈴: 床の矢印の先へ(10秒)', 3);
+    }
+    st.items[st.sel]--; st.itemCd = 1; st.stats.itemsUsed++; Game.checkAch();
+  },
+  getMagatama: function (o) {
+    o.got = true; o.el.object3D.visible = false; state.magatama++; state.stats.magatama++;
+    if (!state.light) state.stats.darkMagatama++;
+    HUD.toast('勾玉を手に入れた! (' + state.magatama + '/3)', 3.5);
+    if (state.magatama >= CFG.MAGATAMA) { G.goal.mat.color.setScalar(1); setTimeout(function () { HUD.toast('鳥居が輝きはじめた。ゴールへ!', 4); }, 3600); }
+    Game.checkAch();
+  },
+  getPickup: function (o) {
+    o.got = true; o.el.object3D.visible = false;
+    var k = (Math.random() * 3) | 0, names = ['護符', '身代わり提灯', '導きの鈴'];
+    state.items[k]++; HUD.toast('ふくろを拾った: ' + names[k] + ' +1', 3);
+  },
+  caughtBy: function (w) {
+    if (state.invuln > 0 || state.fade.mode !== 'none') return;
+    state.caught++; state.stats.caught++;
+    Game.checkAch();
+    if (state.caught >= CFG.MAX_CATCH) { Game.end(false); return; }
+    HUD.toast('捕まった! あと ' + (CFG.MAX_CATCH - state.caught) + ' 回で負け', 3.5);
+    state.fade = { mode: 'out', t: 0, cb: function () {
+      Player.placeAtStart(); Wand.respawn(); state.invuln = 4; state.stamina = 1; state.staminaLock = false;
+    } };
+  },
+  checkAch: function () {
+    state.stats.seconds = state.time;
+    var ids = evaluateAchievements(state.stats, state.save.ach);
+    ids.forEach(function (id) {
+      state.save.ach[id] = true;
+      var a = ACH.filter(function (x) { return x.id === id; })[0];
+      HUD.toast('実績解除: ' + a.name, 4);
+      if (state.result) state.result.newAch.push(id);
+      else { state.pendingAch = state.pendingAch || []; state.pendingAch.push(id); }
+    });
+    if (ids.length) writeSave();
+  },
+  end: function (win) {
+    if (state.screen !== 'playing') return;
+    state.stats.win = win; state.stats.seconds = state.time;
+    state.screen = reduceScreen(state.screen, win ? 'WIN' : 'LOSE');
+    var score = calcScore({ win: win, magatama: state.magatama, caught: state.caught, seconds: state.time });
+    var newHi = score > state.save.hi;
+    if (newHi) state.save.hi = score;
+    if (win) { state.save.wins++; if (!state.save.bestTime || state.time < state.save.bestTime) state.save.bestTime = Math.floor(state.time); }
+    state.result = { win: win, score: score, newHi: newHi, magatama: state.magatama, caught: state.caught, seconds: state.time, newAch: (state.pendingAch || []).slice() };
+    state.pendingAch = [];
+    Game.checkAch();
+    writeSave();
+    Game.menuRoom();
+    UI.refreshResult(); UI.show('result');
+  }
+};
+
+/* =====================================================================
+   環境(ライト・霧)
+   ===================================================================== */
+var Env = {
+  mode: 'menu',
+  cur: { fogNear: 4, fogFar: 30, amb: 0.8, sun: 0.6 },
+  tgt: { fogNear: 4, fogFar: 30, amb: 0.8, sun: 0.6 },
+  set: function (m) { Env.mode = m; },
+  update: function (dt) {
+    var t = Env.tgt;
+    if (state.screen === 'playing' && state.phase !== 'idle') {
+      if (state.light) { t.fogNear = 2; t.fogFar = 20; t.amb = 0.75; t.sun = 0.55; }
+      else { t.fogNear = 0.5; t.fogFar = 6.5; t.amb = 0.2; t.sun = 0.12; }
+    } else { t.fogNear = 4; t.fogFar = 30; t.amb = 0.8; t.sun = 0.6; }
+    var k = Math.min(1, dt * 4), c = Env.cur;
+    c.fogNear += (t.fogNear - c.fogNear) * k; c.fogFar += (t.fogFar - c.fogFar) * k;
+    c.amb += (t.amb - c.amb) * k; c.sun += (t.sun - c.sun) * k;
+    var fog = G.sc.object3D.fog; if (fog) { fog.near = c.fogNear; fog.far = c.fogFar; }
+    G.ambL.intensity = c.amb; G.sunL.intensity = c.sun;
+  }
+};
+
+/* =====================================================================
+   オブジェクト生成(プール)
+   ===================================================================== */
+function buildPools() {
+  var i;
+  // 世界のルート
+  G.world = document.createElement('a-entity'); G.sc.appendChild(G.world); G.world.object3D.visible = false;
+  // 徘徊者(1体 = 1ドローコール)
+  var wg = mergeParts([
+    { g: Cone(0.45, 1.5, 10), c: '#e6e2f2', p: [0, 0.75, 0] },
+    { g: Cyl(0.46, 0.46, 0.1, 10), c: '#3b2b55', p: [0, 0.1, 0] },
+    { g: Sph(0.2), c: '#f4efe6', p: [0, 1.68, 0] },
+    { g: Cone(0.52, 0.26, 12), c: '#8b6b3a', p: [0, 1.98, 0] },
+    { g: Sph(0.045), c: '#ff2a2a', p: [-0.08, 1.7, 0.17] },
+    { g: Sph(0.045), c: '#ff2a2a', p: [0.08, 1.7, 0.17] },
+    { g: Sph(0.1), c: '#9fd8ff', p: [0.55, 1.2, 0] }
+  ]);
+  G.wands = [];
+  for (i = 0; i < CFG.WANDERERS; i++) {
+    var mat = new THREE.MeshBasicMaterial({ vertexColors: true });
+    var mesh = new THREE.Mesh(wg, mat);
+    var el = mkEntity(G.world, mesh);
+    G.wands.push({ el: el, mat: mat, x: 0, z: 0, state: 'patrol', field: new Int16Array(CFG.N * 2 + 1 > 0 ? (CFG.N * 2 + 1) * (CFG.N * 2 + 1) : 1), fieldRef: null, next: -1, stun: 0, linger: 0, detT: 0, los: false, loseT: 0, waitDoor: null, doorT: 0, lastX: 0, lastZ: 0, yaw: 0 });
+  }
+  // 勾玉
+  var mgG = mergeParts([
+    { g: new THREE.TorusGeometry(0.14, 0.065, 8, 18, Math.PI * 1.5), c: '#3ff0b0', r: [0, 0, 0.4] },
+    { g: Sph(0.085), c: '#7dffd2', p: [0.14, 0, 0] },
+    { g: Sph(0.05), c: '#2fc890', p: [0.0, -0.14, 0] }
+  ]);
+  G.mags = [];
+  for (i = 0; i < CFG.MAGATAMA; i++) {
+    var mm = new THREE.Mesh(mgG, new THREE.MeshBasicMaterial({ vertexColors: true }));
+    mm.scale.setScalar(1.6);
+    G.mags.push({ el: mkEntity(G.world, mm), mesh: mm, x: 0, z: 0, got: false });
+  }
+  // ふくろ
+  var pkG = mergeParts([{ g: Box(0.25, 0.25, 0.25), c: '#e0a920' }, { g: Sph(0.07), c: '#c0392b', p: [0, 0.16, 0] }]);
+  G.picks = [];
+  for (i = 0; i < CFG.PICKUPS; i++) {
+    var pm = new THREE.Mesh(pkG, new THREE.MeshBasicMaterial({ vertexColors: true }));
+    G.picks.push({ el: mkEntity(G.world, pm), mesh: pm, x: 0, z: 0, got: true });
+  }
+  // 扉
+  var dgG = mergeParts([
+    { g: Box(S - 0.06, 2.4, 0.06), c: '#efe6cf', p: [0, 1.2, 0] },
+    { g: Box(S - 0.06, 0.1, 0.1), c: '#3a2416', p: [0, 2.4, 0] },
+    { g: Box(S - 0.06, 0.1, 0.1), c: '#3a2416', p: [0, 0.05, 0] },
+    { g: Box(0.1, 2.4, 0.1), c: '#3a2416', p: [-(S - 0.06) / 2 + 0.05, 1.2, 0] },
+    { g: Box(0.1, 2.4, 0.1), c: '#3a2416', p: [(S - 0.06) / 2 - 0.05, 1.2, 0] },
+    { g: Box(0.1, 2.4, 0.1), c: '#3a2416', p: [0, 1.2, 0] },
+    { g: Box(0.08, 0.3, 0.12), c: '#c43a2a', p: [0.35, 1.1, 0] }
+  ]);
+  G.doors = [];
+  for (i = 0; i < CFG.DOORS; i++) {
+    var dm = new THREE.Mesh(dgG, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    var dEl = mkEntity(G.world, null); dEl.object3D.add(dm);
+    G.doors.push({ el: dEl, mesh: dm, active: false, open: false, t: 0, idx: 0, axis: 'x', cx: 0, cz: 0 });
+  }
+  // 隠れ場所(たんす)
+  var hgG = mergeParts([
+    { g: Box(0.9, 1.7, 0.55), c: '#5b3a22', p: [0, 0.85, 0] },
+    { g: Box(0.42, 1.5, 0.04), c: '#7a5233', p: [-0.22, 0.85, 0.28] },
+    { g: Box(0.42, 1.5, 0.04), c: '#7a5233', p: [0.22, 0.85, 0.28] },
+    { g: Sph(0.04), c: '#d9b44a', p: [-0.06, 0.9, 0.31] },
+    { g: Sph(0.04), c: '#d9b44a', p: [0.06, 0.9, 0.31] },
+    { g: Box(1.0, 0.08, 0.62), c: '#3a2416', p: [0, 1.72, 0] }
+  ]);
+  G.hides = [];
+  for (i = 0; i < CFG.HIDES; i++) {
+    var hm = new THREE.Mesh(hgG, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    G.hides.push({ el: mkEntity(G.world, hm), active: false, idx: 0, sx: 0, sz: 0, x: 0, z: 0, hx: 0.3, hz: 0.3 });
+  }
+  // 鳥居(ゴール)
+  var trG = mergeParts([
+    { g: Cyl(0.12, 0.13, 2.5, 10), c: '#d63a22', p: [-0.85, 1.25, 0] },
+    { g: Cyl(0.12, 0.13, 2.5, 10), c: '#d63a22', p: [0.85, 1.25, 0] },
+    { g: Box(2.5, 0.16, 0.3), c: '#1b1b1b', p: [0, 2.55, 0] },
+    { g: Box(2.0, 0.12, 0.2), c: '#d63a22', p: [0, 2.15, 0] }
+  ]);
+  var trMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  G.goal = { el: mkEntity(G.world, new THREE.Mesh(trG, trMat)), mat: trMat, x: 0, z: 0 };
+  // 身代わり提灯 / 導きの矢印 / 護符のリング
+  var dcG = mergeParts([{ g: Box(0.3, 0.45, 0.3), c: '#ffb04a', p: [0, 0.45, 0] }, { g: Box(0.38, 0.06, 0.38), c: '#2a1a10', p: [0, 0.7, 0] }, { g: Box(0.38, 0.06, 0.38), c: '#2a1a10', p: [0, 0.2, 0] }]);
+  G.decoyEl = mkEntity(G.world, new THREE.Mesh(dcG, new THREE.MeshBasicMaterial({ vertexColors: true }))); G.decoyEl.object3D.visible = false;
+  var arG = mergeParts([{ g: Box(0.14, 0.02, 0.6), c: '#6fe3ff', p: [0, 0.03, -0.25] }, { g: Cone(0.22, 0.4, 3), c: '#6fe3ff', p: [0, 0.03, 0.2], r: [Math.PI / 2, 0, 0] }]);
+  G.arrow = { el: mkEntity(G.world, new THREE.Mesh(arG, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false }))) }; G.arrow.object3D = G.arrow.el.object3D; G.arrow.object3D.visible = false;
+  var rgM = new THREE.MeshBasicMaterial({ color: 0xbfe8ff, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
+  var rg = new THREE.Mesh(new THREE.RingGeometry(0.92, 1, 40), rgM); rg.rotation.x = -Math.PI / 2;
+  G.ring = { el: mkEntity(G.world, rg), t: 0, mat: rgM }; G.ring.el.object3D.visible = false;
+  // タイトル用の飾り (和室の床・鳥居・石灯籠)
+  G.decor = document.createElement('a-entity'); G.sc.appendChild(G.decor);
+  var dtex = tatamiTex(); dtex.repeat.set(16 / 1.8, 16 / 1.8);
+  var df = new THREE.Mesh(new THREE.PlaneGeometry(16, 16), new THREE.MeshLambertMaterial({ map: dtex })); df.rotation.x = -Math.PI / 2;
+  mkEntity(G.decor, df);
+  var dtr = new THREE.Mesh(trG, new THREE.MeshBasicMaterial({ vertexColors: true })); dtr.position.set(0, 0, -6); dtr.scale.setScalar(1.8);
+  mkEntity(G.decor, dtr);
+  var ishi = mergeParts([
+    { g: Box(0.5, 0.2, 0.5), c: '#8a8a90', p: [0, 0.1, 0] }, { g: Cyl(0.1, 0.12, 0.8, 8), c: '#9a9aa0', p: [0, 0.6, 0] },
+    { g: Box(0.4, 0.3, 0.4), c: '#ffd27a', p: [0, 1.15, 0] }, { g: Cone(0.38, 0.25, 4), c: '#6a6a72', p: [0, 1.42, 0], r: [0, Math.PI / 4, 0] }
+  ]);
+  [[-3.2, -3.5], [3.2, -3.5]].forEach(function (p) {
+    var im = new THREE.Mesh(ishi, new THREE.MeshBasicMaterial({ vertexColors: true })); im.position.set(p[0], 0, p[1]); mkEntity(G.decor, im);
+  });
+}
+
+/* =====================================================================
+   A-Frame コンポーネント (入力 / プレイヤー / 徘徊者 / 演出)
+   ===================================================================== */
+function clampDt(d) { return Math.min(d / 1000, 0.05); }
+
+AFRAME.registerComponent('dodoria-input', {
+  init: function () {
+    var self = this, rep = { r: 0 };
+    function bind() {
+      var I = state.input;
+      G.lh.addEventListener('thumbstickmoved', function (e) { I.mx = e.detail.x; I.my = e.detail.y; });
+      G.lh.addEventListener('triggerdown', function () { Game.interact(); });
+      G.lh.addEventListener('gripdown', function () { I.dash = true; });
+      G.lh.addEventListener('gripup', function () { I.dash = false; });
+      G.lh.addEventListener('xbuttondown', function () { if (Game.active() || state.phase === 'play') Player.snap(1); });   // 左ターン
+      G.lh.addEventListener('ybuttondown', function () { if (Game.active() || state.phase === 'play') Player.snap(-1); });  // 右ターン
+      G.lh.addEventListener('menudown', function () { Game.togglePause(); });
+      G.rh.addEventListener('thumbstickmoved', function (e) {
+        var x = e.detail.x;
+        if (x > 0.7 && rep.r <= 0.7) Game.selectItem(1);
+        else if (x < -0.7 && rep.r >= -0.7) Game.selectItem(-1);
+        rep.r = x;
+      });
+      G.rh.addEventListener('triggerdown', function () { Game.toggleLight(); });
+      G.rh.addEventListener('gripdown', function () { Game.useItem(); });
+      G.rh.addEventListener('abuttondown', function () { Game.togglePause(); });
+      G.rh.addEventListener('bbuttondown', function () { Game.togglePause(); });
+      // デスクトップ確認用のキーボード代替(実機では不要)
+      window.addEventListener('keydown', function (e) {
+        I.keys[e.key] = true;
+        var k = e.key.toLowerCase();
+        if (k === 'q') Player.snap(1); else if (k === 'e') Player.snap(-1);
+        else if (k === 'l') Game.toggleLight(); else if (k === 'f') Game.interact();
+        else if (k === ' ') Game.useItem(); else if (k === 'p' || k === 'escape') Game.togglePause();
+        else if (k === 'z') Game.selectItem(-1); else if (k === 'c') Game.selectItem(1);
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') e.preventDefault();
+      });
+      window.addEventListener('keyup', function (e) { I.keys[e.key] = false; });
+      G.sc.addEventListener('exit-vr', function () { if (Game.active()) Game.pause('pause'); });
+      G.sc.addEventListener('enter-vr', function () { Player.calibT = 0.8; });
+    }
+    this.bind = bind;
+  },
+  tick: function () {}
 });
-addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+AFRAME.registerComponent('dodoria-player', { tick: function (t, d) { if (G.ready) Player.update(clampDt(d)); } });
+AFRAME.registerComponent('dodoria-wanderers', { tick: function (t, d) { if (G.ready && Game.active()) Wand.update(clampDt(d)); } });
+AFRAME.registerComponent('dodoria-fx', {
+  tick: function (time, d) {
+    if (!G.ready) return;
+    var dt = clampDt(d), st = state, i;
+    // ゲーム時計 (ポーズ・チュートリアル・暗転中は進まない)
+    if (Game.active()) {
+      st.time += dt; st.stats.seconds = st.time;
+      if (st.guide > 0) st.guide -= dt;
+      if (st.decoy > 0) { st.decoy -= dt; if (st.decoy <= 0) G.decoyEl.object3D.visible = false; }
+      if (st.time >= st.nextRest) { st.nextRest += CFG.REST_SEC; Game.checkAch(); Game.pause('rest'); }
+      G.fxAch = (G.fxAch || 0) + dt; if (G.fxAch > 5) { G.fxAch = 0; Game.checkAch(); }
+    }
+    Env.update(dt);
+    HUD.update(dt);
+    // 扉アニメーション
+    var o;
+    for (i = 0; i < G.doors.length; i++) {
+      o = G.doors[i]; if (!o.active) continue;
+      var tt = o.open ? 1 : 0;
+      if (o.t !== tt) { o.t += clamp(tt - o.t, -dt * 2, dt * 2); o.mesh.position.x = o.t * (S - 0.1); }
+    }
+    if (G.world.object3D.visible) {
+      // 勾玉・ふくろの回転(軽い演出)
+      for (i = 0; i < G.mags.length; i++) { o = G.mags[i]; if (!o.got) { o.mesh.rotation.y = time * 0.0012 + i; o.el.object3D.position.y = 1.0 + Math.sin(time * 0.002 + i) * 0.05; } }
+      for (i = 0; i < G.picks.length; i++) { o = G.picks[i]; if (!o.got) o.mesh.rotation.y = time * 0.0015; }
+      // 導きの矢印
+      var A = G.arrow.object3D;
+      if (st.guide > 0 && Game.active()) {
+        var h = Player.H, tx = G.goal.x, tz = G.goal.z, bd = 1e9;
+        for (i = 0; i < G.mags.length; i++) { o = G.mags[i]; if (o.got) continue; var dd = Math.hypot(o.x - h.x, o.z - h.z); if (dd < bd) { bd = dd; tx = o.x; tz = o.z; } }
+        var ex = tx - h.x, ez = tz - h.z, el = Math.hypot(ex, ez) || 1;
+        A.position.set(h.x + ex / el * 1.5, 0.02, h.z + ez / el * 1.5); A.rotation.y = Math.atan2(ex, ez); A.visible = true;
+      } else A.visible = false;
+      // 護符のリング
+      if (G.ring.el.object3D.visible) {
+        G.ring.t += dt / 0.7; G.ring.el.object3D.scale.setScalar(0.5 + G.ring.t * 6.5); G.ring.mat.opacity = 0.5 * (1 - G.ring.t);
+        if (G.ring.t >= 1) G.ring.el.object3D.visible = false;
+      }
+    }
+    // 暗転(つかまった時)と、隠れ中の暗さ
+    var fd = st.fade, a = 0;
+    if (fd.mode === 'out') { fd.t += dt / 0.5; a = Math.min(1, fd.t); if (fd.t >= 1) { var cb = fd.cb; fd.mode = 'in'; fd.t = 0; if (cb) cb(); } }
+    else if (fd.mode === 'in') { fd.t += dt / 0.9; a = Math.max(0, 1 - fd.t); if (fd.t >= 1) fd.mode = 'none'; }
+    if (st.hidden) a = Math.max(a, 0.6);
+    G.fadeM.material.opacity += (a - G.fadeM.material.opacity) * Math.min(1, dt * 10);
+    G.fadeM.visible = G.fadeM.material.opacity > 0.01;
+  }
+});
+
+/* =====================================================================
+   起動
+   ===================================================================== */
+function boot() {
+  G.sc = document.querySelector('a-scene'); G.rig = document.getElementById('rig'); G.head = document.getElementById('head');
+  G.lh = document.getElementById('leftHand'); G.rh = document.getElementById('rightHand');
+  G.cam = G.head.getObject3D('camera');
+  G.ambL = document.getElementById('amb').getObject3D('light'); G.sunL = document.getElementById('sun').getObject3D('light');
+  loadSave();
+  buildPools(); HUD.build(); UI.build();
+  G.sc.components['dodoria-input'].bind();
+  Game.showTitle();
+  G.ready = true;
+  UI.refreshRay();
+  window.__dodoria = { state: state, G: G, Game: Game, Player: Player, Wand: Wand, UI: UI, HUD: HUD, World: World };
+}
+(function waitScene() {
+  var sc = document.querySelector('a-scene');
+  function go() {
+    var head = document.getElementById('head');
+    if (head && head.getObject3D('camera')) boot(); else setTimeout(go, 50);
+  }
+  if (sc.hasLoaded) go(); else sc.addEventListener('loaded', go);
+})();
 </script>
-</body></html>
+</body>
+</html>
