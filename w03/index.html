@@ -1,216 +1,59 @@
 <!doctype html>
 <html lang="ja">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>SKY BUNGEE VR - WebXR Prototype</title>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>SKY BUNGEE VR</title>
 <style>
-  html,body{margin:0;height:100%;overflow:hidden;background:#071321;color:#fff;font-family:system-ui,sans-serif}
-  #hud{position:fixed;z-index:5;left:14px;top:12px;max-width:330px;padding:12px 14px;background:#071321cc;border:1px solid #ffffff35;border-radius:12px;line-height:1.5;font-size:13px}
-  #hud strong{font-size:17px;letter-spacing:.08em}
-  #start{position:fixed;z-index:6;left:50%;top:50%;transform:translate(-50%,-50%);padding:16px 22px;border:0;border-radius:12px;background:#ff8a24;color:#111;font-weight:800;font-size:17px}
-  #hint{color:#c9d7e8}
-  #reticle{position:fixed;z-index:4;left:50%;top:50%;width:6px;height:6px;border:1px solid #fff;border-radius:50%;transform:translate(-50%,-50%);pointer-events:none}
-  #stats{display:flex;gap:12px;margin-top:7px;font-variant-numeric:tabular-nums}
-  #stats span{display:block;color:#ffcf77;font-weight:700}
-  #actions{position:fixed;z-index:5;right:14px;bottom:16px;display:flex;gap:8px}
-  #actions button{border:1px solid #ffffff55;border-radius:10px;padding:12px 14px;background:#10283ddd;color:white;font-weight:700}
-  #jump{background:#ff8a24!important;color:#111!important}
-  #toast{position:fixed;z-index:4;left:50%;bottom:88px;transform:translateX(-50%);padding:9px 13px;background:#071321bb;border-radius:9px;font-size:13px;white-space:nowrap}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#87ceeb;font-family:system-ui,sans-serif;color:white}#hud{position:fixed;z-index:5;top:12px;left:12px;padding:12px 14px;background:#071629bb;border:1px solid #ffffff55;border-radius:12px;line-height:1.55;font-size:14px;pointer-events:none}#help{position:fixed;z-index:5;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,440px);padding:22px;background:#071629ed;border:1px solid #ffffff66;border-radius:18px;text-align:center;box-sizing:border-box}#help h1{margin:0 0 8px;font-size:25px;letter-spacing:2px}#help p{line-height:1.7;font-size:14px}button{border:0;border-radius:12px;padding:13px 20px;background:#ffb52e;color:#172033;font-weight:800;font-size:16px;margin:5px}#retry{position:fixed;z-index:6;bottom:18px;left:50%;transform:translateX(-50%);display:none}#hint{position:fixed;bottom:12px;left:50%;transform:translateX(-50%);background:#071629aa;padding:8px 12px;border-radius:10px;font-size:12px;white-space:nowrap}
 </style>
-</head>
-<body>
-<div id="hud"><strong>SKY BUNGEE VR <small>v2</small></strong><br><span id="status">屋上の端まで進んでジャンプ！</span>
-<div id="stats"><div>高度<span id="altitude">82 m</span></div><div>速度<span id="speed">0 km/h</span></div><div>最高落下速度<span id="topSpeed">0 km/h</span></div></div>
-<br><span id="hint">右スティック：移動／空中で左右旋回<br>トリガー：ジャンプ　B/Y：リトライ</span></div>
-<button id="start">ゲーム開始 / VRで入る</button>
-<div id="actions"><button id="jump">ジャンプ！</button><button id="reset">リトライ</button></div>
-<div id="toast">屋上の端へ進もう</div><div id="reticle"></div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head><body>
+<div id="hud">高度 <b id="alt">30.0</b> m<br>落下速度 <b id="spd">0.0</b> m/s<br>最高速度 <b id="best">0.0</b> m/s<br>ロープ <b id="ropeState">待機中</b></div>
+<div id="help"><h1>SKY BUNGEE VR</h1><p>屋上を歩いて端から飛び出すと、重力で落下します。ロープが伸びきると反動で跳ね返ります。<br><br><b>右スティック：</b>移動　<b>Aボタン：</b>ジャンプ<br>屋上の端から一歩踏み出してみよう！</p><button id="start">ゲーム開始</button><button id="vr">VRでプレイ</button></div>
+<button id="retry">もう一度ジャンプ</button><div id="hint">右スティックで移動 / Aボタンでジャンプ・リトライ</div>
 <script type="module">
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x8fc7ed);
-scene.fog = new THREE.Fog(0x8fc7ed, 100, 650);
-const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, .1, 1200);
-camera.position.set(0,1.65,0);
-const renderer = new THREE.WebGLRenderer({antialias:true});
-renderer.setPixelRatio(Math.min(devicePixelRatio,2));
-renderer.setSize(innerWidth,innerHeight);
-renderer.xr.enabled = true;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-document.body.appendChild(renderer.domElement);
-
-scene.add(new THREE.HemisphereLight(0xd9efff,0x35445c,2.0));
-const sun = new THREE.DirectionalLight(0xfff1d8,2.4);
-sun.position.set(-70,130,50); sun.castShadow=true; sun.shadow.mapSize.set(2048,2048); scene.add(sun);
-
-const mat=(color,roughness=.8,metalness=0)=>new THREE.MeshStandardMaterial({color,roughness,metalness});
-const concrete=mat(0x687581), dark=mat(0x263746), glass= new THREE.MeshStandardMaterial({color:0x3e7895,metalness:.45,roughness:.22}), yellow=mat(0xffa52e), ropeMat=new THREE.MeshStandardMaterial({color:0xffcf4a,roughness:.7});
-const world = new THREE.Group(); scene.add(world);
-
-// Ground and distant city
-const ground=new THREE.Mesh(new THREE.PlaneGeometry(1200,1200),mat(0x526b58)); ground.rotation.x=-Math.PI/2; ground.position.y=-1; ground.receiveShadow=true; world.add(ground);
-for(let i=0;i<210;i++){
-  const x=(Math.random()-.5)*520, z=(Math.random()-.5)*520;
-  if(Math.abs(x)<18&&Math.abs(z)<18) continue;
-  const h=8+Math.random()*55, w=5+Math.random()*13;
-  const b=new THREE.Mesh(new THREE.BoxGeometry(w,h,w),[mat(0x657987),mat(0x8a969b),mat(0x526a7d)][i%3]);
-  b.position.set(x,h/2-1,z); b.castShadow=true; b.receiveShadow=true; world.add(b);
-  for(let yy=3;yy<h-2;yy+=5){
-    const strip=new THREE.Mesh(new THREE.BoxGeometry(w+.03,.16,w+.03),glass);
-    strip.position.set(x,yy,z); world.add(strip);
-  }
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x87ceeb);scene.fog=new THREE.Fog(0x87ceeb,90,330);
+const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,700);camera.position.set(0,1.65,0);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);renderer.xr.enabled=true;renderer.shadowMap.enabled=true;document.body.appendChild(renderer.domElement);
+const rig=new THREE.Group();rig.add(camera);scene.add(rig);
+scene.add(new THREE.HemisphereLight(0xd9f2ff,0x526078,2));const sun=new THREE.DirectionalLight(0xffffff,2.2);sun.position.set(60,100,40);sun.castShadow=true;scene.add(sun);
+const mat=(c,r=.8)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
+const roofMat=mat(0x4b5968),edgeMat=mat(0xf2a900),glass=mat(0x4389aa,.25);
+// tower and rooftop
+const tower=new THREE.Mesh(new THREE.BoxGeometry(18,30,18),mat(0x536b80));tower.position.set(0,15,0);tower.castShadow=true;tower.receiveShadow=true;scene.add(tower);
+const roof=new THREE.Mesh(new THREE.BoxGeometry(18.5,.5,18.5),roofMat);roof.position.set(0,30,0);roof.receiveShadow=true;scene.add(roof);
+const parapet=new THREE.Mesh(new THREE.BoxGeometry(18.5,.8,.35),edgeMat);for(const [x,z,ry] of [[0,-9,0],[0,9,0],[-9,0,Math.PI/2],[9,0,Math.PI/2]]){const p=parapet.clone();p.position.set(x,30.55,z);p.rotation.y=ry;scene.add(p)}
+// roof markings
+for(let i=-7;i<=7;i+=2){const line=new THREE.Mesh(new THREE.BoxGeometry(.06,.015,14),mat(0x9ba9b5));line.position.set(i,30.26,0);scene.add(line)}
+// distant city
+for(let i=0;i<100;i++){const h=8+Math.random()*48,w=5+Math.random()*9;const b=new THREE.Mesh(new THREE.BoxGeometry(w,h,w),new THREE.MeshStandardMaterial({color:new THREE.Color().setHSL(.55+Math.random()*.08,.22,.25+Math.random()*.22)}));const a=Math.random()*Math.PI*2,d=45+Math.random()*180;b.position.set(Math.cos(a)*d,h/2,Math.sin(a)*d);scene.add(b)}
+// clouds
+for(let i=0;i<22;i++){const g=new THREE.Group();for(let j=0;j<5;j++){const c=new THREE.Mesh(new THREE.SphereGeometry(2+Math.random()*2,12,10),new THREE.MeshStandardMaterial({color:0xffffff,transparent:true,opacity:.8}));c.position.set((j-2)*2,Math.random()*1.2,Math.random()*2);g.add(c)}g.position.set((Math.random()-.5)*220,18+Math.random()*80,(Math.random()-.5)*220);scene.add(g)}
+// rope visual
+const ropeMat=new THREE.LineBasicMaterial({color:0xff3d35,linewidth:3});let ropeGeo=new THREE.BufferGeometry();const rope=new THREE.Line(ropeGeo,ropeMat);scene.add(rope);
+const anchor=new THREE.Vector3(0,30.7,0);const playerPos=new THREE.Vector3(0,30,0);const velocity=new THREE.Vector3();let started=false,falling=false,best=0,peak=0,elapsed=0,prevA=false;
+const $=id=>document.getElementById(id);function reset(){playerPos.set(0,30,0);velocity.set(0,0,0);rig.position.set(0,30,0);rig.rotation.set(0,0,0);falling=false;peak=0;elapsed=0;$('retry').style.display='none';$('ropeState').textContent='待機中'}
+function begin(){started=true;$('help').style.display='none';reset();}
+$('start').onclick=begin;$('vr').onclick=()=>{begin();if(navigator.xr)document.body.appendChild(VRButton.createButton(renderer));else alert('この端末のブラウザはWebXRに対応していません。Meta Questのブラウザで開いてください。')};$('retry').onclick=reset;
+function getPads(){const s=renderer.xr.getSession();return s?[...s.inputSources].filter(x=>x.gamepad):[]}
+function moveInput(dt){let mx=0,my=0,jump=false;for(const src of getPads()){const gp=src.gamepad;if(!gp)continue;const a=gp.axes;let x=0,y=0;if(a.length>=4){x=a[2]||0;y=a[3]||0;if(Math.abs(x)+Math.abs(y)<.12){x=a[0]||0;y=a[1]||0}}else{x=a[0]||0;y=a[1]||0}if(Math.abs(x)>.16)mx=x;if(Math.abs(y)>.16)my=y;if(gp.buttons?.[4]?.pressed||gp.buttons?.[0]?.pressed)jump=true}
+// desktop fallback: WASD/arrows and space
+if(!renderer.xr.isPresenting){if(keys.has('ArrowLeft')||keys.has('a'))mx=-1;if(keys.has('ArrowRight')||keys.has('d'))mx=1;if(keys.has('ArrowUp')||keys.has('w'))my=-1;if(keys.has('ArrowDown')||keys.has('s'))my=1;jump=keys.has(' ')}
+return {mx,my,jump}}
+const keys=new Set();addEventListener('keydown',e=>keys.add(e.key));addEventListener('keyup',e=>keys.delete(e.key));
+function update(dt){if(!started)return;const input=moveInput(dt);const forward=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);forward.y=0;forward.normalize();const right=new THREE.Vector3().crossVectors(forward,new THREE.Vector3(0,1,0)).normalize();const walking=new THREE.Vector3().addScaledVector(right,input.mx).addScaledVector(forward,-input.my);if(walking.length()>1)walking.normalize();
+if(!falling){playerPos.addScaledVector(walking,7*dt);if(input.jump){velocity.y=5;falling=true} // stepping beyond the roof automatically starts the fall
+if(Math.abs(playerPos.x)>8.8||Math.abs(playerPos.z)>8.8){falling=true;velocity.y=Math.min(velocity.y,0)}
+}else{velocity.y-=9.81*dt;playerPos.y+=velocity.y*dt;playerPos.x+=walking.x*3*dt;playerPos.z+=walking.z*3*dt;elapsed+=dt;
+// elastic bungee: slack length, spring and damping
+const delta=new THREE.Vector3().subVectors(playerPos,anchor);const dist=delta.length();const ropeLength=10; if(dist>ropeLength){const dir=delta.clone().normalize();const stretch=dist-ropeLength;const outward=velocity.dot(dir);const force=Math.max(0,stretch*15+outward*4);velocity.addScaledVector(dir,-force*dt);$('ropeState').textContent='伸長・反動'}else $('ropeState').textContent='落下中';
+if(playerPos.y<1.8){playerPos.y=1.8;velocity.y=Math.abs(velocity.y)*.45;if(Math.abs(velocity.y)<1.2){velocity.set(0,0,0);$('retry').style.display='block'}}
 }
-
-// Soft cloud puffs add depth to the skyline
-for(let i=0;i<22;i++){
- const cloud=new THREE.Group();
- const cloudMat=new THREE.MeshStandardMaterial({color:0xf3f8fc,roughness:1,transparent:true,opacity:.82});
- for(let j=0;j<4;j++){const puff=new THREE.Mesh(new THREE.SphereGeometry(5+Math.random()*3,12,10),cloudMat);puff.position.set(j*5,Math.random()*2,Math.random()*3);puff.scale.y=.45;cloud.add(puff);}
- cloud.position.set((Math.random()-.5)*500,75+Math.random()*85,-120-Math.random()*350);world.add(cloud);
+rig.position.copy(playerPos);peak=Math.max(peak,Math.max(0,-velocity.y));best=Math.max(best,peak);$('alt').textContent=Math.max(0,playerPos.y).toFixed(1);$('spd').textContent=Math.abs(velocity.y).toFixed(1);$('best').textContent=best.toFixed(1);
+const pts=[anchor.clone(),new THREE.Vector3(playerPos.x,playerPos.y+1.2,playerPos.z)];rope.geometry.dispose();rope.geometry=new THREE.BufferGeometry().setFromPoints(pts);rope.visible=falling;
 }
-
-// Main skyscraper, rooftop at 82m
-const roofY=82, tower=new THREE.Mesh(new THREE.BoxGeometry(38,roofY,38),mat(0x344957));
-tower.position.set(0,roofY/2-0.2,0); tower.castShadow=true; tower.receiveShadow=true; world.add(tower);
-for(let y=5;y<roofY-2;y+=4){
- const band=new THREE.Mesh(new THREE.BoxGeometry(38.15,.18,38.15),glass); band.position.set(0,y,0); world.add(band);
-}
-const roof=new THREE.Mesh(new THREE.BoxGeometry(40,1,40),concrete); roof.position.set(0,roofY,0); roof.receiveShadow=true; world.add(roof);
-// Roof markings, edge safety rails on sides but leave jump side open (+z)
-for(const x of [-19,19]){
- const rail=new THREE.Mesh(new THREE.BoxGeometry(.25,1.4,38),yellow); rail.position.set(x,roofY+1,0); world.add(rail);
-}
-for(const z of [-19]){
- const rail=new THREE.Mesh(new THREE.BoxGeometry(38,1.4,.25),yellow); rail.position.set(0,roofY+1,z); world.add(rail);
-}
-// Jump platform at front edge
-const platform=new THREE.Mesh(new THREE.BoxGeometry(8,.35,5),dark); platform.position.set(0,roofY+.68,19); platform.castShadow=true; world.add(platform);
-const stripe=new THREE.Mesh(new THREE.BoxGeometry(8,.04,.25),yellow); stripe.position.set(0,roofY+.88,17.2); world.add(stripe);
-const sign=new THREE.Mesh(new THREE.BoxGeometry(7,2,.25),dark); sign.position.set(0,roofY+4, -12); world.add(sign);
-const signText=makeText('SKY BUNGEE',0xffffff); signText.position.set(0,roofY+4,-11.82); world.add(signText);
-
-function makeText(text,color){
- const c=document.createElement('canvas'); c.width=1024;c.height=256;const ctx=c.getContext('2d');
- ctx.fillStyle='#172a38';ctx.fillRect(0,0,1024,256);ctx.fillStyle='#ffb13b';ctx.font='bold 112px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,512,128);
- const t=new THREE.CanvasTexture(c);const m=new THREE.MeshBasicMaterial({map:t,transparent:false});
- return new THREE.Mesh(new THREE.PlaneGeometry(7,1.75),m);
-}
-
-// Anchor and harness marker
-const anchor=new THREE.Vector3(0,roofY+1.4,20.5);
-const anchorPost=new THREE.Mesh(new THREE.CylinderGeometry(.22,.3,3,12),yellow); anchorPost.position.copy(anchor).add(new THREE.Vector3(0,1.1,0)); world.add(anchorPost);
-const anchorRing=new THREE.Mesh(new THREE.TorusGeometry(.65,.12,12,32),yellow); anchorRing.position.copy(anchor); anchorRing.rotation.x=Math.PI/2; world.add(anchorRing);
-
-// Player rig
-const rig=new THREE.Group(); rig.position.set(0,roofY+1.7,10); scene.add(rig); rig.add(camera); camera.position.set(0,0,0);
-const ropeGeo=new THREE.BufferGeometry();
-const ropePositions=new Float32Array(6); ropeGeo.setAttribute('position',new THREE.BufferAttribute(ropePositions,3));
-const rope=new THREE.Line(ropeGeo,new THREE.LineBasicMaterial({color:0xffd34e})); scene.add(rope);
-const bodyMarker=new THREE.Mesh(new THREE.SphereGeometry(.18,12,8),mat(0xff6b35)); bodyMarker.position.set(0,-.65,0); rig.add(bodyMarker);
-
-let velocity=new THREE.Vector3(), falling=false, bounced=false, started=false, elapsed=0, jumpAssist=false;
-let maxFallSpeed=0, audioCtx=null, windGain=null, windOsc=null;
-const clock=new THREE.Clock();
-const altitudeEl=document.getElementById('altitude'), speedEl=document.getElementById('speed'), topSpeedEl=document.getElementById('topSpeed');
-const toast=document.getElementById('toast');
-function showToast(message){toast.textContent=message;toast.style.display='block';}
-function startWind(){
- try{
-  if(!audioCtx){audioCtx=new (window.AudioContext||window.webkitAudioContext)();windOsc=audioCtx.createOscillator();windGain=audioCtx.createGain();const filter=audioCtx.createBiquadFilter();filter.type='lowpass';filter.frequency.value=420;windOsc.type='sawtooth';windOsc.frequency.value=75;windGain.gain.value=0;windOsc.connect(filter);filter.connect(windGain);windGain.connect(audioCtx.destination);windOsc.start();}
-  if(audioCtx.state==='suspended')audioCtx.resume();
- }catch(e){}
-}
-function setWind(amount){if(windGain&&audioCtx){windGain.gain.setTargetAtTime(Math.max(0,Math.min(.055,amount)),audioCtx.currentTime,.18);windOsc.frequency.setTargetAtTime(65+amount*900,audioCtx.currentTime,.2);}}
-function resetGame(){
- rig.position.set(0,roofY+1.7,10);rig.rotation.set(0,0,0);velocity.set(0,0,0);
- falling=false;bounced=false;elapsed=0;maxFallSpeed=0;status.textContent='右スティックで前進。黄色いラインを越えると落下！';
- altitudeEl.textContent=Math.round(roofY)+' m';speedEl.textContent='0 km/h';topSpeedEl.textContent='0 km/h';setWind(0);showToast('屋上の端へ進もう');
-}
-const status=document.getElementById('status');
-function updateRope(){
- const a=anchor, b=rig.position.clone().add(new THREE.Vector3(0,-.65,0));
- const p=ropeGeo.attributes.position;
- p.setXYZ(0,a.x,a.y,a.z);p.setXYZ(1,b.x,b.y,b.z);p.needsUpdate=true;
- ropeGeo.computeBoundingSphere();
-}
-function startGame(){
- started=true; document.getElementById('start').style.display='none';startWind();resetGame();
-}
-document.getElementById('jump').addEventListener('click',()=>{if(!started)startGame();if(!falling){rig.position.z=22.2;velocity.set(0,-1,0);falling=true;elapsed=0;status.textContent='ジャンプ！ロープが伸びています！';showToast('バンジー開始！');}});
-document.getElementById('reset').addEventListener('click',()=>{if(!started)startGame();else resetGame();});
-addEventListener('keydown',e=>{if(e.code==='Space'&&!falling&&started){rig.position.z=22.2;falling=true;velocity.set(0,-1,0);}if(e.code==='KeyR'&&started)resetGame();});
-document.getElementById('start').addEventListener('click',async()=>{
- startGame();
- if(navigator.xr){
-   try{
-    const supported=await navigator.xr.isSessionSupported('immersive-vr');
-    if(supported){const session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});await renderer.xr.setSession(session);}
-    else status.textContent='VR非対応ブラウザです。Quest Browserで開いてください。';
-   }catch(e){status.textContent='VR開始に失敗しました。Quest BrowserでHTTPS接続を確認してください。';}
- }else status.textContent='WebXR非対応です。Meta Quest Browserで開いてください。';
-});
-
-function readInput(dt){
- const session=renderer.xr.getSession();
- if(!session) return;
- for(const source of session.inputSources){
-  if(!source.gamepad) continue;
-  const gp=source.gamepad;
-  // Quest右スティックは通常 axes[2], axes[3]。機種差に備えてフォールバック。
-  if(source.handedness==='right'){
-   let x=gp.axes.length>=4?gp.axes[2]:gp.axes[0];
-   let y=gp.axes.length>=4?gp.axes[3]:gp.axes[1];
-   const dead=.16;if(Math.abs(x)<dead)x=0;if(Math.abs(y)<dead)y=0;
-   const speed=falling?9:5.5;
-   const forward=new THREE.Vector3(0,0,-1).applyQuaternion(rig.quaternion);
-   const right=new THREE.Vector3(1,0,0).applyQuaternion(rig.quaternion);
-   if(!falling){rig.position.addScaledVector(forward,-y*speed*dt);rig.position.addScaledVector(right,x*speed*dt);}
-   else {rig.rotation.y-=x*dt*1.4;}
-   // Trigger / A button gives a small jump assist while still on the roof.
-   if((gp.buttons[0]?.pressed || gp.buttons[1]?.pressed) && !falling && rig.position.z>14){rig.position.z=22.2;falling=true;velocity.set(0,-1,0);status.textContent='ジャンプ！ロープが伸びています！';}
-   if(gp.buttons[3]?.pressed || gp.buttons[4]?.pressed)resetGame();
-  }
- }
-}
-
-function animate(){
- const dt=Math.min(clock.getDelta(),.035);
- if(started){
-  readInput(dt);
-  if(!falling && rig.position.z>21.8){falling=true;velocity.set(0,0,0);status.textContent='ジャンプ！ロープが伸びています！';showToast('ロープが伸びる！');}
-  if(falling){
-   elapsed+=dt;
-   const harness=rig.position.clone().add(new THREE.Vector3(0,-.65,0));
-   const delta=harness.clone().sub(anchor), dist=delta.length();
-   const rest=12.5;
-   velocity.y-=9.81*dt;
-   if(dist>rest){
-    const dir=delta.normalize();
-    const stretch=dist-rest;
-    const radial=velocity.dot(dir);
-    const force=Math.min(stretch*17,260);
-    velocity.addScaledVector(dir,-force*dt);
-    // damping along the cord
-    velocity.addScaledVector(dir,-radial*.035);
-   }
-   rig.position.addScaledVector(velocity,dt);
-   if(rig.position.y<2){rig.position.y=2;velocity.y=Math.abs(velocity.y)*.45;}
-   const kmh=velocity.length()*3.6;maxFallSpeed=Math.max(maxFallSpeed,Math.max(0,-velocity.y)*3.6);
-   altitudeEl.textContent=Math.max(0,Math.round(rig.position.y-1.7))+' m';
-   speedEl.textContent=Math.round(kmh)+' km/h';topSpeedEl.textContent=Math.round(maxFallSpeed)+' km/h';
-   setWind(Math.min(.055,kmh/1800));
-   if(dist>rest+1.5 && velocity.y>1 && !bounced){bounced=true;status.textContent='バウンド！空中に跳ね上がっています！';showToast('ロープの反動で跳ね上がる！');}
-   if(elapsed>28){status.textContent='体験終了！リトライで再挑戦';setWind(0);}
-  }
-  updateRope();
- }
- renderer.render(scene,camera);
-}
-renderer.setAnimationLoop(animate);
-addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
-</script>
-</body>
-</html>
+let last=0;renderer.setAnimationLoop(t=>{const dt=Math.min((t-last)/1000||0,.04);last=t;update(dt);renderer.render(scene,camera)});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+</script></body></html>
