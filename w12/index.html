@@ -3,1043 +3,1629 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>剣道 二本勝負 - WebXR (Meta Quest)</title>
-<!-- A-Frame 1.8.0 (バージョン固定。@latestは使わない) -->
+<title>スピードレーサー（Meta Quest WebXR）</title>
+<!-- A-Frame 1.8.0 に固定(最新版の自動追従はしない)。404のときは https://aframe.io/releases/ で最新の安定版URLを確認して書き換える -->
 <script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
-<style>
-  html, body { margin: 0; background: #111; }
-  #intro {
-    position: fixed; left: 0; right: 0; top: 0; z-index: 10; pointer-events: none;
-    padding: 10px 16px; background: rgba(0,0,0,.75); color: #fff;
-    font: 16px/1.7 "Hiragino Sans","Noto Sans JP",sans-serif;
-  }
-  #intro b { color: #ffd54a; }
-</style>
-</head>
-<body>
-<div id="intro">
-  <b>剣道 二本勝負</b>　Meta Questのブラウザで遊ぶVRゲームです。右下のVRボタンを押してはじめてね。<br>
-  立って遊ぶときは、周りを確認して、ガーディアン(境界)を設定してね。
-</div>
-
-<a-scene id="scene"
-         renderer="antialias: false; foveationLevel: 1; highRefreshRate: true"
-         webxr="optionalFeatures: local-floor, bounded-floor"
-         background="color: #1b130d"
-         cursor="rayOrigin: mouse; fuse: false"
-         raycaster="objects: .clickable">
-
-  <!-- ライトは ambient + directional 1つ。影は使わない -->
-  <a-entity light="type: ambient; color: #ffffff; intensity: 0.8"></a-entity>
-  <a-entity light="type: directional; color: #fff4e0; intensity: 0.9" position="1.5 4 2"></a-entity>
-
-  <!-- ===== 道場(プリミティブのみ) ===== -->
-  <a-box position="0 -0.05 -2" width="10" height="0.1" depth="10" color="#b98a55"></a-box>
-  <a-plane position="0 2 -5" width="10" height="4" color="#4a3524"></a-plane>
-  <a-plane position="-5 2 -2" rotation="0 90 0" width="10" height="4" color="#3d2c1e"></a-plane>
-  <a-plane position="5 2 -2" rotation="0 -90 0" width="10" height="4" color="#3d2c1e"></a-plane>
-  <a-box position="0 3.85 -4.9" width="10" height="0.3" depth="0.2" color="#2a1b10"></a-box>
-  <a-box position="-3.2 1.9 -4.92" width="0.25" height="3.8" depth="0.2" color="#2a1b10"></a-box>
-  <a-box position="3.2 1.9 -4.92" width="0.25" height="3.8" depth="0.2" color="#2a1b10"></a-box>
-  <a-entity position="0 2.9 -4.85" jp-text="value: 礼に始まり 礼に終わる; w: 3.2; h: 0.5; size: 0.28; color: #f3e3c3; bg: #5b1b1b; border: #d8b45a"></a-entity>
-
-  <!-- ===== 床基準のリグ(カメラとコントローラー) ===== -->
-  <a-entity id="rig" position="0 0 0">
-    <a-entity id="cam" camera look-controls position="0 1.6 0"></a-entity>
-    <a-entity id="handR" laser-controls="hand: right; model: false"
-              raycaster="objects: .clickable; far: 8; lineColor: #ffe14d; lineOpacity: 0.8">
-      <a-entity id="pivR" visible="false"></a-entity>
-    </a-entity>
-    <a-entity id="handL" laser-controls="hand: left; model: false"
-              raycaster="objects: .clickable; far: 8; lineColor: #ffe14d; lineOpacity: 0.8">
-      <a-entity id="pivL" visible="false"></a-entity>
-    </a-entity>
-  </a-entity>
-
-  <!-- ===== 敵NPC(プリミティブ) ===== -->
-  <a-entity id="enemyBody" position="0 0 -1.6" visible="false">
-    <a-cone position="0 0.42 0" radius-bottom="0.27" radius-top="0.17" height="0.84" color="#1a2a4f"></a-cone>
-    <a-cylinder position="0 1.08 0" radius="0.19" height="0.48" color="#223a73"></a-cylinder>
-    <a-cylinder position="0 1.0 0" radius="0.215" height="0.34" color="#a8322a"></a-cylinder>
-    <a-box position="0 0.78 0.1" width="0.4" height="0.22" depth="0.08" color="#15151a"></a-box>
-    <a-sphere position="0 1.55 0" radius="0.155" scale="1 1.1 1.05" color="#16254a"></a-sphere>
-    <a-box position="0 1.55 0.15" width="0.22" height="0.2" depth="0.03" color="#c7ccd4"></a-box>
-    <a-box position="0 1.38 0.02" width="0.36" height="0.1" depth="0.2" color="#16254a"></a-box>
-  </a-entity>
-  <a-entity id="eShinai" visible="false"></a-entity>
-  <a-entity id="eArmL" visible="false"><a-cylinder rotation="90 0 0" position="0 0 0.5" radius="0.05" height="1" color="#223a73"></a-cylinder></a-entity>
-  <a-entity id="eArmR" visible="false"><a-cylinder rotation="90 0 0" position="0 0 0.5" radius="0.05" height="1" color="#223a73"></a-cylinder></a-entity>
-  <a-sphere id="eHandL" radius="0.065" color="#7a1f1f" visible="false"></a-sphere>
-  <a-sphere id="eHandR" radius="0.065" color="#7a1f1f" visible="false"></a-sphere>
-
-  <!-- ===== スコア・バナー(固定位置。頭に追従させない) ===== -->
-  <a-entity id="score" position="-1.5 1.9 -2.9" rotation="0 28 0" visible="false">
-    <a-entity id="scoreText" position="0 0.13 0" jp-text="value: あなた 0 － 0 相手; w: 1.7; h: 0.26; size: 0.12; color: #ffffff; bg: #0d1117cc; border: #ffd54a"></a-entity>
-    <a-entity id="timeText" position="0 -0.12 0" jp-text="value: のこり 3:00; w: 1.2; h: 0.2; size: 0.1; color: #ffffff; bg: #0d1117cc"></a-entity>
-  </a-entity>
-  <a-entity id="banner" position="0 2.4 -3.1" visible="false" jp-text="value: ; w: 3.0; h: 0.55; size: 0.3; color: #ffffff"></a-entity>
-  <a-entity id="hint" position="0 1.98 -3.1" visible="false" jp-text="value: ; w: 2.6; h: 0.26; size: 0.14; color: #ffd54a"></a-entity>
-
-  <!-- ===== いつでも使えるボタン(終了/ポーズ) ===== -->
-  <a-entity id="hud" position="-0.75 1.0 -0.9" rotation="0 40 0">
-    <a-entity id="btnPause" ui-btn="act: pause" position="0 0.1 0" visible="false"
-              jp-text="value: ポーズ; w: 0.4; h: 0.15; size: 0.07; color: #ffffff; bg: #1f4e9c; border: #ffffff"></a-entity>
-    <a-entity id="btnExit" ui-btn="act: exit" position="0 -0.1 0"
-              jp-text="value: 終了; w: 0.4; h: 0.15; size: 0.07; color: #ffffff; bg: #8b1e1e; border: #ffffff"></a-entity>
-  </a-entity>
-
-  <!-- ===== タイトル ===== -->
-  <a-entity id="pTitle" position="0 0 -2.1" visible="false">
-    <a-plane class="pbg" position="0 1.3 -0.03" width="2.5" height="2.05" material="color: #0d1117; opacity: 0.86; transparent: true; depthWrite: false"></a-plane>
-    <a-entity position="0 2.06 0" jp-text="value: 剣道 二本勝負; w: 2.2; h: 0.34; size: 0.22; color: #ffd54a"></a-entity>
-    <a-entity position="0 1.84 0" jp-text="value: 竹刀をふって 面・胴・小手を打とう; w: 2.3; h: 0.14; size: 0.075; color: #ffffff"></a-entity>
-    <a-entity position="0 1.62 0" jp-text="value: 立って遊ぶときは 周りを確認して、\nガーディアン(境界)を設定してね; w: 2.3; h: 0.24; size: 0.066; color: #ffb74d"></a-entity>
-    <a-entity id="bDiff0" ui-btn="act: diff0" position="-0.72 1.36 0" jp-text="value: やさしい; w: 0.66; h: 0.2; size: 0.09; bg: #2e7d32; border: #ffffff"></a-entity>
-    <a-entity id="bDiff1" ui-btn="act: diff1" position="0 1.36 0" jp-text="value: ふつう; w: 0.66; h: 0.2; size: 0.09; bg: #1565c0; border: #ffffff"></a-entity>
-    <a-entity id="bDiff2" ui-btn="act: diff2" position="0.72 1.36 0" jp-text="value: むずかしい; w: 0.66; h: 0.2; size: 0.09; bg: #b71c1c; border: #ffffff"></a-entity>
-    <a-entity id="bStart" ui-btn="act: start" position="0 1.08 0" jp-text="value: スタート; w: 1.0; h: 0.27; size: 0.14; bg: #c0392b; border: #ffffff"></a-entity>
-    <a-entity id="bHelp" ui-btn="act: help" position="-0.72 0.84 0" jp-text="value: あそびかた; w: 0.6; h: 0.17; size: 0.075; bg: #37474f; border: #ffffff"></a-entity>
-    <a-entity id="bHand" ui-btn="act: hand" position="-0.05 0.84 0" jp-text="value: 竹刀: 右手; w: 0.6; h: 0.17; size: 0.075; bg: #37474f; border: #ffffff"></a-entity>
-    <a-entity id="tBest" position="0.72 0.84 0" jp-text="value: ベスト 0; w: 0.7; h: 0.17; size: 0.075; color: #ffd54a"></a-entity>
-    <a-entity position="-0.78 0.62 0" jp-text="value: 高さ; w: 0.4; h: 0.16; size: 0.08; color: #ffffff"></a-entity>
-    <a-entity id="bHDn" ui-btn="act: hdn" position="-0.4 0.62 0" jp-text="value: －; w: 0.24; h: 0.17; size: 0.11; bg: #37474f; border: #ffffff"></a-entity>
-    <a-entity id="tH" position="-0.05 0.62 0" jp-text="value: +0.00m; w: 0.5; h: 0.16; size: 0.085; color: #ffffff"></a-entity>
-    <a-entity id="bHUp" ui-btn="act: hup" position="0.3 0.62 0" jp-text="value: ＋; w: 0.24; h: 0.17; size: 0.11; bg: #37474f; border: #ffffff"></a-entity>
-    <a-entity position="0.72 0.62 0" jp-text="value: スティック上下でも; w: 0.8; h: 0.12; size: 0.05; color: #b0bec5"></a-entity>
-    <a-entity position="-0.78 0.42 0" jp-text="value: 角度; w: 0.4; h: 0.16; size: 0.08; color: #ffffff"></a-entity>
-    <a-entity id="bTDn" ui-btn="act: tdn" position="-0.4 0.42 0" jp-text="value: －; w: 0.24; h: 0.17; size: 0.11; bg: #37474f; border: #ffffff"></a-entity>
-    <a-entity id="tT" position="-0.05 0.42 0" jp-text="value: 35°; w: 0.5; h: 0.16; size: 0.085; color: #ffffff"></a-entity>
-    <a-entity id="bTUp" ui-btn="act: tup" position="0.3 0.42 0" jp-text="value: ＋; w: 0.24; h: 0.17; size: 0.11; bg: #37474f; border: #ffffff"></a-entity>
-    <a-entity position="0.72 0.42 0" jp-text="value: 竹刀の向きの調整; w: 0.8; h: 0.12; size: 0.05; color: #b0bec5"></a-entity>
-  </a-entity>
-
-  <!-- ===== チュートリアル ===== -->
-  <a-entity id="pTutorial" position="0 0 -2.1" visible="false">
-    <a-plane class="pbg" position="0 1.35 -0.03" width="2.5" height="1.95" material="color: #0d1117; opacity: 0.9; transparent: true; depthWrite: false"></a-plane>
-    <a-entity position="0 2.1 0" jp-text="value: あそびかた; w: 1.6; h: 0.28; size: 0.18; color: #ffd54a"></a-entity>
-    <a-entity position="0 1.5 0" jp-text="value: ① 竹刀(コントローラー)を大きく ふり下ろして\n　 相手の 面・胴・小手 を打とう。\n② 打ったあとは 相手のほうを見よう(残心)。\n　 見ないと ポイントにならないよ。\n③ 相手の竹刀の先が光ったら攻撃のサイン。\n　 竹刀で受けるか 体をひいてよけよう。\n④ 先に2本とったら勝ち。ボタンはトリガーで押す。\n　 B・Yボタンでポーズ。; w: 2.3; h: 1.1; size: 0.075; color: #ffffff; align: left"></a-entity>
-    <a-entity id="bTutOk" ui-btn="act: tutok" position="0 0.78 0" jp-text="value: わかった!; w: 0.9; h: 0.26; size: 0.13; bg: #c0392b; border: #ffffff"></a-entity>
-  </a-entity>
-
-  <!-- ===== ポーズ ===== -->
-  <a-entity id="pPause" position="0 0 -2.1" visible="false">
-    <a-plane class="pbg" position="0 1.4 -0.03" width="1.9" height="1.75" material="color: #0d1117; opacity: 0.9; transparent: true; depthWrite: false"></a-plane>
-    <a-entity position="0 2.1 0" jp-text="value: ポーズ中; w: 1.4; h: 0.26; size: 0.17; color: #ffd54a"></a-entity>
-    <a-entity ui-btn="act: resume" position="0 1.76 0" jp-text="value: つづける; w: 1.0; h: 0.24; size: 0.12; bg: #c0392b; border: #ffffff"></a-entity>
-    <a-entity ui-btn="act: retry" position="0 1.48 0" jp-text="value: やりなおし; w: 1.0; h: 0.24; size: 0.11; bg: #1565c0; border: #ffffff"></a-entity>
-    <a-entity ui-btn="act: title" position="0 1.2 0" jp-text="value: タイトルへ; w: 1.0; h: 0.24; size: 0.11; bg: #37474f; border: #ffffff"></a-entity>
-    <a-entity position="-0.6 0.88 0" jp-text="value: 高さ; w: 0.4; h: 0.16; size: 0.08; color: #ffffff"></a-entity>
-    <a-entity ui-btn="act: hdn" position="-0.25 0.88 0" jp-text="value: －; w: 0.24; h: 0.17; size: 0.11; bg: #37474f; border: #ffffff"></a-entity>
-    <a-entity id="tH2" position="0.12 0.88 0" jp-text="value: +0.00m; w: 0.5; h: 0.16; size: 0.085; color: #ffffff"></a-entity>
-    <a-entity ui-btn="act: hup" position="0.48 0.88 0" jp-text="value: ＋; w: 0.24; h: 0.17; size: 0.11; bg: #37474f; border: #ffffff"></a-entity>
-  </a-entity>
-
-  <!-- ===== リザルト ===== -->
-  <a-entity id="pResult" position="0 0 -2.1" visible="false">
-    <a-plane class="pbg" position="0 1.45 -0.03" width="2.2" height="1.95" material="color: #0d1117; opacity: 0.9; transparent: true; depthWrite: false"></a-plane>
-    <a-entity id="rTitle" position="0 2.1 0" jp-text="value: 勝ち!; w: 1.8; h: 0.36; size: 0.26; color: #ffd54a"></a-entity>
-    <a-entity id="rPts" position="0 1.8 0" jp-text="value: あなた 2 － 1 相手; w: 1.9; h: 0.2; size: 0.11; color: #ffffff"></a-entity>
-    <a-entity id="rScore" position="0 1.58 0" jp-text="value: スコア 0; w: 1.9; h: 0.2; size: 0.11; color: #ffffff"></a-entity>
-    <a-entity id="rBest" position="0 1.38 0" jp-text="value: ベスト 0; w: 1.9; h: 0.16; size: 0.085; color: #ffd54a"></a-entity>
-    <a-entity ui-btn="act: retry" position="0 1.04 0" jp-text="value: もういちど; w: 1.1; h: 0.27; size: 0.13; bg: #c0392b; border: #ffffff"></a-entity>
-    <a-entity ui-btn="act: title" position="0 0.74 0" jp-text="value: タイトルへ; w: 0.9; h: 0.22; size: 0.1; bg: #37474f; border: #ffffff"></a-entity>
-  </a-entity>
-
-  <a-entity id="game" shinai-tracker enemy-ai match-director ui-controller></a-entity>
-</a-scene>
-
-<!-- ============ 純関数(スコア計算・状態遷移・残心判定)。node でテストできる ============ -->
-<script>
-// ==== PURE-START ====
-var Kendo = (function () {
+<script id="logic">
+const RacerLogic = (function () {
   'use strict';
-  var DIFFS = [
-    { key: 'easy',   name: 'やさしい',   mult: 1.0, windT: 1.05, strikeT: 0.60, atkMin: 3.2, atkMax: 4.8, block: 0.00, tol: 0.22 },
-    { key: 'normal', name: 'ふつう',     mult: 1.5, windT: 0.80, strikeT: 0.42, atkMin: 2.3, atkMax: 3.6, block: 0.08, tol: 0.18 },
-    { key: 'hard',   name: 'むずかしい', mult: 2.0, windT: 0.58, strikeT: 0.32, atkMin: 1.5, atkMax: 2.6, block: 0.18, tol: 0.15 }
-  ];
-  var ZONE_JP = { men: '面', 'do': '胴', kote: '小手' };
-  var CFG = {
-    winPoints: 2,          // 2ポイント先取
-    matchSec: 180,         // 制限時間(3分)
-    minSpeed: 2.2,         // 有効打の最低速度(m/s)
-    downSpeed: 1.4,        // 面・小手: 下向き成分(m/s)
-    sideSpeed: 1.6,        // 胴: 横向き成分(m/s)
-    zanshinWindow: 1.8,    // 残心の猶予(秒)
-    zanshinNeed: 0.4,      // 相手を見続ける時間(秒)
-    gazeDeg: 32,           // 「相手のほうを見ている」とみなす角度
-    zoneR: { men: 0.21, 'do': 0.26, kote: 0.15 },      // 敵の当たり半径(m)
-    standoff: { men: 0.45, 'do': 0.5, kote: 0.32 }     // 敵の攻撃がプレイヤーの手前で止まる距離(m)
+  const TAU = Math.PI * 2;
+  const LAPS = 3;
+  const clamp = (v, a, b) => (v < a ? a : (v > b ? b : v));
+  const lerp = (a, b, t) => a + (b - a) * t;
+
+  function angDiff(a, b) { // a-b を [-PI, PI) に
+    let d = (a - b + Math.PI) % TAU;
+    if (d < 0) d += TAU;
+    return d - Math.PI;
+  }
+  function wrapS(s, L) { s %= L; return s < 0 ? s + L : s; }
+  function wrapDiff(d, L) { d %= L; if (d > L / 2) d -= L; else if (d < -L / 2) d += L; return d; }
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // ---- 難易度設定 -------------------------------------------------
+  const DIFFICULTIES = {
+    easy:   { key: 'easy',   label: 'やさしい', lapLength: 1100, width: 18, minRadius: 55, amp: [0.10, 0.06, 0.03],
+              playerMax: 26, grip: 22, accel: 9,  aiMin: 0.78, aiMax: 0.90, aiCorner: 0.82 },
+    normal: { key: 'normal', label: 'ふつう',   lapLength: 1500, width: 14, minRadius: 42, amp: [0.16, 0.10, 0.05],
+              playerMax: 32, grip: 19, accel: 10, aiMin: 0.88, aiMax: 0.98, aiCorner: 0.90 },
+    hard:   { key: 'hard',   label: 'むずかしい', lapLength: 1800, width: 11, minRadius: 32, amp: [0.22, 0.14, 0.08],
+              playerMax: 38, grip: 17, accel: 11, aiMin: 0.92, aiMax: 1.00, aiCorner: 0.96 }
   };
-  CFG.gazeCos = Math.cos(CFG.gazeDeg * Math.PI / 180);
+  const AI_NAMES = ['はやて', 'ひなた', 'りゅう', 'さくら', 'かいと', 'みお', 'そうた'];
+  const AI_COLORS = ['#e53935', '#1e88e5', '#fdd835', '#43a047', '#8e24aa', '#fb8c00', '#00acc1'];
 
-  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function playerParams(diffKey, comfort) {
+    const D = DIFFICULTIES[diffKey] || DIFFICULTIES.normal;
+    return {
+      maxSpeed: D.playerMax, grip: D.grip, accel: D.accel, brake: 22, coast: 2.0,
+      yawCap: comfort ? 0.95 : 1.25, driftCap: comfort ? 1.35 : 1.9,
+      yawAccel: comfort ? 4.5 : 7, offroad: false
+    };
+  }
 
-  // 線分ab上でpに最も近い点。out.t(0..1), out.d(距離)を返す(毎フレーム呼ぶので新規生成しない)
-  function closestOnSegment(ax, ay, az, bx, by, bz, px, py, pz, out) {
-    var abx = bx - ax, aby = by - ay, abz = bz - az;
-    var len2 = abx * abx + aby * aby + abz * abz;
-    var t = len2 > 1e-9 ? ((px - ax) * abx + (py - ay) * aby + (pz - az) * abz) / len2 : 0;
-    t = clamp(t, 0, 1);
-    var dx = px - (ax + abx * t), dy = py - (ay + aby * t), dz = pz - (az + abz * t);
-    out.t = t; out.d = Math.sqrt(dx * dx + dy * dy + dz * dz);
+  // ---- コース生成 ---------------------------------------------------
+  function deriveTrack(px, pz, ds) {
+    const N = px.length;
+    const tx = new Float32Array(N), tz = new Float32Array(N), nx = new Float32Array(N), nz = new Float32Array(N);
+    const h = new Float32Array(N), raw = new Float32Array(N), curv = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const ip = (i + 1) % N, im = (i + N - 1) % N;
+      const dx = px[ip] - px[im], dz = pz[ip] - pz[im];
+      const l = Math.hypot(dx, dz) || 1;
+      tx[i] = dx / l; tz[i] = dz / l; nx[i] = -tz[i]; nz[i] = tx[i];
+      h[i] = Math.atan2(tz[i], tx[i]);
+    }
+    for (let i = 0; i < N; i++) {
+      const ip = (i + 1) % N, im = (i + N - 1) % N;
+      raw[i] = Math.abs(angDiff(h[ip], h[im])) / (2 * ds);
+    }
+    for (let i = 0; i < N; i++) {
+      let s = 0;
+      for (let k = -2; k <= 2; k++) s += raw[(i + k + N) % N];
+      curv[i] = s / 5;
+    }
+    return { tx, tz, nx, nz, curv };
+  }
+
+  function buildTrack(X, Z, D, seed, diffKey) {
+    const M = X.length;
+    const cum = new Float64Array(M + 1);
+    for (let i = 0; i < M; i++) {
+      const j = (i + 1) % M;
+      cum[i + 1] = cum[i] + Math.hypot(X[j] - X[i], Z[j] - Z[i]);
+    }
+    const k = D.lapLength / cum[M];
+    const N = Math.round(D.lapLength / 5);
+    const ds = D.lapLength / N;
+    let px = new Float32Array(N), pz = new Float32Array(N);
+    let j = 0;
+    for (let i = 0; i < N; i++) {
+      const target = (i * ds) / k;
+      while (j < M - 1 && cum[j + 1] < target) j++;
+      const seg = cum[j + 1] - cum[j] || 1;
+      const f = (target - cum[j]) / seg;
+      const j2 = (j + 1) % M;
+      px[i] = lerp(X[j], X[j2], f) * k;
+      pz[i] = lerp(Z[j], Z[j2], f) * k;
+    }
+    // スタート位置: 手前40m〜先20mが一番まっすぐな所
+    let d0 = deriveTrack(px, pz, ds);
+    let bestI = 0, bestScore = 1e9;
+    const back = Math.round(45 / ds), fwd = Math.round(20 / ds);
+    for (let i = 0; i < N; i++) {
+      let m = 0;
+      for (let q = -back; q <= fwd; q++) m = Math.max(m, d0.curv[(i + q + N) % N]);
+      if (m < bestScore) { bestScore = m; bestI = i; }
+    }
+    const rx = new Float32Array(N), rz = new Float32Array(N);
+    for (let i = 0; i < N; i++) { rx[i] = px[(i + bestI) % N]; rz[i] = pz[(i + bestI) % N]; }
+    px = rx; pz = rz;
+    const d = deriveTrack(px, pz, ds);
+    let maxK = 0;
+    for (let i = 0; i < N; i++) maxK = Math.max(maxK, d.curv[i]);
+    const minRadius = 1 / Math.max(maxK, 1e-6);
+    // AI用の速度制限(曲率とブレーキ距離)
+    const vLimit = new Float32Array(N);
+    for (let i = 0; i < N; i++) vLimit[i] = Math.min(80, Math.sqrt(D.grip / Math.max(d.curv[i], 1e-4)));
+    for (let it = 0; it < 2; it++) {
+      for (let i = N - 1; i >= 0; i--) {
+        const nxt = (i + 1) % N;
+        vLimit[i] = Math.min(vLimit[i], Math.sqrt(vLimit[nxt] * vLimit[nxt] + 2 * 11 * ds));
+      }
+    }
+    let extent = 0;
+    for (let i = 0; i < N; i++) extent = Math.max(extent, Math.hypot(px[i], pz[i]));
+    return {
+      seed, diffKey, N, ds, L: D.lapLength, width: D.width, x: px, z: pz,
+      tx: d.tx, tz: d.tz, nx: d.nx, nz: d.nz, curv: d.curv, vLimit, minRadius, extent
+    };
+  }
+
+  function generateTrack(seed, diffKey) {
+    const D = DIFFICULTIES[diffKey] || DIFFICULTIES.normal;
+    const rand = mulberry32(seed >>> 0);
+    const ph = [rand() * TAU, rand() * TAU, rand() * TAU];
+    const stretch = 0.8 + rand() * 0.4;
+    const mirror = rand() < 0.5 ? -1 : 1;
+    let track = null;
+    for (let attempt = 0; attempt < 70; attempt++) {
+      const sc = Math.max(0.1, 1 - attempt * 0.013);
+      const M = 1440;
+      const X = new Float64Array(M), Z = new Float64Array(M);
+      for (let i = 0; i < M; i++) {
+        const a = (i / M) * TAU;
+        let r = 1;
+        for (let q = 0; q < 3; q++) r += D.amp[q] * sc * Math.cos((q + 2) * a + ph[q]);
+        X[i] = r * Math.cos(a) * stretch;
+        Z[i] = (r * Math.sin(a) / stretch) * mirror;
+      }
+      track = buildTrack(X, Z, D, seed, diffKey);
+      if (track.minRadius >= D.minRadius) break;
+    }
+    return track;
+  }
+
+  function sampleTrack(T, s, out) {
+    const N = T.N;
+    s = wrapS(s, T.L);
+    const f = s / T.ds;
+    let i = Math.floor(f); if (i >= N) i = N - 1;
+    const t = f - i, j = i + 1 === N ? 0 : i + 1;
+    out.x = T.x[i] + (T.x[j] - T.x[i]) * t;
+    out.z = T.z[i] + (T.z[j] - T.z[i]) * t;
+    let tx = T.tx[i] + (T.tx[j] - T.tx[i]) * t, tz = T.tz[i] + (T.tz[j] - T.tz[i]) * t;
+    const l = Math.hypot(tx, tz) || 1; tx /= l; tz /= l;
+    out.tx = tx; out.tz = tz; out.nx = -tz; out.nz = tx;
+    out.vl = T.vLimit[i] + (T.vLimit[j] - T.vLimit[i]) * t;
+    out.k = T.curv[i] + (T.curv[j] - T.curv[i]) * t;
+    return out;
+  }
+  function sampleVLimit(T, s) {
+    s = wrapS(s, T.L);
+    const f = s / T.ds; let i = Math.floor(f); if (i >= T.N) i = T.N - 1;
+    const j = i + 1 === T.N ? 0 : i + 1, t = f - i;
+    return T.vLimit[i] + (T.vLimit[j] - T.vLimit[i]) * t;
+  }
+  function thFromTangent(tx, tz) { return Math.atan2(-tx, -tz); }
+
+  // 現在地の最寄り点(hintの前後win個だけ探す)。d: 右が正の横ずれ
+  function locate(T, px, pz, hint, win, out) {
+    const N = T.N;
+    let best = hint, bd = 1e30;
+    for (let k = -win; k <= win; k++) {
+      const idx = (((hint + k) % N) + N) % N;
+      const dx = px - T.x[idx], dz = pz - T.z[idx];
+      const d2 = dx * dx + dz * dz;
+      if (d2 < bd) { bd = d2; best = idx; }
+    }
+    const dx = px - T.x[best], dz = pz - T.z[best];
+    const along = dx * T.tx[best] + dz * T.tz[best];
+    out.idx = best;
+    out.d = dx * T.nx[best] + dz * T.nz[best];
+    out.along = along;
+    out.s = wrapS(best * T.ds + clamp(along, -T.ds, T.ds), T.L);
     return out;
   }
 
-  // 有効打か(速さと向き)。面・小手=振り下ろし、胴=横なぎ
-  function strikeValid(zone, vx, vy, vz) {
-    var sp = Math.sqrt(vx * vx + vy * vy + vz * vz);
-    if (sp < CFG.minSpeed) return false;
-    if (zone === 'do') return Math.abs(vx) >= CFG.sideSpeed && Math.abs(vx) >= Math.abs(vy) * 0.6;
-    return -vy >= CFG.downSpeed && -vy >= sp * 0.4;
+  // ---- 車の挙動 ------------------------------------------------------
+  function newCar(x, z, th) {
+    return { x, z, th, phi: th, v: 0, yaw: 0, steerEff: 0, slip: 0, drifting: false };
+  }
+  // inp: {accel, brake, drift, steer(-1..1,右が正), stick(-1..1)}
+  function stepCar(c, inp, dt, P) {
+    const off = !!P.offroad;
+    const vmax = P.maxSpeed * (off ? 0.5 : 1);
+    if (inp.accel && !inp.brake) {
+      if (c.v < vmax) c.v = Math.min(vmax, c.v + P.accel * (1 - 0.7 * c.v / P.maxSpeed) * dt);
+      else c.v = Math.max(vmax, c.v - 12 * dt);
+    } else {
+      const dec = inp.brake ? P.brake : (P.coast + 0.0012 * c.v * c.v);
+      c.v = Math.max(0, c.v - dec * dt);
+    }
+    const sIn = clamp(inp.steer || 0, -1, 1);
+    let dirIn = sIn, drifting = false;
+    if (inp.drift && c.v > 8) {
+      const st = inp.stick || 0;
+      const sx = Math.abs(st) > 0.3 ? st : (Math.abs(sIn) > 0.3 ? sIn : 0);
+      if (sx !== 0) { drifting = true; dirIn = Math.sign(sx) * Math.max(0.8, Math.abs(sx)); }
+    }
+    c.steerEff += (dirIn - c.steerEff) * Math.min(1, (drifting ? 14 : 10) * dt);
+    const vv = Math.max(c.v, 5);
+    let cap = drifting ? Math.min(P.driftCap, P.grip * 1.7 / vv) : Math.min(P.yawCap, P.grip / vv);
+    if (off) cap *= 0.8;
+    const spd = clamp(c.v / 4, 0.15, 1);
+    const targetYaw = -c.steerEff * cap * spd; // 右(正)で th が減る
+    const A = P.yawAccel * (drifting ? 1.4 : 1);
+    c.yaw += clamp(targetYaw - c.yaw, -A * dt, A * dt);
+    c.th += c.yaw * dt;
+    const gripRate = drifting ? 1.8 : (off ? 4.5 : 9);
+    c.phi += angDiff(c.th, c.phi) * Math.min(1, gripRate * dt);
+    c.slip = Math.abs(angDiff(c.th, c.phi));
+    if (drifting) c.v *= (1 - 0.08 * dt);
+    c.v *= (1 - Math.min(0.5, c.slip * 0.3) * dt);
+    c.x += -Math.sin(c.phi) * c.v * dt;
+    c.z += -Math.cos(c.phi) * c.v * dt;
+    c.drifting = drifting;
+    return c;
   }
 
-  function pickTarget(r) { return r < 0.4 ? 'men' : (r < 0.7 ? 'do' : 'kote'); }
-
-  // 勝敗判定。時間切れは得点の多いほうが勝ち
-  function matchOver(me, en, timeLeft) {
-    if (me >= CFG.winPoints) return { over: true, result: 'win' };
-    if (en >= CFG.winPoints) return { over: true, result: 'lose' };
-    if (timeLeft <= 0) return { over: true, result: me > en ? 'win' : (me < en ? 'lose' : 'draw') };
-    return { over: false, result: null };
+  // コースから離れすぎたら戻す
+  function applyBoundary(T, c, loc, maxOff) {
+    const ad = Math.abs(loc.d);
+    if (ad <= maxOff) return false;
+    const push = (ad - maxOff) * (loc.d > 0 ? -1 : 1);
+    c.x += T.nx[loc.idx] * push;
+    c.z += T.nz[loc.idx] * push;
+    c.v *= 0.9;
+    return true;
   }
 
-  // スコア(ハイスコア用)
-  function calcScore(o) {
-    var d = DIFFS[o.diff] || DIFFS[1];
-    var raw = o.me * 300 + (o.parries || 0) * 40 - o.en * 100;
-    if (o.result === 'win') raw += 500 + Math.floor(Math.max(0, o.timeLeft)) * 3;
-    return Math.max(0, Math.round(raw * d.mult));
+  // ---- ハンドル(両手のコントローラー位置から) ---------------------------
+  function wheelAngle(lx, ly, lz, rx, ry, rz) { // 運転席ローカル(右が+x)
+    return Math.atan2(ry - ly, rx - lx);
+  }
+  // 戻り値: -1(左いっぱい)〜+1(右いっぱい)
+  function steerFromAngle(a, maxDeg, deadDeg) {
+    maxDeg = maxDeg || 65; deadDeg = deadDeg == null ? 4 : deadDeg;
+    const deg = -a * 180 / Math.PI; // 右手が下がる=右折=正
+    const m = Math.abs(deg);
+    if (m < deadDeg) return 0;
+    const x = clamp((m - deadDeg) / (maxDeg - deadDeg), 0, 1);
+    return Math.sign(deg) * Math.pow(x, 1.25);
   }
 
-  // 残心: 打った後、猶予時間内に相手を一定時間みつづけたら成功
-  function zanshinStep(z, dt, looking) {
-    z.t += dt;
-    if (looking) z.look += dt; else z.look = 0;
-    if (z.look >= CFG.zanshinNeed) return 'success';
-    if (z.t >= CFG.zanshinWindow) return 'fail';
-    return 'pending';
+  // ---- AI ---------------------------------------------------------------
+  function gridSlot(k, width) { // k=0..7
+    const row = k >> 1, col = k & 1;
+    return { prog: -(8 + 9 * row), d: (col ? 1 : -1) * width * 0.2 };
+  }
+  function makeAI(i, slot, D, rand, width) {
+    const g = gridSlot(slot, width);
+    const hw = width / 2 - 2.2;
+    return {
+      id: i, name: AI_NAMES[i % AI_NAMES.length], color: AI_COLORS[i % AI_COLORS.length],
+      prog: g.prog, d: g.d, v: 0, laneTarget: g.d, changeCooldown: 0, wanderT: 2 + rand() * 6,
+      maxV: D.playerMax * (D.aiMin + rand() * (D.aiMax - D.aiMin)),
+      cornerK: D.aiCorner * (0.97 + rand() * 0.03), speedScale: 1,
+      startDelay: rand() * 0.45, started: false, finishT: -1, rand, hw, x: 0, z: 0, th: 0
+    };
+  }
+  function aiThink(i, cars, T, dt) {
+    const me = cars[i], L = T.L;
+    me.speedScale = 1;
+    let blocked = false;
+    for (let j = 0; j < cars.length; j++) {
+      if (j === i) continue;
+      const o = cars[j];
+      const ahead = wrapDiff(o.prog - me.prog, L);
+      if (ahead > 0 && ahead < 16 && Math.abs(o.d - me.d) < 2.6) {
+        blocked = true;
+        if (ahead < 8) me.speedScale = Math.min(me.speedScale, 0.88 + ahead * 0.012);
+        if (me.changeCooldown <= 0) {
+          const L1 = clamp(me.d - 3.4, -me.hw, me.hw), R1 = clamp(me.d + 3.4, -me.hw, me.hw);
+          const free = (cand) => { for (let q = 0; q < cars.length; q++) { if (q === i) continue; const p = cars[q]; if (Math.abs(wrapDiff(p.prog - me.prog, L)) < 12 && Math.abs(p.d - cand) < 2.6) return false; } return true; };
+          let pick = me.d;
+          const lf = free(L1) && L1 !== me.d, rf = free(R1) && R1 !== me.d;
+          if (lf && rf) pick = Math.abs(L1) < Math.abs(R1) ? L1 : R1;
+          else if (lf) pick = L1; else if (rf) pick = R1;
+          me.laneTarget = pick; me.changeCooldown = 2.2;
+        }
+      }
+    }
+    me.changeCooldown -= dt;
+    me.wanderT -= dt;
+    if (me.wanderT <= 0) {
+      me.wanderT = 6 + me.rand() * 8;
+      if (!blocked) me.laneTarget = (me.rand() * 2 - 1) * me.hw * 0.75;
+    }
+  }
+  function stepAI(a, T, dt, t, P) {
+    if (!a.started) { a.v = 0; return; }
+    const look = Math.max(12, a.v * 0.9);
+    const vl = sampleVLimit(T, a.prog + look) * a.cornerK;
+    const target = Math.min(a.maxV, vl) * a.speedScale;
+    a.v += clamp(target - a.v, -14 * dt, (P.aiAccel || 8.5) * dt);
+    if (a.v < 0) a.v = 0;
+    const before = a.prog;
+    a.prog += a.v * dt;
+    const dd = a.laneTarget - a.d;
+    a.latV = clamp(dd, -2.2 * dt, 2.2 * dt) / dt;
+    a.d += a.latV * dt;
+    const goal = (P.laps || LAPS) * T.L;
+    if (a.finishT < 0 && a.prog >= goal) {
+      const f = (goal - before) / Math.max(a.prog - before, 1e-9);
+      a.finishT = t - dt + f * dt;
+    }
+  }
+  const _s = { x: 0, z: 0, tx: 0, tz: 0, nx: 0, nz: 0, vl: 0, k: 0 };
+  function aiPose(a, T) {
+    sampleTrack(T, a.prog, _s);
+    a.x = _s.x + _s.nx * a.d;
+    a.z = _s.z + _s.nz * a.d;
+    a.th = thFromTangent(_s.tx, _s.tz) - Math.atan2(a.latV || 0, Math.max(a.v, 6));
+    return a;
+  }
+  // プレイヤーがゴールした後、AIだけ先まで進めて全員のタイムを出す
+  function fastForwardAI(T, ais, t0, P) {
+    const cars = ais.map(a => Object.assign({}, a));
+    const dt = 0.05;
+    let t = t0, steps = 0;
+    while (cars.some(a => a.finishT < 0) && steps < 40000) {
+      for (let i = 0; i < cars.length; i++) aiThink(i, cars, T, dt);
+      for (let i = 0; i < cars.length; i++) stepAI(cars[i], T, dt, t, P);
+      t += dt; steps++;
+    }
+    return cars.map(a => a.finishT);
   }
 
-  // 視線(fx,fy,fz 正規化済み)と、頭から目標への方向の内積
-  function gazeDot(fx, fy, fz, hx, hy, hz, tx, ty, tz) {
-    var dx = tx - hx, dy = ty - hy, dz = tz - hz;
-    var l = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    if (l < 1e-6) return 1;
-    return (fx * dx + fy * dy + fz * dz) / l;
+  // 2つの円で車を近似した衝突
+  function carCollide(ax, az, ath, bx, bz, bth, out) {
+    const fa = [-Math.sin(ath), -Math.cos(ath)], fb = [-Math.sin(bth), -Math.cos(bth)];
+    let best = 0, bnx = 0, bnz = 0;
+    for (let ia = -1; ia <= 1; ia += 2) {
+      for (let ib = -1; ib <= 1; ib += 2) {
+        const dx = (ax + fa[0] * ia * 1.1) - (bx + fb[0] * ib * 1.1);
+        const dz = (az + fa[1] * ia * 1.1) - (bz + fb[1] * ib * 1.1);
+        const dist = Math.hypot(dx, dz) || 1e-6;
+        const pen = 2.0 - dist;
+        if (pen > best) { best = pen; bnx = dx / dist; bnz = dz / dist; }
+      }
+    }
+    out.pen = best; out.nx = bnx; out.nz = bnz;
+    return best > 0;
   }
 
-  function fmtTime(sec) {
-    var s = Math.max(0, Math.ceil(sec));
-    var m = Math.floor(s / 60), r = s % 60;
-    return m + ':' + (r < 10 ? '0' : '') + r;
+  // ---- 順位・タイム・スコア ------------------------------------------------
+  function playerRank(playerProg, aiProgs) {
+    let r = 1;
+    for (let i = 0; i < aiProgs.length; i++) if (aiProgs[i] > playerProg) r++;
+    return r;
   }
-  function fmtNum(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function formatTime(sec) {
+    if (!(sec >= 0) || !isFinite(sec)) return '--:--.--';
+    const cs = Math.floor(sec * 100 + 1e-6);
+    const mm = Math.floor(cs / 6000), ss = Math.floor(cs / 100) % 60, cc = cs % 100;
+    return mm + ':' + (ss < 10 ? '0' : '') + ss + '.' + (cc < 10 ? '0' : '') + cc;
+  }
+  function sanitizeScores(a) {
+    return (Array.isArray(a) ? a : []).filter(x => typeof x === 'number' && isFinite(x) && x > 5 && x < 3600)
+      .sort((p, q) => p - q).slice(0, 5);
+  }
+  function insertScore(list, time, max) {
+    max = max || 5;
+    const l = sanitizeScores(list);
+    let pos = l.findIndex(x => time < x);
+    if (pos < 0) pos = l.length;
+    l.splice(pos, 0, time);
+    return { list: l.slice(0, max), rank: pos + 1 <= max ? pos + 1 : 0 };
+  }
+  function buildResults(playerTime, aiTimes) {
+    const items = [{ name: 'あなた', isPlayer: true, time: playerTime }];
+    for (let i = 0; i < aiTimes.length; i++) items.push({ name: AI_NAMES[i % AI_NAMES.length], isPlayer: false, time: aiTimes[i] });
+    items.sort((a, b) => a.time - b.time);
+    items.forEach((it, i) => { it.rank = i + 1; });
+    return items;
+  }
+  function countdownLabel(t) { // t: カウントダウン開始からの秒
+    const cd = 3 - t;
+    if (cd > 0) return { label: String(Math.ceil(cd)), go: false };
+    return { label: t < 4 ? '0' : '', go: true };
+  }
+
+  // ---- 状態遷移(title / playing / result) ------------------------------------
+  const SLIDE_COUNT = 5;
+  function initialState() {
+    return { mode: 'title', phase: 'idle', paused: false, screen: 'main', slide: 0, then: 'title', difficulty: 'normal' };
+  }
+  function reduce(s, ev) {
+    const n = Object.assign({}, s);
+    switch (ev.type) {
+      case 'difficulty':
+        if (s.mode !== 'title' || !DIFFICULTIES[ev.value]) return s;
+        n.difficulty = ev.value; return n;
+      case 'openTutorial':
+        if (s.mode !== 'title') return s;
+        n.screen = 'tutorial'; n.slide = 0; n.then = ev.then === 'start' ? 'start' : 'title'; return n;
+      case 'slide':
+        if (s.screen !== 'tutorial') return s;
+        n.slide = clamp(s.slide + ev.delta, 0, SLIDE_COUNT - 1); return n;
+      case 'tutorialEnd':
+        if (s.screen !== 'tutorial') return s;
+        n.screen = 'main'; return n;
+      case 'start':
+        if (s.mode === 'playing' && !s.paused) return s;
+        n.mode = 'playing'; n.phase = 'countdown'; n.paused = false; n.screen = 'main'; return n;
+      case 'go':
+        if (s.mode !== 'playing' || s.phase !== 'countdown') return s;
+        n.phase = 'racing'; return n;
+      case 'finish':
+        if (s.mode !== 'playing' || s.phase !== 'racing') return s;
+        n.mode = 'result'; n.phase = 'finished'; n.paused = false; return n;
+      case 'pause':
+        if (s.mode !== 'playing' || s.paused) return s;
+        n.paused = true; return n;
+      case 'resume':
+        if (!s.paused) return s;
+        n.paused = false; return n;
+      case 'title':
+        n.mode = 'title'; n.phase = 'idle'; n.paused = false; n.screen = 'main'; return n;
+      default: return s;
+    }
+  }
+
+  // ---- 3Dデータ生成(純関数。three.jsには依存しない) ----------------------------
+  const FACES = [
+    [[1, 0, 0], [0, 1, 0], [0, 0, 1]], [[-1, 0, 0], [0, 0, 1], [0, 1, 0]],
+    [[0, 1, 0], [0, 0, 1], [1, 0, 0]], [[0, -1, 0], [1, 0, 0], [0, 0, 1]],
+    [[0, 0, 1], [1, 0, 0], [0, 1, 0]], [[0, 0, -1], [0, 1, 0], [1, 0, 0]]
+  ];
+  function boxMesh(parts) {
+    const nv = parts.length * 24;
+    const position = new Float32Array(nv * 3), normal = new Float32Array(nv * 3), color = new Float32Array(nv * 3);
+    const index = new Uint16Array(parts.length * 36);
+    let v = 0, ii = 0;
+    for (const p of parts) {
+      const hs = [p.sx / 2, p.sy / 2, p.sz / 2];
+      for (const f of FACES) {
+        const n = f[0], u = f[1], w = f[2];
+        const hn = Math.abs(n[0]) * hs[0] + Math.abs(n[1]) * hs[1] + Math.abs(n[2]) * hs[2];
+        const hu = Math.abs(u[0]) * hs[0] + Math.abs(u[1]) * hs[1] + Math.abs(u[2]) * hs[2];
+        const hv = Math.abs(w[0]) * hs[0] + Math.abs(w[1]) * hs[1] + Math.abs(w[2]) * hs[2];
+        const base = v;
+        const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+        for (const c of corners) {
+          position[v * 3] = p.cx + n[0] * hn + u[0] * c[0] * hu + w[0] * c[1] * hv;
+          position[v * 3 + 1] = p.cy + n[1] * hn + u[1] * c[0] * hu + w[1] * c[1] * hv;
+          position[v * 3 + 2] = p.cz + n[2] * hn + u[2] * c[0] * hu + w[2] * c[1] * hv;
+          normal[v * 3] = n[0]; normal[v * 3 + 1] = n[1]; normal[v * 3 + 2] = n[2];
+          color[v * 3] = p.r; color[v * 3 + 1] = p.g; color[v * 3 + 2] = p.b;
+          v++;
+        }
+        index[ii++] = base; index[ii++] = base + 1; index[ii++] = base + 2;
+        index[ii++] = base; index[ii++] = base + 2; index[ii++] = base + 3;
+      }
+    }
+    return { position, normal, color, index };
+  }
+  const box = (cx, cy, cz, sx, sy, sz, r, g, b) => ({ cx, cy, cz, sx, sy, sz, r, g, b });
+  function carMesh() { // 前=-z、白い車体(インスタンス色で着色)
+    const parts = [
+      box(0, 0.55, 0, 1.8, 0.55, 4.2, 1, 1, 1),
+      box(0, 1.05, 0.3, 1.4, 0.5, 2.0, 0.16, 0.18, 0.24),
+      box(0, 0.98, 1.9, 1.6, 0.07, 0.45, 0.9, 0.9, 0.9),
+      box(-0.6, 0.78, 1.85, 0.08, 0.3, 0.08, 0.1, 0.1, 0.1),
+      box(0.6, 0.78, 1.85, 0.08, 0.3, 0.08, 0.1, 0.1, 0.1)
+    ];
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) parts.push(box(sx * 0.95, 0.32, sz * 1.3, 0.28, 0.64, 0.64, 0.05, 0.05, 0.05));
+    return boxMesh(parts);
+  }
+  function gateMesh(width) {
+    const hw = width / 2 + 2;
+    return boxMesh([
+      box(-hw, 3.5, 0, 0.8, 7, 0.8, 0.9, 0.9, 0.92),
+      box(hw, 3.5, 0, 0.8, 7, 0.8, 0.9, 0.9, 0.92),
+      box(0, 7.0, 0, hw * 2 + 0.8, 1.6, 0.6, 0.12, 0.14, 0.2),
+      box(-hw, 1.0, 0, 0.9, 2, 0.9, 0.85, 0.15, 0.15),
+      box(hw, 1.0, 0, 0.9, 2, 0.9, 0.85, 0.15, 0.15)
+    ]);
+  }
+
+  // 道路メッシュ(頂点カラー)
+  function buildRoad(T) {
+    const N = T.N, hw = T.width / 2, rand = mulberry32((T.seed ^ 0x9e3779b9) >>> 0);
+    const secs = [
+      { a: -hw - 3.4, b: -hw - 1.4, t: 'gravel', y: 0.03 },
+      { a: -hw - 1.4, b: -hw, t: 'kerb', y: 0.06 },
+      { a: -hw, b: -hw + 0.35, t: 'line', y: 0.05 },
+      { a: -hw + 0.35, b: -0.12, t: 'asph', y: 0.04 },
+      { a: -0.12, b: 0.12, t: 'center', y: 0.045 },
+      { a: 0.12, b: hw - 0.35, t: 'asph', y: 0.04 },
+      { a: hw - 0.35, b: hw, t: 'line', y: 0.05 },
+      { a: hw, b: hw + 1.4, t: 'kerb', y: 0.06 },
+      { a: hw + 1.4, b: hw + 3.4, t: 'gravel', y: 0.03 }
+    ];
+    const maxQuads = N * (secs.length + 24) + 64;
+    const pos = new Float32Array(maxQuads * 12), col = new Float32Array(maxQuads * 12), nor = new Float32Array(maxQuads * 12);
+    const idx = new Uint32Array(maxQuads * 6);
+    let q = 0;
+    const P = (i, t, d, out, o) => {
+      const j = (i + 1) % N;
+      const cx = T.x[i] + (T.x[j] - T.x[i]) * t, cz = T.z[i] + (T.z[j] - T.z[i]) * t;
+      const nx = T.nx[i] + (T.nx[j] - T.nx[i]) * t, nz = T.nz[i] + (T.nz[j] - T.nz[i]) * t;
+      out[o] = cx + nx * d; out[o + 2] = cz + nz * d;
+    };
+    function quad(i, t0, t1, dA, dB, y, r, g, b) {
+      const o = q * 12;
+      P(i, t0, dA, pos, o); pos[o + 1] = y;
+      P(i, t0, dB, pos, o + 3); pos[o + 4] = y;
+      P(i, t1, dB, pos, o + 6); pos[o + 7] = y;
+      P(i, t1, dA, pos, o + 9); pos[o + 10] = y;
+      for (let k = 0; k < 4; k++) { col[o + k * 3] = r; col[o + k * 3 + 1] = g; col[o + k * 3 + 2] = b; nor[o + k * 3 + 1] = 1; }
+      const vi = q * 4, ij = q * 6;
+      idx[ij] = vi; idx[ij + 1] = vi + 1; idx[ij + 2] = vi + 2; idx[ij + 3] = vi; idx[ij + 4] = vi + 2; idx[ij + 5] = vi + 3;
+      q++;
+    }
+    for (let i = 0; i < N; i++) {
+      const tone = 0.235 * (((i >> 1) & 1) ? 1.0 : 1.06) * (0.97 + rand() * 0.06);
+      for (const s of secs) {
+        let r, g, b;
+        if (s.t === 'gravel') { r = 0.42; g = 0.37; b = 0.28; }
+        else if (s.t === 'kerb') { if (i & 1) { r = 0.62; g = 0.03; b = 0.03; } else { r = 0.92; g = 0.92; b = 0.92; } }
+        else if (s.t === 'line') { r = g = b = 0.9; }
+        else if (s.t === 'center') { if ((i & 3) < 2) { r = g = b = 0.9; } else { r = g = tone; b = tone * 1.05; } }
+        else { r = g = tone; b = tone * 1.05; }
+        if (i === 0 && s.t !== 'gravel' && s.t !== 'kerb' && (s.t === 'asph' || s.t === 'center' || s.t === 'line')) continue; // スタートライン区間は別描画
+        quad(i, 0, 1, s.a, s.b, s.y, r, g, b);
+      }
+    }
+    // スタート/ゴールのチェッカー(区間0の先頭2m=2列)
+    {
+      const x0 = -hw, x1 = hw, cells = Math.max(8, Math.round(T.width / 1.1) & ~1), cw = (x1 - x0) / cells;
+      for (let row = 0; row < 2; row++) {
+        for (let c = 0; c < cells; c++) {
+          const white = ((c + row) & 1) === 0;
+          const v = white ? 0.95 : 0.05;
+          quad(0, row * 0.2, (row + 1) * 0.2, x0 + c * cw, x0 + (c + 1) * cw, 0.055, v, v, v);
+        }
+      }
+      // 区間0の残り(0.4〜1.0)をアスファルトで
+      const tone = 0.25;
+      quad(0, 0.4, 1, -hw + 0.35, hw - 0.35, 0.04, tone, tone, tone * 1.05);
+      quad(0, 0.4, 1, -hw, -hw + 0.35, 0.05, 0.9, 0.9, 0.9);
+      quad(0, 0.4, 1, hw - 0.35, hw, 0.05, 0.9, 0.9, 0.9);
+    }
+    return { position: pos.subarray(0, q * 12), color: col.subarray(0, q * 12), normal: nor.subarray(0, q * 12), index: idx.subarray(0, q * 6), quads: q };
+  }
+
+  // 景色(木・低木・ポール・山・雲)の配置
+  function generateScenery(T, seed) {
+    const rand = mulberry32((seed ^ 0x51ed270b) >>> 0);
+    const hw = T.width / 2, N = T.N;
+    const clearD2 = (x, z, r) => {
+      const r2 = r * r;
+      for (let i = 0; i < N; i++) { const dx = x - T.x[i], dz = z - T.z[i]; if (dx * dx + dz * dz < r2) return false; }
+      return true;
+    };
+    const scatter = (count, near, far, minClear, tries) => {
+      const out = [];
+      let guard = 0;
+      while (out.length < count * 4 && guard++ < count * tries) {
+        const i = Math.floor(rand() * N), side = rand() < 0.5 ? -1 : 1;
+        const off = hw + near + Math.pow(rand(), 1.6) * far;
+        const x = T.x[i] + T.nx[i] * off * side, z = T.z[i] + T.nz[i] * off * side;
+        if (!clearD2(x, z, hw + minClear)) continue;
+        out.push(x, z, 0.8 + rand() * 0.9, rand());
+      }
+      return Float32Array.from(out);
+    };
+    const trees = scatter(520, 7, 90, 6.5, 6);
+    const bushes = scatter(260, 4.5, 40, 4.2, 6);
+    const posts = [];
+    const stepI = Math.max(1, Math.round(25 / T.ds));
+    for (let i = 0; i < N; i += stepI) {
+      for (const side of [-1, 1]) {
+        const off = (hw + 3.8) * side;
+        posts.push(T.x[i] + T.nx[i] * off, T.z[i] + T.nz[i] * off, (i / stepI) & 1);
+      }
+    }
+    const mountains = [];
+    const R0 = T.extent + 520;
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * TAU + rand() * 0.3, r = R0 + rand() * 260;
+      mountains.push(Math.cos(a) * r, Math.sin(a) * r, 150 + rand() * 170, 120 + rand() * 200, rand());
+    }
+    const clouds = [];
+    for (let k = 0; k < 16; k++) {
+      const a = rand() * TAU, r = 150 + rand() * 1100;
+      clouds.push(Math.cos(a) * r, 230 + rand() * 170, Math.sin(a) * r, 40 + rand() * 60);
+    }
+    return { trees, bushes, posts: Float32Array.from(posts), mountains: Float32Array.from(mountains), clouds: Float32Array.from(clouds) };
+  }
 
   return {
-    DIFFS: DIFFS, ZONE_JP: ZONE_JP, CFG: CFG, clamp: clamp,
-    closestOnSegment: closestOnSegment, strikeValid: strikeValid, pickTarget: pickTarget,
-    matchOver: matchOver, calcScore: calcScore, zanshinStep: zanshinStep,
-    gazeDot: gazeDot, fmtTime: fmtTime, fmtNum: fmtNum
+    LAPS, SLIDE_COUNT, DIFFICULTIES, AI_NAMES, AI_COLORS,
+    clamp, lerp, angDiff, wrapS, wrapDiff, mulberry32,
+    playerParams, generateTrack, sampleTrack, sampleVLimit, thFromTangent, locate,
+    newCar, stepCar, applyBoundary, wheelAngle, steerFromAngle,
+    gridSlot, makeAI, aiThink, stepAI, aiPose, fastForwardAI, carCollide,
+    playerRank, formatTime, sanitizeScores, insertScore, buildResults, countdownLabel,
+    initialState, reduce, boxMesh, carMesh, gateMesh, buildRoad, generateScenery
   };
 })();
-if (typeof module !== 'undefined' && module.exports) { module.exports = Kendo; }
-// ==== PURE-END ====
-</script>
 
-<!-- ============ ゲーム本体 ============ -->
-<script>
+</script>
+<script id="game">
 (function () {
   'use strict';
-  if (!window.AFRAME) {
-    var m = document.getElementById('intro');
-    if (m) m.textContent = 'A-Frameを読み込めませんでした。ネットワークとURLを確認してください。';
-    return;
-  }
+  const R = RacerLogic;
+  const THREE = AFRAME.THREE;
+  const FONT = "'Hiragino Sans','Hiragino Kaku Gothic ProN','Noto Sans JP','Noto Sans CJK JP','Yu Gothic','Meiryo',sans-serif";
+  const SAVE_KEY = 'speedRacerQuest.v1';
 
-  var THREE = AFRAME.THREE;
-  var DIFFS = Kendo.DIFFS, CFG = Kendo.CFG, ZONE_JP = Kendo.ZONE_JP;
-  var SH_L = 1.17;                       // 竹刀の長さ(m)
-  var FOE_DIST = 1.6;                    // 敵との間合い(m)
-  var V3 = THREE.Vector3;
-  var Z_AXIS = new V3(0, 0, 1);
-  var FONT = '"Hiragino Sans","Noto Sans CJK JP","Noto Sans JP","Yu Gothic","Meiryo","Droid Sans Fallback",sans-serif';
-  var $ = function (id) { return document.getElementById(id); };
+  // ============ 状態(1か所) ============
+  const state = Object.assign(R.initialState(), { race: null });
+  const G = {};          // 参照置き場(シーン要素など)
+  const input = { accel: false, brake: false, drift: false, stick: 0, sticks: { left: 0, right: 0 },
+    keyUp: false, keyDown: false, keyL: false, keyR: false, keyDrift: false, wheelSteer: 0, wheelValid: false };
 
-  // ---------------- ゲームの状態(ここ1か所で管理) ----------------
-  var state = {
-    mode: 'title',          // 'title' | 'playing' | 'result'
-    sub: 'menu',            // title中: 'menu' | 'tutorial'
-    paused: false,
-    phase: 'ready',         // playing中: 'ready' | 'fight' | 'zanshin' | 'break'
-    diff: 1, hand: 'R', tilt: 35, rigY: 0,
-    tutorialSeen: false, afterTutorial: 'menu',
-    me: 0, en: 0, timeLeft: CFG.matchSec, parries: 0,
-    readyT: 0, readyStage: 0, breakT: 0, bannerT: 0, lastSec: -1,
-    zan: { t: 0, look: 0, zone: '' },
-    best: [0, 0, 0], lastScore: 0, newBest: false, result: ''
-  };
-
-  // 毎フレーム使う座標(使い回し)。stateとは別に、計算用の置き場として持つ
-  var Sim = {
-    head: new V3(), fwd: new V3(), grip: new V3(), mid: new V3(), tip: new V3(),
-    vel: new V3(), speed: 0,
-    pz: { men: new V3(), 'do': new V3(), kote: new V3() },     // プレイヤーの被打突部位
-    zone: { men: new V3(), 'do': new V3(), kote: new V3() },   // 敵の有効部位
-    foe: null
-  };
-
-  // ---------------- 保存(localStorage。失敗しても動く) ----------------
-  var Store = {
-    key: 'kendo-webxr-v1',
-    load: function () { try { var s = localStorage.getItem(this.key); return s ? JSON.parse(s) : {}; } catch (e) { return {}; } },
-    save: function () {
+  // ============ 保存(localStorage) ============
+  const Save = {
+    data: { scores: { easy: [], normal: [], hard: [] }, floor: 0, comfort: true, tutorialSeen: false, difficulty: 'normal' },
+    load() {
       try {
-        localStorage.setItem(this.key, JSON.stringify({ best: state.best, hand: state.hand, tilt: state.tilt, rigY: state.rigY, diff: state.diff }));
-      } catch (e) { /* 保存できなくても遊べる */ }
-    }
+        const t = localStorage.getItem(SAVE_KEY);
+        if (!t) return;
+        const o = JSON.parse(t);
+        for (const k of ['easy', 'normal', 'hard']) this.data.scores[k] = R.sanitizeScores(o.scores && o.scores[k]);
+        if (typeof o.floor === 'number' && isFinite(o.floor)) this.data.floor = R.clamp(o.floor, -0.6, 0.6);
+        if (typeof o.comfort === 'boolean') this.data.comfort = o.comfort;
+        if (typeof o.tutorialSeen === 'boolean') this.data.tutorialSeen = o.tutorialSeen;
+        if (R.DIFFICULTIES[o.difficulty]) this.data.difficulty = o.difficulty;
+      } catch (e) { /* 保存できない環境でも遊べる */ }
+    },
+    save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.data)); } catch (e) { } }
   };
 
-  // ---------------- 効果音(WebAudioで合成。最初のクリック/Enter VR後に初期化) ----------------
-  var SFX = (function () {
-    var ctx = null, master = null, noiseBuf = null;
+  // ============ 効果音(WebAudioで合成) ============
+  const SFX = (function () {
+    let ctx = null, master = null, noiseBuf = null, eng = null, skid = null, rumble = null, lastEng = 0;
+    function noiseLoop(type, freq, q) {
+      const src = ctx.createBufferSource(); src.buffer = noiseBuf; src.loop = true;
+      const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+      const g = ctx.createGain(); g.gain.value = 0;
+      src.connect(f); f.connect(g); g.connect(master); src.start();
+      return { g, f };
+    }
     function init() {
       try {
-        if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
-        var AC = window.AudioContext || window.webkitAudioContext;
-        if (!AC) return;
-        ctx = new AC();
-        master = ctx.createGain(); master.gain.value = 0.3; master.connect(ctx.destination);   // 大音量にしない
-        noiseBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.4), ctx.sampleRate);
-        var d = noiseBuf.getChannelData(0);
-        for (var i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+        if (!ctx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          ctx = new AC();
+          master = ctx.createGain(); master.gain.value = 0.55;
+          const comp = ctx.createDynamicsCompressor();
+          master.connect(comp); comp.connect(ctx.destination);
+          noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+          const d = noiseBuf.getChannelData(0);
+          for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+          const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
+          o1.type = 'sawtooth'; o2.type = 'square';
+          const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 500;
+          const g = ctx.createGain(); g.gain.value = 0;
+          o1.connect(lp); o2.connect(lp); lp.connect(g); g.connect(master);
+          o1.start(); o2.start();
+          eng = { o1, o2, lp, g };
+          skid = noiseLoop('bandpass', 1400, 0.8);
+          rumble = noiseLoop('lowpass', 220, 0.7);
+        }
+        if (ctx.state === 'suspended') ctx.resume();
       } catch (e) { ctx = null; }
     }
-    function tone(f, dur, type, vol, slideTo, delay) {
+    function beep(freq, dur, type, vol, delay) {
       if (!ctx) return;
-      try {
-        var t0 = ctx.currentTime + (delay || 0);
-        var o = ctx.createOscillator(), g = ctx.createGain();
-        o.type = type || 'sine'; o.frequency.setValueAtTime(f, t0);
-        if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
-        g.gain.setValueAtTime(0.0001, t0);
-        g.gain.exponentialRampToValueAtTime(vol, t0 + 0.01);
-        g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-        o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + dur + 0.02);
-      } catch (e) { /* 無視 */ }
+      const t = ctx.currentTime + (delay || 0);
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type || 'sine'; o.frequency.value = freq;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(vol || 0.15, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.05);
     }
-    function noise(dur, vol, freq, q, delay) {
+    function burst(dur, freq, vol) {
       if (!ctx) return;
-      try {
-        var t0 = ctx.currentTime + (delay || 0);
-        var s = ctx.createBufferSource(); s.buffer = noiseBuf;
-        var f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q || 1;
-        var g = ctx.createGain();
-        g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-        s.connect(f); f.connect(g); g.connect(master); s.start(t0); s.stop(t0 + dur + 0.02);
-      } catch (e) { /* 無視 */ }
+      const t = ctx.currentTime;
+      const s = ctx.createBufferSource(); s.buffer = noiseBuf;
+      const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 0.7;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t + dur + 0.05);
     }
     return {
-      init: init,
-      click: function () { tone(660, 0.07, 'square', 0.12); },
-      swing: function (sp) { noise(0.16, Math.min(0.28, 0.03 * sp), 700 + sp * 90, 0.8); },
-      hit: function () { noise(0.07, 0.5, 1800, 1.2); tone(240, 0.14, 'triangle', 0.35, 110); tone(1500, 0.05, 'square', 0.1); },
-      soft: function () { tone(180, 0.08, 'triangle', 0.2, 120); },
-      ippon: function () { tone(110, 0.4, 'sine', 0.55, 45); tone(880, 0.5, 'triangle', 0.16, null, 0.06); tone(1320, 0.5, 'triangle', 0.1, null, 0.1); },
-      foePoint: function () { tone(190, 0.45, 'sawtooth', 0.16, 80); },
-      parry: function () { tone(1800, 0.12, 'square', 0.1, 1200); tone(2700, 0.1, 'sine', 0.08); noise(0.05, 0.3, 3000, 1); },
-      bad: function () { tone(220, 0.25, 'triangle', 0.22, 150); },
-      windup: function () { noise(0.25, 0.1, 400, 0.6); },
-      start: function () { tone(220, 0.6, 'sine', 0.4, 110); tone(440, 0.5, 'triangle', 0.12, null, 0.02); },
-      beep: function () { tone(880, 0.1, 'sine', 0.16); },
-      win: function () { [523, 659, 784, 1046].forEach(function (f, i) { tone(f, 0.25, 'triangle', 0.2, null, i * 0.13); }); },
-      lose: function () { [392, 330, 262].forEach(function (f, i) { tone(f, 0.3, 'triangle', 0.18, null, i * 0.16); }); }
+      init,
+      click() { beep(660, 0.07, 'square', 0.08); },
+      tick() { beep(1000, 0.03, 'sine', 0.04); },
+      count() { beep(440, 0.2, 'square', 0.12); },
+      go() { beep(880, 0.55, 'square', 0.14); },
+      lap() { beep(660, 0.12, 'sine', 0.14); beep(880, 0.12, 'sine', 0.14, 0.12); beep(1100, 0.2, 'sine', 0.14, 0.24); },
+      fanfare() { [523, 659, 784, 1047].forEach((f, i) => beep(f, 0.3, 'triangle', 0.16, i * 0.16)); beep(1047, 0.7, 'triangle', 0.16, 0.7); },
+      bump() { burst(0.14, 220, 0.3); beep(90, 0.12, 'sine', 0.2); },
+      // 毎フレーム呼んでよい(内部で間引く)
+      engine(norm, throttle, on, drift, rumbleLevel) {
+        if (!ctx || !eng) return;
+        const now = ctx.currentTime;
+        if (now - lastEng < 0.04) return;
+        lastEng = now;
+        const gear = Math.min(4, Math.floor(norm * 5)), within = Math.min(1, norm * 5 - gear);
+        const f = 62 + within * 85 + gear * 14;
+        eng.o1.frequency.setTargetAtTime(f, now, 0.05);
+        eng.o2.frequency.setTargetAtTime(f * 0.5, now, 0.05);
+        eng.lp.frequency.setTargetAtTime(380 + throttle * 450 + norm * 300, now, 0.08);
+        eng.g.gain.setTargetAtTime(on ? 0.03 + 0.03 * throttle + 0.02 * norm : 0, now, 0.08);
+        skid.g.gain.setTargetAtTime(on && drift ? 0.07 : 0, now, 0.06);
+        rumble.g.gain.setTargetAtTime(on ? 0.10 * rumbleLevel : 0, now, 0.08);
+      },
+      silence() {
+        if (!ctx || !eng) return;
+        const now = ctx.currentTime;
+        eng.g.gain.setTargetAtTime(0, now, 0.05); skid.g.gain.setTargetAtTime(0, now, 0.05); rumble.g.gain.setTargetAtTime(0, now, 0.05);
+      }
     };
   })();
 
-  // 触覚フィードバック(使えなければ何もしない)
-  function buzz(handId, amp, ms) {
-    try {
-      var h = $(handId), tc = h && h.components['tracked-controls'];
-      var src = tc && tc.controller;
-      var gp = src && src.gamepad;
-      var act = gp && ((gp.hapticActuators && gp.hapticActuators[0]) || gp.vibrationActuator);
-      if (!act) return;
-      if (act.pulse) act.pulse(amp, ms);
-      else if (act.playEffect) act.playEffect('dual-rumble', { duration: ms, strongMagnitude: amp, weakMagnitude: amp });
-    } catch (e) { /* 無視 */ }
+  // ============ 日本語ラベル(canvasテクスチャ。A-Frameの標準フォントは日本語が出ないため) ============
+  function roundRect(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
   }
-
-  // ---------------- 小さなヘルパー ----------------
-  function mk(tag, attrs, parent) {
-    var e = document.createElement(tag);
-    for (var k in attrs) e.setAttribute(k, attrs[k]);
-    if (parent) parent.appendChild(e);
-    return e;
-  }
-  // 竹刀を作る(sign=-1: プレイヤー(-Z方向) / +1: 敵(+Z方向))
-  function buildShinai(parent, sign) {
-    mk('a-cylinder', { rotation: '90 0 0', position: '0 0 ' + (0.13 * sign), radius: 0.017, height: 0.26, color: '#3a2616' }, parent);
-    mk('a-cylinder', { rotation: '90 0 0', position: '0 0 ' + (0.27 * sign), radius: 0.042, height: 0.012, color: '#161616' }, parent);
-    mk('a-cylinder', { rotation: '90 0 0', position: '0 0 ' + (0.71 * sign), radius: 0.015, height: 0.88, color: '#dcb56e' }, parent);
-    return mk('a-cylinder', { rotation: '90 0 0', position: '0 0 ' + (1.145 * sign), radius: 0.019, height: 0.05, color: '#8b6b3a' }, parent);
-  }
-  function isShown(el) {
-    var o = el.object3D;
-    while (o) { if (!o.visible) return false; o = o.parent; }
-    return true;
-  }
-  function setBtn(el, on) {
-    if (!el) return;
-    el.setAttribute('visible', on);
-    if (on) el.classList.add('clickable'); else el.classList.remove('clickable');
-  }
-  function setGroup(el, on) {
-    el.setAttribute('visible', on);
-    var bs = el.querySelectorAll('[ui-btn]');
-    for (var i = 0; i < bs.length; i++) { if (on) bs[i].classList.add('clickable'); else bs[i].classList.remove('clickable'); }
-  }
-  function setText(el, text) {
-    if (!el) return;
-    if (el.__txt !== text) { el.__txt = text; el.setAttribute('jp-text', 'value', text); }
-  }
-  function setBg(el, color) {
-    if (el.__bg !== color) { el.__bg = color; el.setAttribute('jp-text', 'bg', color); }
-  }
-
-  // ---------------- 日本語テキスト(Canvas→テクスチャ。変更時だけ描き直す) ----------------
   AFRAME.registerComponent('jp-text', {
     schema: {
-      value: { type: 'string', default: '' }, w: { type: 'number', default: 1 }, h: { type: 'number', default: 0.2 },
-      size: { type: 'number', default: 0.08 }, color: { type: 'string', default: '#ffffff' },
-      bg: { type: 'string', default: '' }, border: { type: 'string', default: '' },
-      align: { type: 'string', default: 'center' }, weight: { type: 'string', default: '700' }
+      value: { type: 'string', default: '' }, width: { default: 1 }, height: { default: 0.2 }, size: { default: 0.1 },
+      color: { default: '#ffffff' }, bg: { default: '' }, align: { default: 'center' }, weight: { default: '700' },
+      outline: { default: true }, double: { default: false }
     },
-    init: function () {
+    init() {
       this.canvas = document.createElement('canvas');
       this.ctx = this.canvas.getContext('2d');
       this.tex = new THREE.CanvasTexture(this.canvas);
-      if (THREE.SRGBColorSpace) this.tex.colorSpace = THREE.SRGBColorSpace;
-      this.tex.generateMipmaps = false; this.tex.minFilter = THREE.LinearFilter;
-      this.mat = new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, toneMapped: false, depthWrite: false });
-      this.mesh = null; this._w = -1; this._h = -1;
-      this.el.object3D.renderOrder = 5;     // パネル背景(1)より後に描く
+      this.tex.colorSpace = THREE.SRGBColorSpace;
+      this.tex.generateMipmaps = false; this.tex.minFilter = THREE.LinearFilter; this.tex.magFilter = THREE.LinearFilter;
+      this.mat = new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, depthWrite: false, toneMapped: false });
+      this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.mat);
+      this.el.setObject3D('mesh', this.mesh);
+      this.text = null;
     },
-    update: function () {
-      var d = this.data;
-      if (this._w !== d.w || this._h !== d.h) {
-        var s = Math.min(600, 1024 / Math.max(d.w, d.h));
-        this.scale = s;
-        this.canvas.width = Math.max(16, Math.round(d.w * s));      // テクスチャは1024px以下
-        this.canvas.height = Math.max(16, Math.round(d.h * s));
-        if (this.mesh) { this.mesh.geometry.dispose(); this.mesh.geometry = new THREE.PlaneGeometry(d.w, d.h); this.tex.dispose(); }
-        else { this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.w, d.h), this.mat); this.el.setObject3D('mesh', this.mesh); }
-        this._w = d.w; this._h = d.h;
+    update() {
+      const d = this.data;
+      this.mat.side = d.double ? THREE.DoubleSide : THREE.FrontSide;
+      this.mesh.scale.set(d.width, d.height, 1);
+      const ppm = R.clamp(Math.min(1024 / d.width, 1024 / d.height, 520), 60, 520);
+      const cw = Math.max(8, Math.ceil(d.width * ppm)), ch = Math.max(8, Math.ceil(d.height * ppm));
+      if (this.canvas.width !== cw || this.canvas.height !== ch) { this.canvas.width = cw; this.canvas.height = ch; }
+      this.ppm = ppm;
+      this.draw(d.value);
+    },
+    draw(text) {
+      const d = this.data, ctx = this.ctx, cw = this.canvas.width, ch = this.canvas.height;
+      this.text = text;
+      ctx.clearRect(0, 0, cw, ch);
+      if (d.bg) { ctx.fillStyle = d.bg; roundRect(ctx, 0, 0, cw, ch, Math.min(ch * 0.2, 30)); ctx.fill(); }
+      const lines = String(text).split('\n');
+      let fpx = d.size * this.ppm;
+      const setFont = () => { ctx.font = d.weight + ' ' + fpx + 'px ' + FONT; };
+      ctx.textBaseline = 'middle'; ctx.textAlign = d.align;
+      setFont();
+      let maxW = 0;
+      for (const ln of lines) maxW = Math.max(maxW, ctx.measureText(ln).width);
+      const avail = cw * 0.94;
+      if (maxW > avail) { fpx *= avail / maxW; setFont(); }
+      let lh = fpx * 1.22;
+      if (lh * lines.length > ch * 0.98) { fpx *= (ch * 0.98) / (lh * lines.length); setFont(); lh = fpx * 1.22; }
+      const x = d.align === 'center' ? cw / 2 : (d.align === 'left' ? cw * 0.03 : cw * 0.97);
+      let y = ch / 2 - ((lines.length - 1) * lh) / 2;
+      for (const ln of lines) {
+        if (d.outline && !d.bg) {
+          ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(2, fpx * 0.14); ctx.strokeStyle = 'rgba(0,0,0,0.85)'; ctx.strokeText(ln, x, y);
+        }
+        ctx.fillStyle = d.color; ctx.fillText(ln, x, y);
+        y += lh;
       }
-      this.draw();
       this.tex.needsUpdate = true;
     },
-    draw: function () {
-      var d = this.data, c = this.ctx, W = this.canvas.width, H = this.canvas.height;
-      c.clearRect(0, 0, W, H);
-      if (d.bg) {
-        c.fillStyle = d.bg;
-        var r = Math.min(H * 0.22, 24);
-        c.beginPath();
-        if (c.roundRect) c.roundRect(2, 2, W - 4, H - 4, r); else c.rect(2, 2, W - 4, H - 4);
-        c.fill();
-        if (d.border) { c.lineWidth = Math.max(2, H * 0.03); c.strokeStyle = d.border; c.stroke(); }
-      }
-      var lines = String(d.value).split('\n');
-      var px = d.size * this.scale;
-      c.font = d.weight + ' ' + px + 'px ' + FONT;
-      var maxW = 0, i;
-      for (i = 0; i < lines.length; i++) { var mw = c.measureText(lines[i]).width; if (mw > maxW) maxW = mw; }
-      var k = 1;
-      if (maxW > W * 0.95) k = Math.min(k, W * 0.95 / maxW);
-      if (px * 1.3 * lines.length > H * 0.96) k = Math.min(k, H * 0.96 / (px * 1.3 * lines.length));
-      px *= k;
-      c.font = d.weight + ' ' + px + 'px ' + FONT;
-      c.textBaseline = 'middle';
-      c.textAlign = d.align === 'left' ? 'left' : 'center';
-      c.lineJoin = 'round';
-      var lh = px * 1.3, y0 = H / 2 - lh * (lines.length - 1) / 2;
-      var x = d.align === 'left' ? W * 0.04 : W / 2;
-      for (i = 0; i < lines.length; i++) {
-        c.lineWidth = px * 0.16; c.strokeStyle = 'rgba(0,0,0,0.7)';
-        c.strokeText(lines[i], x, y0 + i * lh);
-        c.fillStyle = d.color; c.fillText(lines[i], x, y0 + i * lh);
-      }
-    },
-    remove: function () {
+    setText(t) { if (t !== this.text) this.draw(t); },
+    remove() {
       this.el.removeObject3D('mesh');
-      if (this.mesh) this.mesh.geometry.dispose();
-      this.mat.dispose(); this.tex.dispose();
+      this.tex.dispose(); this.mat.dispose(); this.mesh.geometry.dispose();
     }
   });
+  function setLabel(el, text) {
+    const c = el.components && el.components['jp-text'];
+    if (c && c.canvas) c.setText(text); else el.setAttribute('jp-text', 'value', text);
+  }
 
-  // ---------------- 3Dボタン(.clickable + click) ----------------
-  var lastAct = 0;
-  AFRAME.registerComponent('ui-btn', {
-    schema: { act: { type: 'string' } },
-    init: function () {
-      var el = this.el, self = this;
-      el.addEventListener('mouseenter', function () { if (!isShown(el)) return; el.object3D.scale.set(1.07, 1.07, 1.07); el.setAttribute('jp-text', 'border', '#ffe14d'); });
-      el.addEventListener('mouseleave', function () { el.object3D.scale.set(1, 1, 1); el.setAttribute('jp-text', 'border', '#ffffff'); });
-      el.addEventListener('click', function () {
-        if (!isShown(el)) return;
-        var now = performance.now();
-        if (now - lastAct < 250) return;       // 連打・二重発火を防ぐ
-        lastAct = now;
-        SFX.init(); SFX.click();
-        Game.act(self.data.act);
+  // ============ 3Dボタン(.clickable + click) ============
+  AFRAME.registerComponent('ui-button', {
+    schema: {
+      label: { default: '' }, w: { default: 0.9 }, h: { default: 0.3 }, size: { default: 0.11 },
+      color: { default: '#1565c0' }, textColor: { default: '#ffffff' }, action: { default: '' }, arg: { default: '' }
+    },
+    init() {
+      const d = this.data, el = this.el;
+      this.base = d.color; this.hover = false;
+      this.box = document.createElement('a-entity');
+      this.box.setAttribute('geometry', { primitive: 'box', width: d.w, height: d.h, depth: 0.04 });
+      this.box.setAttribute('material', { shader: 'flat', color: d.color });
+      this.box.setAttribute('data-ui-box', '');
+      this.label = document.createElement('a-entity');
+      this.label.setAttribute('jp-text', { value: d.label, width: d.w * 0.96, height: d.h * 0.92, size: d.size, color: d.textColor, outline: false });
+      this.label.setAttribute('position', '0 0 0.03');
+      el.appendChild(this.box); el.appendChild(this.label);
+      if (this.usable()) this.box.classList.add('clickable');   // 非表示パネルのボタンは光線に当てない
+      const on = () => this.setHover(true), off = () => this.setHover(false);
+      this.box.addEventListener('raycaster-intersected', on);
+      this.box.addEventListener('raycaster-intersected-cleared', off);
+      this.box.addEventListener('mouseenter', on);
+      this.box.addEventListener('mouseleave', off);
+      this.box.addEventListener('click', () => this.press());
+    },
+    usable() {
+      let o = this.el.object3D;
+      while (o) { if (!o.visible) return false; o = o.parent; }
+      return true;
+    },
+    press() {
+      if (!this.usable()) return;
+      SFX.init(); SFX.click();
+      G.act(this.data.action, this.data.arg, this);
+    },
+    setHover(h) {
+      if (h && !this.usable()) h = false;
+      if (h === this.hover) return;
+      this.hover = h;
+      this.el.object3D.scale.setScalar(h ? 1.06 : 1);
+      this.paint();
+      if (h) SFX.tick();
+    },
+    paint() {
+      const c = new THREE.Color(this.base);
+      if (this.hover) c.lerp(new THREE.Color('#ffffff'), 0.28);
+      this.box.setAttribute('material', 'color', '#' + c.getHexString());
+    },
+    setStyle(color, textColor) {
+      this.base = color;
+      if (!this.box) return;
+      this.paint();
+      if (textColor) this.label.setAttribute('jp-text', 'color', textColor);
+    },
+    setLabelText(t) { if (this.label) setLabel(this.label, t); else this.data.label = t; }
+  });
+
+  // ============ 入力(コントローラー) ============
+  AFRAME.registerComponent('hand-input', {
+    schema: { hand: { default: 'right' } },
+    init() {
+      const el = this.el, hand = this.data.hand;
+      this.hovering = false; this.laserOn = null;
+      el.addEventListener('abuttondown', () => { input.accel = true; });
+      el.addEventListener('abuttonup', () => { input.accel = false; });
+      el.addEventListener('bbuttondown', () => { input.brake = true; });
+      el.addEventListener('bbuttonup', () => { input.brake = false; });
+      el.addEventListener('triggerdown', () => { input.drift = true; SFX.init(); });
+      el.addEventListener('triggerup', () => { input.drift = false; });
+      el.addEventListener('xbuttondown', () => G.togglePause());
+      el.addEventListener('ybuttondown', () => G.togglePause());
+      el.addEventListener('thumbstickmoved', (e) => {
+        input.sticks[hand] = e.detail.x;
+        input.stick = Math.abs(input.sticks.left) > Math.abs(input.sticks.right) ? input.sticks.left : input.sticks.right;
       });
+      el.addEventListener('raycaster-intersection', () => { this.hovering = true; this.applyLaser(); });
+      el.addEventListener('raycaster-intersection-cleared', () => {
+        const rc = el.components.raycaster;
+        this.hovering = !!(rc && rc.intersections && rc.intersections.length);
+        this.applyLaser();
+      });
+      const reset = () => setTimeout(() => { this.laserOn = null; this.applyLaser(); }, 0);
+      el.addEventListener('controllermodelready', reset);
+      el.addEventListener('controllerconnected', reset);
+    },
+    applyLaser() {
+      const want = !!(G.lasersOn && G.lasersOn()) || this.hovering;
+      if (want !== this.laserOn) { this.laserOn = want; this.el.setAttribute('raycaster', 'showLine', want); }
     }
   });
 
-  // ---------------- ゲーム進行(stateを書き換える唯一の場所) ----------------
-  var Game = {
-    el: {},
-    cached: false,
-    // 要素の参照をまとめて取る(各コンポーネントのinitからも呼ぶ。2回目以降は何もしない)
-    cacheEls: function () {
-      if (this.cached) return;
-      this.cached = true;
-      var ids = ['scene', 'rig', 'cam', 'handR', 'handL', 'pTitle', 'pTutorial', 'pPause', 'pResult', 'score', 'scoreText', 'timeText',
-        'banner', 'hint', 'hud', 'btnPause', 'btnExit', 'enemyBody', 'eShinai', 'eArmL', 'eArmR', 'eHandL', 'eHandR',
-        'bDiff0', 'bDiff1', 'bDiff2', 'bHand', 'tBest', 'tH', 'tH2', 'tT', 'rTitle', 'rPts', 'rScore', 'rBest', 'pivR', 'pivL'];
-      for (var i = 0; i < ids.length; i++) this.el[ids[i]] = $(ids[i]);
-    },
-    init: function () {
-      this.cacheEls();
-      var i;
-      var pbg = document.querySelectorAll('.pbg');
-      for (i = 0; i < pbg.length; i++) pbg[i].object3D.renderOrder = 1;
-      // 竹刀(プレイヤー: 左右どちらの手にも用意。使うほうだけ表示)
-      buildShinai(this.el.pivR, -1); buildShinai(this.el.pivL, -1);
-      this.foeTip = buildShinai(this.el.eShinai, 1);
-      // 保存データを読む
-      var s = Store.load();
-      if (s.best && s.best.length === 3) state.best = s.best;
-      if (s.hand === 'L' || s.hand === 'R') state.hand = s.hand;
-      if (typeof s.tilt === 'number') state.tilt = Kendo.clamp(s.tilt, 0, 70);
-      if (typeof s.rigY === 'number') state.rigY = Kendo.clamp(s.rigY, -0.3, 1.0);
-      if (typeof s.diff === 'number' && s.diff >= 0 && s.diff < 3) state.diff = s.diff;
-      this.el.rig.object3D.position.y = state.rigY;
-      this.applyUI();
-    },
+  window.__racer = { state, G, input, Save, SFX, setLabel }; // デバッグ・検証用の参照
 
-    act: function (a) {
-      switch (a) {
-        case 'diff0': case 'diff1': case 'diff2': state.diff = +a.charAt(4); Store.save(); this.refreshLabels(); break;
-        case 'start':
-          if (!state.tutorialSeen) { state.afterTutorial = 'start'; state.sub = 'tutorial'; this.applyUI(); }
-          else this.startMatch();
-          break;
-        case 'help': state.afterTutorial = 'menu'; state.sub = 'tutorial'; this.applyUI(); break;
-        case 'tutok':
-          state.tutorialSeen = true; state.sub = 'menu';
-          if (state.afterTutorial === 'start') this.startMatch(); else this.applyUI();
-          break;
-        case 'hand': state.hand = state.hand === 'R' ? 'L' : 'R'; Store.save(); this.applyUI(); break;
-        case 'hup': this.changeHeight(0.05); break;
-        case 'hdn': this.changeHeight(-0.05); break;
-        case 'tup': state.tilt = Kendo.clamp(state.tilt + 5, 0, 70); Store.save(); this.refreshLabels(); break;
-        case 'tdn': state.tilt = Kendo.clamp(state.tilt - 5, 0, 70); Store.save(); this.refreshLabels(); break;
-        case 'pause': this.setPause(true); break;
-        case 'resume': this.setPause(false); break;
-        case 'retry': this.startMatch(); break;
-        case 'title': this.gotoTitle(); break;
-        case 'exit':
-          this.gotoTitle();
-          try { var sc = this.el.scene; if (sc.is('vr-mode') || sc.is('ar-mode')) sc.exitVR(); } catch (e) { /* 無視 */ }
-          break;
+  // ============ ヘルパー ============
+  const $ = (s) => document.querySelector(s);
+  function mk(parent, tag, attrs) {
+    const e = document.createElement(tag || 'a-entity');
+    if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]);
+    parent.appendChild(e);
+    return e;
+  }
+  function txt(parent, value, x, y, w, h, size, color, opt) {
+    const o = Object.assign({ value, width: w, height: h, size, color: color || '#ffffff' }, opt || {});
+    const e = mk(parent, 'a-entity', { 'jp-text': o });
+    e.object3D.position.set(x, y, 0.01);
+    return e;
+  }
+  function btn(parent, label, x, y, w, h, size, color, action, arg, textColor) {
+    const e = mk(parent, 'a-entity', { 'ui-button': { label, w, h, size, color, action, arg: String(arg == null ? '' : arg), textColor: textColor || '#ffffff' } });
+    e.object3D.position.set(x, y, 0.02);
+    return e;
+  }
+  function bgPlane(parent, w, h, color, opacity) {
+    const e = mk(parent, 'a-entity', { geometry: { primitive: 'plane', width: w, height: h }, material: { shader: 'flat', color, opacity, transparent: true } });
+    e.object3D.position.z = -0.02;
+    return e;
+  }
+  function setPanel(el, vis) {
+    if (!el) return;
+    el.object3D.visible = vis;
+    const boxes = el.querySelectorAll('[data-ui-box]');
+    for (let i = 0; i < boxes.length; i++) boxes[i].classList.toggle('clickable', vis);
+  }
+  function disposeMesh(m) {
+    if (!m) return;
+    if (m.parent) m.parent.remove(m);
+    if (m.geometry) m.geometry.dispose();
+    if (m.material) m.material.dispose();
+    if (m.dispose) m.dispose();
+  }
+  const rndSeed = () => (Math.floor(Math.random() * 2147483000) + 1) >>> 0;
+
+  const PANEL_Z = -3.2;
+  const P = {};      // パネル類
+  const TMP = { x: 0, z: 0, tx: 0, tz: 0, nx: 0, nz: 0, vl: 0, k: 0 };
+  const _m4 = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _e = new THREE.Euler();
+  const _vL = new THREE.Vector3(), _vR = new THREE.Vector3(), _yAxis = new THREE.Vector3(0, 1, 0);
+  const COL = {}; const CARCOL = { pen: 0, nx: 0, nz: 0 };
+
+  // ============ 見た目: 空・地面・光・車 ============
+  function buildStatic() {
+    const wo = G.world.object3D;
+    // 空(グラデーション+太陽)。ワールドごと回るので太陽は世界に固定される
+    const sc = document.createElement('canvas'); sc.width = 1024; sc.height = 512;
+    const c = sc.getContext('2d');
+    const gr = c.createLinearGradient(0, 0, 0, 512);
+    gr.addColorStop(0, '#2f6fbd'); gr.addColorStop(0.35, '#6fb0e8'); gr.addColorStop(0.5, '#d4ebf8'); gr.addColorStop(1, '#d4ebf8');
+    c.fillStyle = gr; c.fillRect(0, 0, 1024, 512);
+    const sg = c.createRadialGradient(256, 150, 4, 256, 150, 90);
+    sg.addColorStop(0, 'rgba(255,255,235,1)'); sg.addColorStop(0.15, 'rgba(255,248,210,0.9)'); sg.addColorStop(1, 'rgba(255,240,200,0)');
+    c.fillStyle = sg; c.fillRect(0, 0, 1024, 512);
+    const stex = new THREE.CanvasTexture(sc); stex.colorSpace = THREE.SRGBColorSpace;
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(2800, 32, 16),
+      new THREE.MeshBasicMaterial({ map: stex, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }));
+    sky.renderOrder = -10; sky.frustumCulled = false;
+    wo.add(sky);
+    // 地面(頂点カラーで緑に濃淡)
+    const gg = new THREE.PlaneGeometry(6000, 6000, 24, 24); gg.rotateX(-Math.PI / 2);
+    const cols = new Float32Array(gg.attributes.position.count * 3), cc = new THREE.Color();
+    const rr = R.mulberry32(7);
+    for (let i = 0; i < gg.attributes.position.count; i++) {
+      cc.setHSL(0.27 + rr() * 0.05, 0.42, 0.26 + rr() * 0.08);
+      cols[i * 3] = cc.r; cols[i * 3 + 1] = cc.g; cols[i * 3 + 2] = cc.b;
+    }
+    gg.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    const ground = new THREE.Mesh(gg, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    wo.add(ground);
+    // 光は2つだけ(ambient + directional)。影はなし
+    wo.add(new THREE.AmbientLight(0xffffff, 1.25));
+    const sun = new THREE.DirectionalLight(0xfff2dc, 1.7);
+    sun.position.set(-300, 450, 200);
+    wo.add(sun); wo.add(sun.target);
+    // ライバル車(1回の描画で7台)
+    const cm = R.carMesh();
+    const cg = new THREE.BufferGeometry();
+    cg.setAttribute('position', new THREE.BufferAttribute(cm.position, 3));
+    cg.setAttribute('normal', new THREE.BufferAttribute(cm.normal, 3));
+    cg.setAttribute('color', new THREE.BufferAttribute(cm.color, 3));
+    cg.setIndex(new THREE.BufferAttribute(cm.index, 1));
+    G.aiMesh = new THREE.InstancedMesh(cg, new THREE.MeshLambertMaterial({ vertexColors: true }), 7);
+    G.aiMesh.frustumCulled = false;
+    for (let i = 0; i < 7; i++) G.aiMesh.setColorAt(i, new THREE.Color(R.AI_COLORS[i]));
+    wo.add(G.aiMesh);
+    // スタート・ゴールのゲート(コースごとに位置を更新)
+    G.gate = mk(G.world, 'a-entity', {});
+    G.gateLabel = mk(G.gate, 'a-entity', { 'jp-text': { value: 'スタート / ゴール', width: 5.2, height: 1.1, size: 0.62, color: '#ffffff', weight: '800', double: true, outline: false } });
+    G.gateLabel.object3D.position.set(0, 7.0, 0.36);
+  }
+
+  // ============ コース作り(難易度に合わせて毎回ランダム) ============
+  function bufGeom(d) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(d.position, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(d.normal, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(d.color, 3));
+    g.setIndex(new THREE.BufferAttribute(d.index, 1));
+    return g;
+  }
+  function instanced(geom, mat, count, fill) {
+    const m = new THREE.InstancedMesh(geom, mat, count);
+    m.frustumCulled = false;
+    fill(m);
+    m.instanceMatrix.needsUpdate = true;
+    if (m.instanceColor) m.instanceColor.needsUpdate = true;
+    return m;
+  }
+  function newCourse(diffKey, seed) {
+    const wo = G.world.object3D;
+    if (G.course) for (const m of G.course) disposeMesh(m);
+    G.course = [];
+    const T = R.generateTrack(seed, diffKey);
+    G.track = T;
+    const add = (m) => { wo.add(m); G.course.push(m); return m; };
+    const road = new THREE.Mesh(bufGeom(R.buildRoad(T)), new THREE.MeshLambertMaterial({ vertexColors: true }));
+    road.frustumCulled = false;
+    add(road);
+    const sc = R.generateScenery(T, seed);
+    const rr = R.mulberry32(seed ^ 0xabcdef), col = new THREE.Color();
+    // 木(幹+葉)
+    const nT = sc.trees.length / 4;
+    const trunkG = new THREE.CylinderGeometry(0.22, 0.32, 2.4, 5); trunkG.translate(0, 1.2, 0);
+    const leafG = new THREE.ConeGeometry(1.9, 5.5, 6); leafG.translate(0, 4.9, 0);
+    const trunkM = new THREE.MeshLambertMaterial({ color: 0x6b4a2b }), leafM = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const treeFill = (isLeaf) => (m) => {
+      for (let i = 0; i < nT; i++) {
+        const s = sc.trees[i * 4 + 2], r = sc.trees[i * 4 + 3];
+        _p.set(sc.trees[i * 4], 0, sc.trees[i * 4 + 1]); _s.set(s, s * (0.9 + r * 0.5), s);
+        _q.setFromAxisAngle(_yAxis, r * 6.28);
+        _m4.compose(_p, _q, _s); m.setMatrixAt(i, _m4);
+        if (isLeaf) { col.setHSL(0.27 + r * 0.07, 0.5, 0.17 + ((r * 7) % 1) * 0.12); m.setColorAt(i, col); }
       }
-    },
-
-    changeHeight: function (d) {
-      state.rigY = Kendo.clamp(Math.round((state.rigY + d) * 100) / 100, -0.3, 1.0);
-      this.el.rig.object3D.position.y = state.rigY;   // リグのyを上下(ボタン操作時のみ。プレイ中は動かさない)
-      Store.save(); this.refreshLabels();
-    },
-
-    setPause: function (on) {
-      if (state.mode !== 'playing') return;
-      state.paused = on; this.applyUI();
-    },
-    togglePause: function () {
-      if (state.mode === 'playing') this.setPause(!state.paused);
-    },
-
-    gotoTitle: function () {
-      state.mode = 'title'; state.sub = 'menu'; state.paused = false;
-      this.hideBanner(); this.applyUI();
-    },
-
-    startMatch: function () {
-      state.mode = 'playing'; state.sub = 'menu'; state.paused = false;
-      state.me = 0; state.en = 0; state.parries = 0; state.timeLeft = CFG.matchSec; state.lastSec = -1;
-      state.zan.t = 0; state.zan.look = 0;
-      var E = Sim.foe;
-      E.ax = Sim.head.x; E.az = Sim.head.z - FOE_DIST;      // 今いる場所の正面に敵を置く(カメラは動かさない)
-      this.resetFoe();
-      this.beginReady(2.4, '構えて…');
-      this.applyUI(); this.refreshScore();
-      setText(this.el.timeText, 'のこり ' + Kendo.fmtTime(state.timeLeft));
-      this.showHint('');
-    },
-
-    beginReady: function (sec, text) {
-      state.phase = 'ready'; state.readyT = sec; state.readyStage = 0;
-      this.showBanner(text, '#ffffff', 0);
-    },
-
-    resetFoe: function () {
-      var E = Sim.foe;
-      E.st = 'guard'; E.t = 0; E.stepF = 0; E.hittable = true;
-      var D = DIFFS[state.diff];
-      E.nextAtk = D.atkMin + Math.random() * (D.atkMax - D.atkMin) + 0.8;
-      this.setTipColor('#8b6b3a');
-    },
-    setTipColor: function (c) { this.foeTip.setAttribute('material', 'color', c); },
-
-    // プレイヤーが有効打を当てた
-    playerHit: function (zone) {
-      var E = Sim.foe, D = DIFFS[state.diff];
-      if (E.st === 'guard' && Math.random() < D.block) {      // 相手に受けられた
-        SFX.parry(); buzz(state.hand === 'R' ? 'handR' : 'handL', 0.4, 50);
-        E.st = 'parried'; E.t = 0;
-        this.showBanner('受けられた!', '#90caf9', 1.0);
-        return;
+    };
+    add(instanced(trunkG, trunkM, nT, treeFill(false)));
+    add(instanced(leafG, leafM, nT, treeFill(true)));
+    // 低木
+    const nB = sc.bushes.length / 4;
+    add(instanced(new THREE.IcosahedronGeometry(1, 0), new THREE.MeshLambertMaterial({ color: 0xffffff }), nB, (m) => {
+      for (let i = 0; i < nB; i++) {
+        const s = sc.bushes[i * 4 + 2], r = sc.bushes[i * 4 + 3];
+        _p.set(sc.bushes[i * 4], 0.4 * s, sc.bushes[i * 4 + 1]); _s.set(s * 1.3, s * 0.8, s * 1.3);
+        _q.setFromAxisAngle(_yAxis, r * 6.28); _m4.compose(_p, _q, _s); m.setMatrixAt(i, _m4);
+        col.setHSL(0.24 + r * 0.1, 0.5, 0.2 + ((r * 5) % 1) * 0.12); m.setColorAt(i, col);
       }
-      SFX.hit(); buzz(state.hand === 'R' ? 'handR' : 'handL', 0.9, 80);
-      state.phase = 'zanshin'; state.zan.t = 0; state.zan.look = 0; state.zan.zone = zone;
-      E.st = 'struck'; E.t = 0; E.hittable = false; E.stepF = -0.08;
-      this.showBanner(ZONE_JP[zone] + '!', '#ffffff', 0);
-      this.showHint('残心: 相手のほうを見て!');
-    },
-
-    zanshinResult: function (ok) {
-      var zone = state.zan.zone;
-      this.showHint('');
-      if (ok) {
-        state.me++; this.refreshScore(); SFX.ippon();
-        this.showBanner(ZONE_JP[zone] + 'あり! 一本!', '#ffd54a', 0);
-      } else {
-        SFX.bad();
-        this.showBanner('残心なし… ポイントなし', '#ff8a80', 0);
+    }));
+    // コース脇のポール(スピード感の手がかり)
+    const nP = sc.posts.length / 3;
+    const postG = new THREE.BoxGeometry(0.22, 1.0, 0.22); postG.translate(0, 0.5, 0);
+    add(instanced(postG, new THREE.MeshLambertMaterial({ color: 0xffffff }), nP, (m) => {
+      _s.set(1, 1, 1); _q.identity();
+      for (let i = 0; i < nP; i++) {
+        _p.set(sc.posts[i * 3], 0, sc.posts[i * 3 + 1]); _m4.compose(_p, _q, _s); m.setMatrixAt(i, _m4);
+        col.set(sc.posts[i * 3 + 2] ? '#ffffff' : '#d32f2f'); m.setColorAt(i, col);
       }
-      state.phase = 'break'; state.breakT = ok ? 2.4 : 1.8;
-    },
-
-    // 敵が打った
-    foeScored: function (zone) {
-      state.en++; this.refreshScore(); SFX.foePoint();
-      buzz('handR', 0.8, 90); buzz('handL', 0.8, 90);
-      this.showBanner('相手の' + ZONE_JP[zone] + '! 一本', '#ff8a80', 0);
-      state.phase = 'break'; state.breakT = 2.4;
-      Sim.foe.hittable = false;
-    },
-    // 敵の攻撃を受けた
-    parried: function () {
-      state.parries++; SFX.parry();
-      buzz(state.hand === 'R' ? 'handR' : 'handL', 0.7, 70);
-      this.showBanner('受けた!', '#90caf9', 1.0);
-    },
-
-    afterBreak: function () {
-      var r = Kendo.matchOver(state.me, state.en, state.timeLeft);
-      if (r.over) { this.finish(r.result); return; }
-      this.resetFoe();
-      this.beginReady(1.6, 'つぎ…');
-    },
-
-    finish: function (result) {
-      var sc = Kendo.calcScore({ diff: state.diff, me: state.me, en: state.en, result: result, timeLeft: state.timeLeft, parries: state.parries });
-      state.result = result; state.lastScore = sc;
-      state.newBest = sc > state.best[state.diff];
-      if (state.newBest) state.best[state.diff] = sc;
-      Store.save();
-      state.mode = 'result'; state.paused = false;
-      Sim.foe.hittable = false;
-      this.hideBanner(); this.showHint('');
-      if (result === 'win') SFX.win(); else if (result === 'lose') SFX.lose(); else SFX.beep();
-      this.refreshResult();
-      this.applyUI();
-    },
-
-    refreshResult: function () {
-      var e = this.el;
-      var title = state.result === 'win' ? '勝ち!' : (state.result === 'lose' ? '負け…' : '引き分け');
-      var col = state.result === 'win' ? '#ffd54a' : (state.result === 'lose' ? '#90caf9' : '#ffffff');
-      e.rTitle.setAttribute('jp-text', 'color', col);
-      setText(e.rTitle, title);
-      setText(e.rPts, 'あなた ' + state.me + ' － ' + state.en + ' 相手');
-      setText(e.rScore, 'スコア ' + Kendo.fmtNum(state.lastScore) + (state.newBest ? '  ハイスコア更新!' : ''));
-      setText(e.rBest, DIFFS[state.diff].name + ' のベスト ' + Kendo.fmtNum(state.best[state.diff]));
-    },
-
-    // ----- 表示まわり -----
-    showBanner: function (text, color, secs) {
-      var b = this.el.banner;
-      b.setAttribute('visible', true);
-      if (b.__col !== color) { b.__col = color; b.setAttribute('jp-text', 'color', color); }
-      setText(b, text);
-      state.bannerT = secs;
-    },
-    hideBanner: function () { this.el.banner.setAttribute('visible', false); state.bannerT = 0; },
-    showHint: function (text) {
-      var h = this.el.hint;
-      h.setAttribute('visible', text !== '');
-      setText(h, text);
-    },
-    refreshScore: function () {
-      setText(this.el.scoreText, 'あなた ' + state.me + ' － ' + state.en + ' 相手');
-    },
-
-    refreshLabels: function () {
-      var e = this.el, i;
-      var cols = ['#2e7d32', '#1565c0', '#b71c1c'], dark = '#263238';
-      for (i = 0; i < 3; i++) setBg(e['bDiff' + i], i === state.diff ? cols[i] : dark);
-      setText(e.bHand, '竹刀: ' + (state.hand === 'R' ? '右手' : '左手'));
-      var h = (state.rigY >= 0 ? '+' : '') + state.rigY.toFixed(2) + 'm';
-      setText(e.tH, h); setText(e.tH2, h);
-      setText(e.tT, state.tilt + '°');
-      setText(e.tBest, 'ベスト ' + Kendo.fmtNum(state.best[state.diff]));
-    },
-
-    applyUI: function () {
-      var e = this.el;
-      var t = state.mode === 'title', p = state.mode === 'playing', r = state.mode === 'result';
-      setGroup(e.pTitle, t && state.sub === 'menu');
-      setGroup(e.pTutorial, t && state.sub === 'tutorial');
-      setGroup(e.pPause, p && state.paused);
-      setGroup(e.pResult, r);
-      setBtn(e.btnPause, p && !state.paused);
-      setBtn(e.btnExit, true);
-      e.score.setAttribute('visible', p);
-      if (!p) { this.hideBanner(); this.showHint(''); }
-      var foeVis = p;
-      e.enemyBody.setAttribute('visible', foeVis);
-      e.eShinai.setAttribute('visible', foeVis);
-      e.eArmL.setAttribute('visible', foeVis); e.eArmR.setAttribute('visible', foeVis);
-      e.eHandL.setAttribute('visible', foeVis); e.eHandR.setAttribute('visible', foeVis);
-      // 持ち手に合わせて、竹刀・ボタン位置・レーザーを切り替える
-      var main = state.hand === 'R' ? 'R' : 'L', off = main === 'R' ? 'L' : 'R';
-      e['piv' + main].setAttribute('visible', p);
-      e['piv' + off].setAttribute('visible', false);
-      var mainActive = !(p && !state.paused);          // プレイ中は持ち手のレーザーを消す
-      this.setPointer('hand' + main, mainActive);
-      this.setPointer('hand' + off, true);              // 反対の手は常にレーザー(終了・ポーズボタン用)
-      var hud = e.hud.object3D;
-      hud.position.x = main === 'R' ? -0.75 : 0.75;
-      hud.rotation.y = (main === 'R' ? 40 : -40) * Math.PI / 180;
-      this.refreshLabels();
-      this.refreshRay();
-    },
-    setPointer: function (id, on) {
-      var h = this.el[id];
-      h.setAttribute('raycaster', 'enabled', on);
-      h.setAttribute('raycaster', 'showLine', on);
-    },
-    refreshRay: function () {
-      var ids = ['handR', 'handL', 'scene'];
-      for (var i = 0; i < ids.length; i++) {
-        var c = this.el[ids[i]].components.raycaster;
-        if (c && c.refreshObjects) c.refreshObjects();
+    }));
+    // 山
+    const nM = sc.mountains.length / 5;
+    const mtG = new THREE.ConeGeometry(1, 1, 8, 1); mtG.translate(0, 0.5, 0);
+    add(instanced(mtG, new THREE.MeshLambertMaterial({ color: 0xffffff }), nM, (m) => {
+      _q.identity();
+      for (let i = 0; i < nM; i++) {
+        const b = i * 5, rad = sc.mountains[b + 2], h = sc.mountains[b + 3];
+        _p.set(sc.mountains[b], -8, sc.mountains[b + 1]); _s.set(rad, h, rad); _m4.compose(_p, _q, _s); m.setMatrixAt(i, _m4);
+        col.setHSL(0.52 + sc.mountains[b + 4] * 0.12, 0.18, 0.40 + sc.mountains[b + 4] * 0.12); m.setColorAt(i, col);
       }
+    }));
+    // 雲
+    const nC = sc.clouds.length / 4;
+    add(instanced(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff }), nC, (m) => {
+      _q.identity();
+      for (let i = 0; i < nC; i++) {
+        const b = i * 4, r = sc.clouds[b + 3];
+        _p.set(sc.clouds[b], sc.clouds[b + 1], sc.clouds[b + 2]); _s.set(r, r * 0.28, r * 0.6); _m4.compose(_p, _q, _s); m.setMatrixAt(i, _m4);
+      }
+    }));
+    // ゲート
+    const gm = R.gateMesh(T.width);
+    const gmesh = new THREE.Mesh(bufGeom(gm), new THREE.MeshLambertMaterial({ vertexColors: true }));
+    G.gate.setObject3D('mesh', gmesh);
+    G.gate.object3D.position.set(T.x[0], 0, T.z[0]);
+    G.gate.object3D.rotation.y = R.thFromTangent(T.tx[0], T.tz[0]);
+    state.difficulty = diffKey;
+    G.seed = seed;
+    setupGrid(true);
+    updateTitleTexts();
+  }
+
+  // ============ スタート位置・車・レース状態 ============
+  function setupGrid(randomSlot) {
+    const T = G.track, D = R.DIFFICULTIES[state.difficulty];
+    if (randomSlot || G.playerSlot == null) G.playerSlot = Math.floor(Math.random() * 8);
+    const rand = R.mulberry32((G.seed * 31 + 7) >>> 0);
+    G.ais = []; let ai = 0;
+    for (let k = 0; k < 8; k++) { if (k === G.playerSlot) continue; G.ais.push(R.makeAI(ai++, k, D, rand, T.width)); }
+    G.cars = G.ais.concat([{ prog: 0, d: 0, isPlayer: true }]);   // aiThink用(最後がプレイヤー)
+    const g = R.gridSlot(G.playerSlot, T.width);
+    R.sampleTrack(T, g.prog, TMP);
+    G.car = R.newCar(TMP.x + TMP.nx * g.d, TMP.z + TMP.nz * g.d, R.thFromTangent(TMP.tx, TMP.tz));
+    G.loc = { idx: 0, d: 0, along: 0, s: 0 };
+    R.locate(T, G.car.x, G.car.z, 0, T.N >> 1, G.loc);
+    G.P = R.playerParams(state.difficulty, Save.data.comfort);
+    G.inp = { accel: false, brake: false, drift: false, steer: 0, stick: 0 };
+    state.race = { t: 0, prog: g.prog, prevS: G.loc.s, lapCount: 0, lapStart: 0, lapTimes: [], finishT: -1, rank: 1, results: null, scoreRank: 0, myRank: 1 };
+    G.cdT = 0; G.cdLabel = ''; G.bumpCd = 0; G.hudT = 0; G.rankT = 0; G.popupT = 0; G.msgT = 0; G.wheelVis = 0; G.wheelAngle = 0;
+    for (const a of G.ais) R.aiPose(a, T);
+    writeAIMatrices();
+    applyView();
+  }
+  function writeAIMatrices() {
+    const m = G.aiMesh;
+    _s.set(1, 1, 1);
+    for (let i = 0; i < G.ais.length; i++) {
+      const a = G.ais[i];
+      _q.setFromAxisAngle(_yAxis, a.th); _p.set(a.x, 0, a.z);
+      _m4.compose(_p, _q, _s); m.setMatrixAt(i, _m4);
+    }
+    m.instanceMatrix.needsUpdate = true;
+  }
+  // 車を動かすのではなく、世界を逆に動かす(カメラ=リグは動かさない)
+  function applyView() {
+    const c = G.car, cs = Math.cos(c.th), sn = Math.sin(c.th);
+    const w = G.world.object3D;
+    w.position.set(-(c.x * cs - c.z * sn), 0, -(c.x * sn + c.z * cs));
+    w.rotation.y = -c.th;
+  }
+  function recenter() {
+    const o = G.cam.object3D;
+    _e.setFromQuaternion(o.quaternion, 'YXZ');
+    G.drive.object3D.position.set(o.position.x, 0, o.position.z);
+    G.drive.object3D.rotation.y = _e.y;
+  }
+  function applyFloor() { G.rig.object3D.position.y = Save.data.floor; }
+
+  // ============ 運転席 ============
+  function buildCockpit() {
+    const c = G.cockpit;
+    const mat = (col) => ({ color: col, roughness: 1, metalness: 0 });
+    const box = (pos, w, h, d, col, rot) => { const e = mk(c, 'a-box', { position: pos, width: w, height: h, depth: d, material: mat(col) }); if (rot) e.setAttribute('rotation', rot); return e; };
+    box('0 0.78 -0.85', 1.7, 0.14, 0.5, '#202028');                 // ダッシュボード
+    G.hood = box('0 0.72 -1.8', 1.7, 0.12, 1.3, '#ec407a');          // ボンネット
+    box('-0.82 1.25 -0.7', 0.07, 0.95, 0.07, '#202028', '18 0 0');   // Aピラー
+    box('0.82 1.25 -0.7', 0.07, 0.95, 0.07, '#202028', '18 0 0');
+    box('0 1.74 -0.58', 1.7, 0.07, 0.35, '#202028');                 // フロントヘッダー
+    box('-0.95 0.7 0.1', 0.1, 0.4, 1.5, '#202028');                  // ドア
+    box('0.95 0.7 0.1', 0.1, 0.4, 1.5, '#202028');
+    box('0 0.55 0.9', 1.9, 0.5, 0.1, '#202028');                     // 背もたれの後ろ
+    // ハンドル(両手の位置に追従して回る)
+    G.wheel = mk(c, 'a-entity', { position: '0 0.95 -0.55', rotation: '-62 0 0' });
+    G.wheelSpin = mk(G.wheel, 'a-entity', {});
+    mk(G.wheelSpin, 'a-torus', { radius: 0.17, 'radius-tubular': 0.024, 'segments-radial': 8, 'segments-tubular': 24, material: mat('#111114') });
+    mk(G.wheelSpin, 'a-box', { width: 0.34, height: 0.035, depth: 0.035, material: mat('#3a3a44') });
+    mk(G.wheelSpin, 'a-box', { position: '0 -0.085 0', width: 0.035, height: 0.17, depth: 0.035, material: mat('#3a3a44') });
+    mk(G.wheelSpin, 'a-cylinder', { radius: 0.045, height: 0.05, rotation: '90 0 0', material: mat('#ec407a') });
+    // 速度表示(ダッシュボード)
+    G.speedLabel = mk(c, 'a-entity', { position: '0.5 0.9 -0.78', rotation: '-45 0 0', 'jp-text': { value: '0 km/h', width: 0.5, height: 0.14, size: 0.08, color: '#9be7ff', align: 'right', outline: false, bg: 'rgba(0,0,0,0.5)' } });
+    // いつでも押せる小さなボタン(レーザーを向けて押す)
+    P.mini = mk(c, 'a-entity', { position: '-0.52 0.91 -0.78', rotation: '-45 0 0' });
+    btn(P.mini, 'ポーズ', 0, 0.065, 0.3, 0.11, 0.065, '#1565c0', 'pause');
+    btn(P.mini, '終了', 0, -0.065, 0.3, 0.11, 0.065, '#b71c1c', 'exit');
+  }
+
+  // ============ HUD(画面端。カメラには付くが、カメラ自体は動かさない) ============
+  function buildHud() {
+    const h = G.hud = mk(G.cam, 'a-entity', {});
+    G.timeLabel = mk(h, 'a-entity', { position: '-0.62 0.4 -1.4', 'jp-text': { value: 'タイム 0:00.00', width: 0.82, height: 0.2, size: 0.095, color: '#ffffff', align: 'left', bg: 'rgba(0,0,0,0.5)' } });
+    G.lapLabel = mk(h, 'a-entity', { position: '0.62 0.37 -1.4', 'jp-text': { value: 'ラップ 1/3\n順位 1位/8人', width: 0.82, height: 0.27, size: 0.085, color: '#ffffff', align: 'left', bg: 'rgba(0,0,0,0.5)' } });
+    G.popup = mk(h, 'a-entity', { position: '0 0.3 -2.2', visible: false, 'jp-text': { value: '', width: 1.5, height: 0.55, size: 0.17, color: '#ffe066', bg: 'rgba(0,0,0,0.6)' } });
+    G.msg = mk(h, 'a-entity', { position: '0 0.12 -2.2', visible: false, 'jp-text': { value: '', width: 1.3, height: 0.22, size: 0.12, color: '#ffffff', bg: 'rgba(0,0,0,0.55)' } });
+    // カウントダウン(運転席に固定=ボンネットの先に見える)
+    G.count = mk(G.drive, 'a-entity', { position: '0 1.7 -4.2', visible: false, 'jp-text': { value: '3', width: 1.8, height: 1.8, size: 1.5, color: '#ffffff', weight: '800' } });
+  }
+
+  // ============ メニュー ============
+  function buildUI() {
+    const ui = G.ui;
+    // ---- タイトル ----
+    const T = P.title = mk(ui, 'a-entity', { position: '0 1.65 ' + PANEL_Z });
+    bgPlane(T, 4.4, 2.8, '#0b2a45', 0.92);
+    G.titleMain = txt(T, 'スピードレーサー', 0, 0.98, 4.0, 0.6, 0.36, '#ffd84a');
+    G.titleSub = txt(T, 'むずかしさを えらんで スタート！', 0, 0.62, 4.0, 0.28, 0.14, '#e8f4ff');
+    G.diffBtn = {}; G.bestLbl = {};
+    [['easy', -1.4], ['normal', 0], ['hard', 1.4]].forEach(([k, x]) => {
+      G.diffBtn[k] = btn(T, R.DIFFICULTIES[k].label, x, 0.22, 1.25, 0.46, 0.17, '#2b4a66', 'diff', k);
+      G.bestLbl[k] = txt(T, 'ベスト --:--.--', x, -0.1, 1.3, 0.2, 0.1, '#cfe8ff');
+    });
+    G.courseInfo = txt(T, '', 0, -0.32, 4.0, 0.22, 0.11, '#cfe8ff');
+    G.startBtn = btn(T, 'スタート', 0, -0.66, 2.0, 0.48, 0.23, '#2e9e44', 'start');
+    btn(T, 'あそびかた', -1.6, -1.02, 1.0, 0.3, 0.12, '#37474f', 'tutorial');
+    G.comfortBtn = btn(T, '', -0.5, -1.02, 1.2, 0.3, 0.115, '#37474f', 'comfort');
+    btn(T, '向きリセット', 0.7, -1.02, 1.2, 0.3, 0.115, '#37474f', 'recenter');
+    btn(T, '終了', 1.75, -1.02, 0.7, 0.3, 0.12, '#b71c1c', 'exit');
+    btn(T, '− 5cm', -1.0, -1.34, 0.7, 0.26, 0.11, '#37474f', 'floor', -0.05);
+    G.floorLbl = txt(T, '', 0, -1.34, 1.8, 0.26, 0.115, '#ffffff');
+    btn(T, '＋ 5cm', 1.0, -1.34, 0.7, 0.26, 0.11, '#37474f', 'floor', 0.05);
+    // ---- 操作説明(スライド) ----
+    const U = P.tutorial = mk(ui, 'a-entity', { position: '0 1.65 ' + PANEL_Z });
+    bgPlane(U, 4.4, 2.8, '#0b2a45', 0.95);
+    G.tutHead = txt(U, 'あそびかた  1/5', 0, 1.1, 4.0, 0.4, 0.2, '#ffd84a');
+    G.slides = [];
+    const slide = (build) => { const g = mk(U, 'a-entity', {}); build(g); G.slides.push(g); g.object3D.visible = false; };
+    const line = (g, s, y, size, color, x, align, w) => txt(g, s, x == null ? 0 : x, y, w || 3.9, 0.3, size || 0.17, color || '#ffffff', { align: align || 'left' });
+    slide((g) => { // 1 ゲームの流れ
+      line(g, 'レースの ながれ', 0.7, 0.24, '#ffd84a', 0, 'center');
+      line(g, '① むずかしさを えらぶ', 0.3, 0.19);
+      line(g, '② 3・2・1・0 で スタート！', -0.05, 0.19);
+      line(g, '③ コースを 3周 して ゴール！', -0.4, 0.19);
+      line(g, '④ ライバル7人より はやく ゴールしよう', -0.75, 0.19);
+    });
+    slide((g) => { // 2 アクセルとブレーキ
+      line(g, 'アクセルと ブレーキ', 0.7, 0.24, '#ffd84a', 0, 'center');
+      const circ = (y, col, ch) => {
+        const c = mk(g, 'a-entity', { position: '-1.5 ' + y + ' 0', geometry: { primitive: 'circle', radius: 0.36, segments: 24 }, material: { shader: 'flat', color: col } });
+        txt(c, ch, 0, 0, 0.7, 0.7, 0.5, '#ffffff', { weight: '900' });
+      };
+      circ(0.3, '#2e9e44', 'A'); circ(-0.4, '#c62828', 'B');
+      line(g, 'Aボタン ＝ アクセル（すすむ）', 0.3, 0.2, '#ffffff', 0.85, 'left', 2.8);
+      line(g, 'Bボタン ＝ ブレーキ（とまる）', -0.4, 0.2, '#ffffff', 0.85, 'left', 2.8);
+      line(g, '※ どちらも 右手の コントローラーの ボタン', -0.88, 0.13, '#cfe8ff', 0, 'center');
+    });
+    slide((g) => { // 3 ハンドル
+      line(g, 'ハンドル', 0.7, 0.24, '#ffd84a', 0, 'center');
+      G.tutWheel = mk(g, 'a-entity', { position: '-1.35 -0.1 0' });
+      mk(G.tutWheel, 'a-torus', { radius: 0.5, 'radius-tubular': 0.07, 'segments-radial': 8, 'segments-tubular': 28, material: { shader: 'flat', color: '#cfd8dc' } });
+      mk(G.tutWheel, 'a-box', { width: 1.0, height: 0.08, depth: 0.08, material: { shader: 'flat', color: '#90a4ae' } });
+      mk(G.tutWheel, 'a-sphere', { position: '-0.5 0 0.05', radius: 0.12, material: { shader: 'flat', color: '#ffd84a' } });
+      mk(G.tutWheel, 'a-sphere', { position: '0.5 0 0.05', radius: 0.12, material: { shader: 'flat', color: '#ffd84a' } });
+      line(g, 'りょうてに コントローラーを もって', 0.42, 0.16, '#ffffff', 0.75, 'left', 2.9);
+      line(g, 'ハンドルを まわすように かたむける', 0.1, 0.16, '#ffffff', 0.75, 'left', 2.9);
+      line(g, '右に まわす → 右に まがる', -0.25, 0.16, '#ffe066', 0.75, 'left', 2.9);
+      line(g, '左に まわす → 左に まがる', -0.55, 0.16, '#ffe066', 0.75, 'left', 2.9);
+      line(g, '※ すわったまま、からだは うごかさなくて OK', -0.88, 0.13, '#cfe8ff', 0.2, 'center');
+    });
+    slide((g) => { // 4 ドリフト
+      line(g, 'ドリフト', 0.7, 0.24, '#ffd84a', 0, 'center');
+      const zr = mk(g, 'a-entity', { position: '-1.5 0.05 0', geometry: { primitive: 'box', width: 0.5, height: 0.85, depth: 0.05 }, material: { shader: 'flat', color: '#ef6c00' } });
+      txt(zr, 'ZR', 0, 0, 0.5, 0.4, 0.22, '#ffffff', { weight: '900' }).object3D.position.z = 0.04;
+      line(g, '右トリガー（ZR）を おしながら', 0.4, 0.17, '#ffffff', 0.75, 'left', 2.9);
+      line(g, 'スティックを たおした ほうへ', 0.05, 0.17, '#ffffff', 0.75, 'left', 2.9);
+      line(g, 'ぐいっと 曲がる！', -0.3, 0.2, '#ffe066', 0.75, 'left', 2.9);
+      line(g, 'つかいすぎると スピードが おちるよ', -0.75, 0.15, '#cfe8ff', 0.75, 'left', 2.9);
+    });
+    slide((g) => { // 5 そのほか
+      line(g, 'そのほか', 0.7, 0.24, '#ffd84a', 0, 'center');
+      line(g, 'X・Yボタン ＝ ポーズ（中に「終了」あり）', 0.3, 0.17);
+      line(g, 'ダッシュボードの 小さな ボタンも', -0.05, 0.17);
+      line(g, '  レーザーを むけて おせます', -0.4, 0.17);
+      line(g, 'ゆかの高さ・酔い対策は タイトルで せってい', -0.8, 0.16, '#cfe8ff');
+    });
+    G.tutPrev = btn(U, 'もどる', -1.5, -1.2, 1.1, 0.34, 0.15, '#37474f', 'slide', -1);
+    G.tutSkip = btn(U, 'スキップ', 0, -1.2, 1.2, 0.34, 0.13, '#37474f', 'tutskip');
+    G.tutNext = btn(U, 'つぎへ', 1.5, -1.2, 1.4, 0.34, 0.16, '#2e9e44', 'slide', 1);
+    // ---- ポーズ ----
+    const Z = P.pause = mk(ui, 'a-entity', { position: '0 1.95 ' + PANEL_Z });
+    bgPlane(Z, 3.6, 2.3, '#0b2a45', 0.94);
+    txt(Z, 'ポーズ', 0, 0.85, 3.0, 0.5, 0.3, '#ffd84a');
+    btn(Z, '再開', -0.95, 0.3, 1.7, 0.42, 0.18, '#2e9e44', 'resume');
+    btn(Z, 'やりなおし', 0.95, 0.3, 1.7, 0.42, 0.17, '#1565c0', 'restart');
+    btn(Z, 'タイトルへ', -0.95, -0.22, 1.7, 0.42, 0.17, '#37474f', 'title');
+    btn(Z, '終了', 0.95, -0.22, 1.7, 0.42, 0.18, '#b71c1c', 'exit');
+    btn(Z, '− 5cm', -1.0, -0.8, 0.7, 0.26, 0.11, '#37474f', 'floor', -0.05);
+    G.floorLbl2 = txt(Z, '', 0, -0.8, 1.8, 0.26, 0.115, '#ffffff');
+    btn(Z, '＋ 5cm', 1.0, -0.8, 0.7, 0.26, 0.11, '#37474f', 'floor', 0.05);
+    // ---- リザルト ----
+    const S = P.result = mk(ui, 'a-entity', { position: '0 1.65 ' + PANEL_Z });
+    bgPlane(S, 4.9, 2.8, '#0b2a45', 0.94);
+    txt(S, 'ゴール！', -1.2, 1.02, 2.2, 0.5, 0.32, '#ffd84a');
+    G.resRank = txt(S, '', -1.2, 0.58, 2.4, 0.34, 0.2, '#ffffff');
+    G.resTime = txt(S, '', -1.2, 0.22, 2.4, 0.36, 0.25, '#ffffff');
+    G.resHigh = txt(S, '', -1.2, -0.12, 2.4, 0.3, 0.14, '#ffd84a');
+    G.resLaps = [0, 1, 2].map((i) => txt(S, '', -1.2, -0.4 - i * 0.23, 2.4, 0.24, 0.14, '#cfe8ff'));
+    txt(S, 'けっか', 1.35, 1.02, 2.0, 0.34, 0.2, '#ffd84a');
+    G.resRows = [];
+    for (let i = 0; i < 8; i++) G.resRows.push(txt(S, '', 1.1, 0.72 - i * 0.215, 2.3, 0.22, 0.135, '#ffffff', { align: 'left' }));
+    btn(S, 'もう一度', -1.85, -1.2, 1.1, 0.4, 0.15, '#2e9e44', 'restart');
+    btn(S, 'あたらしいコース', -0.55, -1.2, 1.5, 0.4, 0.14, '#1565c0', 'newcourse');
+    btn(S, 'タイトルへ', 0.8, -1.2, 1.2, 0.4, 0.14, '#37474f', 'title');
+    btn(S, '終了', 1.85, -1.2, 0.8, 0.4, 0.15, '#b71c1c', 'exit');
+  }
+
+  function updateTitleTexts() {
+    if (!G.bestLbl) return;
+    for (const k of ['easy', 'normal', 'hard']) {
+      const best = Save.data.scores[k][0];
+      setLabel(G.bestLbl[k], 'ベスト ' + (best ? R.formatTime(best) : '--:--.--'));
+      G.diffBtn[k].components['ui-button'] && G.diffBtn[k].components['ui-button'].setStyle(k === state.difficulty ? '#ffd54f' : '#2b4a66', k === state.difficulty ? '#1a1a1a' : '#ffffff');
+    }
+    const D = R.DIFFICULTIES[state.difficulty];
+    setLabel(G.courseInfo, 'コース: 1周 ' + D.lapLength + 'm × 3周   ライバル 7人');
+    const fl = Save.data.floor, fs = 'ゆかの高さ ' + (fl >= 0 ? '+' : '−') + Math.round(Math.abs(fl) * 100) + 'cm';
+    setLabel(G.floorLbl, fs); setLabel(G.floorLbl2, fs);
+    if (G.comfortBtn.components['ui-button']) G.comfortBtn.components['ui-button'].setLabelText('酔い対策: ' + (Save.data.comfort ? 'ON' : 'OFF'));
+    setLabel(G.titleSub, G.titleNote || 'むずかしさを えらんで スタート！');
+  }
+
+  // ============ 画面の切り替え ============
+  G.lasersOn = () => state.mode !== 'playing' || state.paused;
+  function refreshLasers() {
+    for (const h of [G.leftHand, G.rightHand]) { const c = h && h.components['hand-input']; if (c) c.applyLaser(); }
+  }
+  function dispatch(ev) {
+    const n = R.reduce(state, ev);
+    if (n !== state) Object.assign(state, n);
+    syncScreens();
+  }
+  function syncScreens() {
+    const m = state.mode;
+    const title = m === 'title' && state.screen === 'main', tut = m === 'title' && state.screen === 'tutorial';
+    const pause = m === 'playing' && state.paused, result = m === 'result', playing = m === 'playing';
+    setPanel(P.title, title); setPanel(P.tutorial, tut); setPanel(P.pause, pause); setPanel(P.result, result);
+    setPanel(P.mini, playing && !pause);
+    G.hud.object3D.visible = playing && !pause;
+    G.hood.object3D.visible = !(title || tut || result);
+    G.wheel.object3D.visible = playing;
+    G.speedLabel.object3D.visible = playing;
+    if (!playing) G.count.object3D.visible = false;
+    if (tut) updateTutorial();
+    updateTitleTexts();
+    refreshLasers();
+    if (!(playing && !pause)) SFX.silence();
+  }
+  function updateTutorial() {
+    const last = state.slide === R.SLIDE_COUNT - 1, toStart = state.then === 'start';
+    G.slides.forEach((g, i) => { g.object3D.visible = i === state.slide; });
+    setLabel(G.tutHead, 'あそびかた  ' + (state.slide + 1) + '/' + R.SLIDE_COUNT);
+    const nb = G.tutNext.components['ui-button'], pb = G.tutPrev.components['ui-button'], sb = G.tutSkip.components['ui-button'];
+    if (nb) { nb.setLabelText(last ? (toStart ? 'レースへ！' : 'とじる') : 'つぎへ'); }
+    if (pb) pb.setStyle(state.slide === 0 ? '#263238' : '#37474f', state.slide === 0 ? '#78909c' : '#ffffff');
+    if (sb) sb.setLabelText(toStart ? 'スキップ' : 'とじる');
+  }
+
+  // ============ ゲームの流れ ============
+  function selectDifficulty(k) {
+    if (state.mode !== 'title') return;
+    dispatch({ type: 'difficulty', value: k });
+    Save.data.difficulty = k; Save.save();
+    newCourse(k, rndSeed());
+  }
+  function startRace() {
+    SFX.init(); recenter(); setupGrid(true);
+    G.count.object3D.visible = false;
+    dispatch({ type: 'start' });
+    G.cdT = 0; G.cdLabel = '';
+    applyView();
+  }
+  function endTutorial() {
+    const toStart = state.then === 'start';
+    dispatch({ type: 'tutorialEnd' });
+    Save.data.tutorialSeen = true; Save.save();
+    if (toStart) startRace();
+  }
+  function togglePause() {
+    if (state.mode !== 'playing') return;
+    dispatch({ type: state.paused ? 'resume' : 'pause' });
+  }
+  G.togglePause = togglePause;
+  function toTitle() {
+    dispatch({ type: 'title' });
+    G.titleNote = null;
+    setupGrid(true);
+    updateTitleTexts();
+  }
+  function exitApp() {
+    SFX.silence();
+    const inVR = G.scene.is('vr-mode');
+    toTitle();
+    G.titleNote = 'ゲームを おわりました。もう一度 あそぶには「VR」ボタンを おしてね';
+    updateTitleTexts();
+    if (inVR) { try { G.scene.exitVR(); } catch (e) { } }
+  }
+  G.act = function (action, arg) {
+    switch (action) {
+      case 'diff': selectDifficulty(arg); break;
+      case 'start':
+        if (!Save.data.tutorialSeen) dispatch({ type: 'openTutorial', then: 'start' });
+        else startRace();
+        break;
+      case 'tutorial': dispatch({ type: 'openTutorial', then: 'title' }); break;
+      case 'slide':
+        if (+arg > 0 && state.slide === R.SLIDE_COUNT - 1) endTutorial();
+        else dispatch({ type: 'slide', delta: +arg });
+        break;
+      case 'tutskip': endTutorial(); break;
+      case 'comfort': Save.data.comfort = !Save.data.comfort; Save.save(); G.P = R.playerParams(state.difficulty, Save.data.comfort); updateTitleTexts(); break;
+      case 'recenter': recenter(); break;
+      case 'floor': Save.data.floor = R.clamp(Math.round((Save.data.floor + (+arg)) * 100) / 100, -0.6, 0.6); Save.save(); applyFloor(); updateTitleTexts(); break;
+      case 'pause': if (state.mode === 'playing' && !state.paused) dispatch({ type: 'pause' }); break;
+      case 'resume': dispatch({ type: 'resume' }); break;
+      case 'restart': startRace(); break;
+      case 'newcourse': newCourse(state.difficulty, rndSeed()); startRace(); break;
+      case 'title': toTitle(); break;
+      case 'exit': exitApp(); break;
     }
   };
 
-  // ---------------- 竹刀の追跡と打突判定 ----------------
-  AFRAME.registerComponent('shinai-tracker', {
-    init: function () {
-      this.prev = new V3(); this.hasPrev = false; this.swingCool = 0; this.hitCool = 0; this.hintT = 0;
-      this.tilt = -999; this.tipL = new V3(); this.midL = new V3(); this.raw = new V3();
-      this.seg = { t: 0, d: 0 };
-    },
-    tick: function (time, delta) {
-      Game.cacheEls();
-      var G = Game.el;
-      var dt = Math.min(Math.max(delta / 1000, 0.004), 0.05);
-      var rigY = state.rigY;
-      // 頭(リグ座標+リグのy = ワールド座標)と視線
-      var cp = G.cam.object3D.position;
-      Sim.head.set(cp.x, cp.y + rigY, cp.z);
-      Sim.fwd.set(0, 0, -1).applyQuaternion(G.cam.object3D.quaternion);
-      // 竹刀の向き(角度が変わったときだけ計算)
-      if (this.tilt !== state.tilt) {
-        this.tilt = state.tilt;
-        var r = state.tilt * Math.PI / 180;
-        this.tipL.set(0, Math.sin(r) * SH_L, -Math.cos(r) * SH_L);
-        this.midL.set(0, Math.sin(r) * SH_L * 0.55, -Math.cos(r) * SH_L * 0.55);
-        G.pivR.object3D.rotation.x = r; G.pivL.object3D.rotation.x = r;
-      }
-      var hand = (state.hand === 'R' ? G.handR : G.handL).object3D;
-      var g = Sim.grip;
-      g.set(hand.position.x, hand.position.y + rigY, hand.position.z);
-      Sim.tip.copy(this.tipL).applyQuaternion(hand.quaternion).add(g);
-      Sim.mid.copy(this.midL).applyQuaternion(hand.quaternion).add(g);
-      // プレイヤーの被打突部位(敵の攻撃の的)
-      Sim.pz.men.set(Sim.head.x, Sim.head.y + 0.08, Sim.head.z);
-      Sim.pz['do'].set(Sim.head.x, Sim.head.y - 0.42, Sim.head.z);
-      Sim.pz.kote.copy(g);
-      // 速度(トラッキングの飛びは無視)
-      var spd = 0;
-      if (this.hasPrev) {
-        this.raw.copy(Sim.tip).sub(this.prev).multiplyScalar(1 / dt);
-        var rs = this.raw.length();
-        if (rs < 25) { Sim.vel.lerp(this.raw, 0.6); spd = Sim.vel.length(); } else { Sim.vel.set(0, 0, 0); }
-      }
-      Sim.speed = spd;
-      this.prev.copy(Sim.tip); this.hasPrev = true;
+  // ============ 毎フレームの処理 ============
+  function updateWheel(dt) {
+    const c = G.car;
+    let valid = false;
+    const lh = G.leftHand.object3D, rh = G.rightHand.object3D;
+    if (G.scene.is('vr-mode') && lh.visible && rh.visible) {
+      lh.getWorldPosition(_vL); rh.getWorldPosition(_vR);
+      G.drive.object3D.worldToLocal(_vL); G.drive.object3D.worldToLocal(_vR);
+      if (Math.hypot(_vR.x - _vL.x, _vR.y - _vL.y) > 0.08) { G.wheelAngle = R.wheelAngle(_vL.x, _vL.y, _vL.z, _vR.x, _vR.y, _vR.z); valid = true; }
+    }
+    input.wheelValid = valid;
+    input.wheelSteer = valid && state.mode === 'playing' ? R.steerFromAngle(G.wheelAngle) : 0;
+    const key = (input.keyR ? 1 : 0) - (input.keyL ? 1 : 0);
+    const target = valid ? G.wheelAngle : -key * 1.1;
+    G.wheelVis += (target - G.wheelVis) * Math.min(1, 18 * dt);
+    G.wheelSpin.object3D.rotation.z = G.wheelVis;
+    // ハンドルは両手の中間に追従(範囲は制限)。手が無ければ定位置へ
+    const wp = G.wheel.object3D.position, k = Math.min(1, 8 * dt);
+    let tx = 0, ty = 0.95, tz = -0.55;
+    if (valid && state.mode === 'playing') {
+      tx = R.clamp((_vL.x + _vR.x) / 2, -0.45, 0.45); ty = R.clamp((_vL.y + _vR.y) / 2, 0.7, 1.1); tz = R.clamp((_vL.z + _vR.z) / 2, -0.8, -0.4);
+    }
+    wp.x += (tx - wp.x) * k; wp.y += (ty - wp.y) * k; wp.z += (tz - wp.z) * k;
+  }
 
-      if (state.mode !== 'playing' || state.paused) return;
-      this.swingCool -= dt; this.hitCool -= dt; this.hintT -= dt;
-      if (spd > 3.2 && this.swingCool <= 0) { SFX.swing(spd); this.swingCool = 0.28; }
-      if (this.hintT <= 0 && this.hintOn) { this.hintOn = false; if (state.phase === 'fight') Game.showHint(''); }
+  function showPopup(text, sec) { setLabel(G.popup, text); G.popup.object3D.visible = true; G.popupT = sec; }
+  function showMsg(text, sec) { setLabel(G.msg, text); G.msg.object3D.visible = true; G.msgT = sec; }
 
-      // 打突判定: 敵が打たれ得る状態で、竹刀の先寄りが部位に触れ、速さと向きが合えば有効
-      var E = Sim.foe;
-      if (state.phase === 'fight' && E.hittable && this.hitCool <= 0 && spd >= CFG.minSpeed) {
-        var names = ['men', 'do', 'kote'], best = -1, bestRatio = 9, i;
-        for (i = 0; i < 3; i++) {
-          var n = names[i], Z = Sim.zone[n];
-          Kendo.closestOnSegment(Sim.mid.x, Sim.mid.y, Sim.mid.z, Sim.tip.x, Sim.tip.y, Sim.tip.z, Z.x, Z.y, Z.z, this.seg);
-          var ratio = this.seg.d / (CFG.zoneR[n] + 0.03);
-          if (ratio <= 1 && ratio < bestRatio) { bestRatio = ratio; best = i; }
-        }
-        if (best >= 0) {
-          var zn = names[best];
-          this.hitCool = 0.5;
-          if (Kendo.strikeValid(zn, Sim.vel.x, Sim.vel.y, Sim.vel.z)) Game.playerHit(zn);
-          else { SFX.soft(); Game.showHint(zn === 'do' ? '横にふりぬこう' : '大きくふり下ろそう'); this.hintT = 1.2; this.hintOn = true; }
-        }
+  function updateCount(dt) {
+    G.cdT += dt;
+    const cl = R.countdownLabel(G.cdT);
+    if (cl.label !== G.cdLabel) {
+      G.cdLabel = cl.label;
+      if (cl.label === '') G.count.object3D.visible = false;
+      else { G.count.object3D.visible = true; setLabel(G.count, cl.label); }
+      if (cl.label === '3' || cl.label === '2' || cl.label === '1') SFX.count();
+    }
+    if (cl.go && state.phase === 'countdown') { dispatch({ type: 'go' }); SFX.go(); }
+  }
+
+  function updateHud(dt) {
+    const Rc = state.race, car = G.car;
+    G.hudT -= dt;
+    if (G.hudT <= 0) {
+      G.hudT = 0.066;
+      setLabel(G.timeLabel, 'タイム ' + R.formatTime(Rc.t));
+      setLabel(G.speedLabel, Math.round(car.v * 3.6) + ' km/h');
+    }
+    G.rankT -= dt;
+    if (G.rankT <= 0) {
+      G.rankT = 0.25;
+      let r = 1;
+      for (let i = 0; i < G.ais.length; i++) if (G.ais[i].prog > Rc.prog) r++;
+      Rc.rank = r;
+      setLabel(G.lapLabel, 'ラップ ' + Math.min(Rc.lapCount + 1, R.LAPS) + '/' + R.LAPS + '\n順位 ' + r + '位/8人');
+      // 逆走の注意
+      R.sampleTrack(G.track, G.loc.s, TMP);
+      const along = -Math.sin(car.th) * TMP.tx - Math.cos(car.th) * TMP.tz;
+      const wrong = Rc.t > 4 && car.v > 5 && along < -0.3;
+      if (wrong && !G.wrongWay) { G.wrongWay = true; showMsg('逆走です！', 9999); }
+      else if (!wrong && G.wrongWay) { G.wrongWay = false; G.msgT = 0.01; }
+    }
+    if (G.popupT > 0) { G.popupT -= dt; if (G.popupT <= 0) G.popup.object3D.visible = false; }
+    if (G.msgT > 0) { G.msgT -= dt; if (G.msgT <= 0) G.msg.object3D.visible = false; }
+  }
+
+  function stepRace(dt) {
+    const T = G.track, Rc = state.race, car = G.car, P2 = G.P, inp = G.inp;
+    Rc.t += dt;
+    const key = (input.keyR ? 1 : 0) - (input.keyL ? 1 : 0);
+    inp.accel = input.accel || input.keyUp;
+    inp.brake = input.brake || input.keyDown;
+    inp.drift = input.drift || input.keyDrift;
+    inp.steer = Math.abs(input.wheelSteer) > Math.abs(key) ? input.wheelSteer : key;
+    inp.stick = Math.abs(input.stick) > 0.01 ? input.stick : key;
+    P2.offroad = Math.abs(G.loc.d) > T.width / 2 + 2.4;
+    R.stepCar(car, inp, dt, P2);
+    R.locate(T, car.x, car.z, G.loc.idx, 25, G.loc);
+    if (R.applyBoundary(T, car, G.loc, T.width / 2 + 45)) R.locate(T, car.x, car.z, G.loc.idx, 25, G.loc);
+    Rc.prog += R.wrapDiff(G.loc.s - Rc.prevS, T.L); Rc.prevS = G.loc.s;
+    // ライバル
+    const me = G.cars[G.cars.length - 1]; me.prog = Rc.prog; me.d = G.loc.d;
+    for (let i = 0; i < G.ais.length; i++) { const a = G.ais[i]; if (!a.started && Rc.t >= a.startDelay) a.started = true; R.aiThink(i, G.cars, T, dt); }
+    G.bumpCd -= dt;
+    for (let i = 0; i < G.ais.length; i++) {
+      const a = G.ais[i];
+      R.stepAI(a, T, dt, Rc.t, { laps: R.LAPS }); R.aiPose(a, T);
+      if (R.carCollide(car.x, car.z, car.th, a.x, a.z, a.th, CARCOL)) {
+        car.x += CARCOL.nx * CARCOL.pen; car.z += CARCOL.nz * CARCOL.pen; car.v *= (1 - 5 * dt);
+        if (G.bumpCd <= 0 && car.v > 3) { SFX.bump(); G.bumpCd = 0.35; }
       }
     }
-  });
-
-  // ---------------- 敵NPC ----------------
-  AFRAME.registerComponent('enemy-ai', {
-    init: function () {
-      Game.cacheEls();
-      var G = Game.el;
-      var L = SH_L;
-      var E = Sim.foe = {
-        st: 'guard', t: 0, tar: 'men', windT: 1, strikeT: 0.5, nextAtk: 3, clock: 0,
-        ax: 0, az: -FOE_DIST, x: 0, z: -FOE_DIST, yaw: 0, c: 1, s: 0, stepF: 0, hittable: true,
-        T: new V3(), U: new V3(), fT: new V3(), fU: new V3(), sT: new V3(), sU: new V3(), eT: new V3(), eU: new V3(),
-        gT: new V3(), gU: new V3(), wT: new V3(), wU: new V3()
-      };
-      this.E = E; this.L = L;
-      // 構えと振りかぶりの姿勢(敵のローカル座標: +Zがプレイヤー側)。h=柄の端(手), u=竹刀の向き
-      function pose(h, u) { var v = new V3(u[0], u[1], u[2]).normalize(); return { h: h, u: [v.x, v.y, v.z] }; }
-      this.P = {
-        guard: pose([0.06, 1.02, 0.22], [0.03, 0.64, 0.77]),
-        men:   pose([0.04, 1.70, 0.02], [0.0, 0.75, -0.66]),
-        'do':  pose([0.28, 1.18, 0.12], [0.9, 0.25, -0.35]),
-        kote:  pose([0.10, 1.30, 0.20], [0.05, 0.55, 0.83])
-      };
-      this.tipColors = { men: '#ff3b30', 'do': '#2f7bff', kote: '#ffd60a' };   // 攻撃のサイン
-      this.yoff = { men: 0.12, 'do': 0.0, kote: -0.1 };
-      this.H = new V3(); this.Hr = new V3(); this.tmp = new V3(); this.tmp2 = new V3(); this.q = new THREE.Quaternion();
-      this.seg = { t: 0, d: 0 };
-      this.els = { body: G.enemyBody.object3D, shin: G.eShinai.object3D, armL: G.eArmL.object3D, armR: G.eArmR.object3D, hL: G.eHandL.object3D, hR: G.eHandR.object3D };
-      // 初期姿勢
-      this.localPose(this.P.guard, E.T, E.U);
-      E.fT.copy(E.T); E.fU.copy(E.U);
-    },
-    toWorld: function (lx, ly, lz, out) {
-      var E = this.E;
-      return out.set(E.x + lx * E.c + lz * E.s, ly, E.z - lx * E.s + lz * E.c);
-    },
-    localPose: function (p, outT, outU) {
-      var E = this.E;
-      outU.set(p.u[0] * E.c + p.u[2] * E.s, p.u[1], -p.u[0] * E.s + p.u[2] * E.c);
-      this.toWorld(p.h[0], p.h[1], p.h[2], outT).addScaledVector(outU, this.L);
-    },
-    aimStick: function (obj, a, b, stretch) {
-      // aを始点に、bの向きへ+Zを向ける(stretch=trueなら長さに合わせて伸ばす)
-      var v = this.tmp2.copy(b).sub(a); var len = v.length();
-      obj.position.copy(a);
-      if (len > 1e-5) { v.multiplyScalar(1 / len); obj.quaternion.setFromUnitVectors(Z_AXIS, v); }
-      if (stretch) obj.scale.set(1, 1, Math.max(len, 0.01));
-    },
-    beginWind: function () {
-      var E = this.E, D = DIFFS[state.diff];
-      E.st = 'windup'; E.t = 0;
-      E.tar = Kendo.pickTarget(Math.random());
-      E.windT = D.windT; E.strikeT = D.strikeT;
-      E.fT.copy(E.T); E.fU.copy(E.U);
-      Game.setTipColor(this.tipColors[E.tar]);
-      SFX.windup();
-    },
-    beginStrike: function () {
-      var E = this.E, tar = E.tar;
-      E.st = 'strike'; E.t = 0;
-      E.sT.copy(E.T); E.sU.copy(E.U);
-      var Z = Sim.pz[tar];
-      var dx = E.x - Z.x, dz = E.z - Z.z, l = Math.sqrt(dx * dx + dz * dz) || 1;
-      var so = CFG.standoff[tar];
-      // 攻撃の終点: プレイヤーの部位の手前(顔から0.3m以内には入らない)
-      E.eT.set(Z.x + dx / l * so, Z.y + this.yoff[tar], Z.z + dz / l * so);
-      this.toWorld(0, 1.3, 0.5, this.tmp);
-      E.eU.copy(E.eT).sub(this.tmp).normalize();
-    },
-    tick: function (time, delta) {
-      if (state.mode !== 'playing' || state.paused) return;
-      var dt = Math.min(delta / 1000, 0.05);
-      var E = this.E, D = DIFFS[state.diff], head = Sim.head;
-      E.clock += dt; E.t += dt;
-      // 足さばき(ゆっくり前後左右)と、プレイヤーのほうを向く
-      E.x = E.ax + 0.10 * Math.sin(E.clock * 0.5);
-      E.z = E.az + 0.12 * Math.sin(E.clock * 0.7) + E.stepF;
-      E.yaw = Math.atan2(head.x - E.x, head.z - E.z);
-      E.c = Math.cos(E.yaw); E.s = Math.sin(E.yaw);
-
-      var k = 1 - Math.exp(-10 * dt), p, s;
-      switch (E.st) {
-        case 'guard':
-        case 'recover':
-        case 'parried':
-          this.localPose(this.P.guard, E.gT, E.gU);
-          E.gT.y += 0.03 * Math.sin(E.clock * 2.2);
-          var kk = E.st === 'parried' ? 1 - Math.exp(-3 * dt) : k;
-          E.T.lerp(E.gT, kk); E.U.lerp(E.gU, kk).normalize();
-          E.stepF *= Math.exp(-6 * dt);
-          if (E.st === 'guard') {
-            if (state.phase === 'fight') { E.nextAtk -= dt; if (E.nextAtk <= 0) this.beginWind(); }
-          } else if (E.t >= (E.st === 'parried' ? 0.9 : 0.7)) {
-            E.st = 'guard'; E.t = 0;
-            E.nextAtk = D.atkMin + Math.random() * (D.atkMax - D.atkMin);
-            Game.setTipColor('#8b6b3a');
-          }
-          break;
-        case 'windup':
-          p = Math.min(E.t / E.windT, 1); s = p * p * (3 - 2 * p);
-          this.localPose(this.P[E.tar], E.wT, E.wU);
-          E.T.lerpVectors(E.fT, E.wT, s); E.U.lerpVectors(E.fU, E.wU, s).normalize();
-          E.stepF *= Math.exp(-6 * dt);
-          if (p >= 1) this.beginStrike();
-          break;
-        case 'strike':
-          p = Math.min(E.t / E.strikeT, 1); s = p * p;
-          E.T.lerpVectors(E.sT, E.eT, s); E.U.lerpVectors(E.sU, E.eU, s).normalize();
-          E.stepF = 0.22 * s;
-          // 受け: 竹刀の先のほうが、敵の竹刀の先に触れたら受け成功
-          if (s > 0.25) {
-            Kendo.closestOnSegment(Sim.mid.x, Sim.mid.y, Sim.mid.z, Sim.tip.x, Sim.tip.y, Sim.tip.z, E.T.x, E.T.y, E.T.z, this.seg);
-            if (this.seg.d < 0.12) { E.st = 'parried'; E.t = 0; Game.parried(); Game.setTipColor('#8b6b3a'); break; }
-          }
-          if (p >= 1) {
-            // 最後に、プレイヤーの部位がまだそこにあるか(よけたら外れる)
-            var Z = Sim.pz[E.tar];
-            var dx = E.T.x - Z.x, dy = E.T.y - Z.y, dz = E.T.z - Z.z;
-            var d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-            Game.setTipColor('#8b6b3a');
-            if (d <= CFG.standoff[E.tar] + D.tol && state.phase === 'fight') { E.st = 'scored'; E.t = 0; Game.foeScored(E.tar); }
-            else { E.st = 'recover'; E.t = 0; }
-          }
-          break;
-        case 'struck':
-        case 'scored':
-          E.stepF += (E.st === 'struck' ? -0.08 - E.stepF : 0.0) * Math.min(1, 4 * dt);
-          break;
+    writeAIMatrices();
+    // ラップ
+    const lc = Math.floor(Rc.prog / T.L);
+    if (lc > Rc.lapCount) {
+      Rc.lapCount = lc;
+      const tCross = Rc.t - (Rc.prog - lc * T.L) / Math.max(car.v, 1);
+      const lapTime = tCross - Rc.lapStart; Rc.lapStart = tCross; Rc.lapTimes.push(lapTime);
+      if (lc >= R.LAPS) { finishRace(tCross); }
+      else { SFX.lap(); showPopup('ラップ ' + lc + '\n' + R.formatTime(lapTime), 3.8); if (lc === R.LAPS - 1) showMsg('ファイナルラップ！', 3.5); }
+    }
+    if (state.phase === 'racing') {
+      SFX.engine(car.v / P2.maxSpeed, inp.accel ? 1 : 0, true, car.drifting, P2.offroad ? Math.min(1, car.v / 20) : 0);
+      updateHud(dt);
+    }
+    applyView();
+  }
+  function finishRace(tFinish) {
+    const T = G.track, Rc = state.race, D = R.DIFFICULTIES[state.difficulty];
+    Rc.finishT = tFinish;
+    const aiT = R.fastForwardAI(T, G.ais, Rc.t, { laps: R.LAPS });
+    Rc.results = R.buildResults(tFinish, aiT);
+    Rc.myRank = Rc.results.find((r) => r.isPlayer).rank;
+    const ins = R.insertScore(Save.data.scores[state.difficulty], tFinish, 5);
+    Save.data.scores[state.difficulty] = ins.list; Rc.scoreRank = ins.rank; Save.save();
+    setLabel(G.resRank, 'あなたの順位  ' + Rc.myRank + '位 / 8人');
+    setLabel(G.resTime, 'タイム  ' + R.formatTime(tFinish));
+    setLabel(G.resHigh, ins.rank === 1 ? '★ ハイスコア 1位！（' + D.label + '）' : ins.rank > 0 ? '★ ハイスコア ' + ins.rank + '位！（' + D.label + '）' : 'ハイスコアは こうしんならず');
+    for (let i = 0; i < 3; i++) setLabel(G.resLaps[i], 'ラップ' + (i + 1) + '   ' + R.formatTime(Rc.lapTimes[i]));
+    for (let i = 0; i < 8; i++) {
+      const it = Rc.results[i], el = G.resRows[i];
+      el.setAttribute('jp-text', 'color', it.isPlayer ? '#ffd84a' : '#ffffff');
+      setLabel(el, it.rank + '位  ' + it.name + '   ' + R.formatTime(it.time));
+    }
+    G.popup.object3D.visible = false; G.msg.object3D.visible = false; G.wrongWay = false;
+    SFX.fanfare();
+    dispatch({ type: 'finish' });
+  }
+  function stepResult(dt) {
+    const T = G.track, car = G.car;
+    R.stepCar(car, { accel: false, brake: true, steer: 0, stick: 0, drift: false }, dt, G.P);
+    for (let i = 0; i < G.ais.length; i++) R.aiThink(i, G.cars, T, dt);
+    for (let i = 0; i < G.ais.length; i++) { R.stepAI(G.ais[i], T, dt, state.race.t, { laps: 99 }); R.aiPose(G.ais[i], T); }
+    writeAIMatrices();
+    applyView();
+  }
+  function tickMain(time, delta) {
+    if (!G.ready) return;
+    let dt = delta / 1000;
+    if (!(dt > 0)) return;
+    if (dt > 0.05) dt = 0.05;
+    G.uiT = (G.uiT || 0) + dt;
+    updateWheel(dt);
+    if (state.mode === 'playing') {
+      if (!state.paused) {
+        if (G.cdT < 5) updateCount(dt);
+        if (state.phase === 'countdown') updateHud(0);
+        else if (state.phase === 'racing') stepRace(dt);
       }
-
-      // ----- 描画の反映(ワールド座標) -----
-      var els = this.els, H = this.H, Hr = this.Hr, tmp = this.tmp;
-      H.copy(E.T).addScaledVector(E.U, -this.L);           // 柄の端(左手)
-      Hr.copy(H).addScaledVector(E.U, 0.2);                // 右手(小手の部位)
-      els.body.position.set(E.x, 0.012 * Math.sin(E.clock * 2.2), E.z);
-      els.body.rotation.y = E.yaw;
-      els.shin.position.copy(H);
-      els.shin.quaternion.setFromUnitVectors(Z_AXIS, E.U);
-      els.hL.position.copy(H); els.hR.position.copy(Hr);
-      this.toWorld(0.2, 1.36, 0.02, tmp); this.aimStick(els.armL, tmp, H, true);
-      this.toWorld(-0.2, 1.36, 0.02, tmp); this.aimStick(els.armR, tmp, Hr, true);
-      // プレイヤーが狙う部位
-      this.toWorld(0, 1.52, 0.02, Sim.zone.men);
-      this.toWorld(0, 0.98, 0.06, Sim.zone['do']);
-      Sim.zone.kote.copy(Hr);
+    } else if (state.mode === 'result') {
+      stepResult(dt);
+    } else if (state.screen === 'tutorial' && state.slide === 2) {
+      G.tutWheel.object3D.rotation.z = Math.sin(G.uiT * 1.6) * 0.45;
     }
+  }
+
+  // ============ 起動 ============
+  function boot() {
+    G.scene = $('a-scene'); G.rig = $('#rig'); G.cam = $('#cam'); G.drive = $('#drive'); G.world = $('#world');
+    G.cockpit = $('#cockpit'); G.ui = $('#ui'); G.leftHand = $('#leftHand'); G.rightHand = $('#rightHand');
+    Save.load();
+    state.difficulty = Save.data.difficulty;
+    buildStatic(); buildCockpit(); buildHud(); buildUI();
+    applyFloor();
+    newCourse(Save.data.difficulty, rndSeed());
+    syncScreens();
+    G.ready = true;
+    setTimeout(() => { syncScreens(); }, 600);   // ボタン部品の初期化後に見た目を反映
+    G.scene.addEventListener('enter-vr', () => { SFX.init(); G.titleNote = null; updateTitleTexts(); setTimeout(recenter, 700); });
+    G.scene.addEventListener('exit-vr', () => { if (state.mode === 'playing' && !state.paused) dispatch({ type: 'pause' }); SFX.silence(); });
+    // 机の上でのテスト用(キーボード): 矢印/WASD=運転、Space=ドリフト、P=ポーズ
+    const kmap = { ArrowUp: 'keyUp', KeyW: 'keyUp', ArrowDown: 'keyDown', KeyS: 'keyDown', ArrowLeft: 'keyL', KeyA: 'keyL', ArrowRight: 'keyR', KeyD: 'keyR', Space: 'keyDrift' };
+    window.addEventListener('keydown', (e) => {
+      SFX.init();
+      if (kmap[e.code]) { input[kmap[e.code]] = true; e.preventDefault(); }
+      else if ((e.code === 'KeyP' || e.code === 'Escape') && !e.repeat) togglePause();
+    });
+    window.addEventListener('keyup', (e) => { if (kmap[e.code]) input[kmap[e.code]] = false; });
+    window.addEventListener('pointerdown', () => SFX.init(), { once: true });
+  }
+
+  AFRAME.registerComponent('race-director', {
+    init() {
+      if (this.el.hasLoaded) boot(); else this.el.addEventListener('loaded', boot);
+    },
+    tick(time, delta) { tickMain(time, delta); }
   });
-
-  // ---------------- 試合の進行(時間・残心・バナー) ----------------
-  AFRAME.registerComponent('match-director', {
-    init: function () { this.fwdOk = false; },
-    tick: function (time, delta) {
-      if (state.mode !== 'playing' || state.paused) return;
-      var dt = Math.min(delta / 1000, 0.05);
-      if (state.bannerT > 0) { state.bannerT -= dt; if (state.bannerT <= 0) Game.hideBanner(); }
-      switch (state.phase) {
-        case 'ready':
-          state.readyT -= dt;
-          if (state.readyT <= 0.7 && state.readyStage === 0) { state.readyStage = 1; Game.showBanner('はじめ!', '#ffd54a', 1.0); SFX.start(); }
-          if (state.readyT <= 0) { state.phase = 'fight'; }
-          break;
-        case 'fight':
-          state.timeLeft -= dt;
-          var sec = Math.ceil(state.timeLeft);
-          if (sec !== state.lastSec) { state.lastSec = sec; setText(Game.el.timeText, 'のこり ' + Kendo.fmtTime(state.timeLeft)); }
-          if (state.timeLeft <= 0) { state.timeLeft = 0; Game.finish(Kendo.matchOver(state.me, state.en, 0).result); }
-          break;
-        case 'zanshin':
-          var Z = Sim.zone.men;
-          var dot = Kendo.gazeDot(Sim.fwd.x, Sim.fwd.y, Sim.fwd.z, Sim.head.x, Sim.head.y, Sim.head.z, Z.x, Z.y, Z.z);
-          var r = Kendo.zanshinStep(state.zan, dt, dot >= CFG.gazeCos);
-          if (r === 'success') Game.zanshinResult(true);
-          else if (r === 'fail') Game.zanshinResult(false);
-          break;
-        case 'break':
-          state.breakT -= dt;
-          if (state.breakT <= 0) Game.afterBreak();
-          break;
-      }
-    }
-  });
-
-  // ---------------- 入力(コントローラーのイベント) ----------------
-  AFRAME.registerComponent('ui-controller', {
-    init: function () {
-      Game.cacheEls();
-      var G = Game.el;
-      var armed = { handR: false, handL: false };
-      var wake = function () { SFX.init(); };
-      var sc = G.scene;
-      sc.addEventListener('enter-vr', function () {
-        SFX.init();
-        var i = $('intro'); if (i) i.style.display = 'none';
-      });
-      sc.addEventListener('exit-vr', function () { var i = $('intro'); if (i) i.style.display = 'block'; });
-      document.addEventListener('click', wake);
-      ['handR', 'handL'].forEach(function (id) {
-        var h = G[id];
-        h.addEventListener('triggerdown', wake);
-        h.addEventListener('thumbstickmoved', function (e) {
-          if (state.mode === 'playing' && !state.paused) return;     // プレイ中は高さを動かさない
-          var y = e.detail.y;
-          if (Math.abs(y) > 0.8) { if (!armed[id]) { armed[id] = true; Game.changeHeight(y < 0 ? 0.05 : -0.05); } }
-          else if (Math.abs(y) < 0.4) armed[id] = false;
-        });
-        // ポーズ: B / Y / メニューボタン
-        ['bbuttondown', 'ybuttondown', 'menudown'].forEach(function (ev) {
-          h.addEventListener(ev, function () { Game.togglePause(); });
-        });
-      });
-      // 机上テスト用: Pキーでポーズ
-      window.addEventListener('keydown', function (e) { if (e.key === 'p' || e.key === 'P') Game.togglePause(); });
-    }
-  });
-
-  // シーン読み込み後に初期化
-  var scene = $('scene');
-  var boot = function () { Game.init(); if (/[?&]stats/.test(location.search)) scene.setAttribute('stats', ''); };
-  if (scene.hasLoaded) boot(); else scene.addEventListener('loaded', boot);
-
-  // テスト用に公開(通常プレイでは使わない)
-  window.__kendo = { state: state, Sim: Sim, Game: Game, Kendo: Kendo };
 })();
+
 </script>
+<style>
+  html, body { margin: 0; background: #0b2a45; }
+  #note { position: fixed; left: 8px; top: 8px; z-index: 5; max-width: 60vw; color: #fff; font: 14px/1.5 sans-serif; background: rgba(0,0,0,.45); padding: 6px 10px; border-radius: 6px; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="note">スピードレーサー: 右下の「VR」ボタンでQuestに入ります。机の上では 矢印/WASD=運転・Space=ドリフト・P=ポーズ、メニューはマウスで押せます。</div>
+<a-scene
+  webxr="optionalFeatures: local-floor, bounded-floor"
+  renderer="antialias: false; foveationLevel: 1; highRefreshRate: true"
+  xr-mode-ui="enabled: true"
+  fog="type: linear; color: #d4ebf8; near: 250; far: 1600"
+  cursor="rayOrigin: mouse"
+  raycaster="objects: .clickable"
+  loading-screen="enabled: false"
+  race-director>
+  <!-- 床基準のリグ。ここ(カメラ・コントローラー)は動かさない。y は「ゆかの高さ」設定で上下 -->
+  <a-entity id="rig" position="0 0 0">
+    <a-entity id="cam" camera="near: 0.1; far: 3200" position="0 1.2 0" look-controls="pointerLockEnabled: false; touchEnabled: false"></a-entity>
+    <a-entity id="leftHand" laser-controls="hand: left" raycaster="objects: .clickable; far: 8" hand-input="hand: left"></a-entity>
+    <a-entity id="rightHand" laser-controls="hand: right" raycaster="objects: .clickable; far: 8" hand-input="hand: right"></a-entity>
+  </a-entity>
+  <!-- 運転席(ハンドル・メニュー)と、車の動きに合わせて動かす世界 -->
+  <a-entity id="drive">
+    <a-entity id="cockpit"></a-entity>
+    <a-entity id="world"></a-entity>
+    <a-entity id="ui"></a-entity>
+  </a-entity>
+</a-scene>
 </body>
 </html>

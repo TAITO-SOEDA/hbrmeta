@@ -1,167 +1,870 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>VR Mini Golf - Stick Move</title>
-<style>
-html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#9bd8ef;font-family:system-ui,sans-serif;touch-action:none}
-canvas{display:block}
-#hud{position:fixed;z-index:5;top:12px;left:12px;max-width:min(340px,calc(100vw - 24px));color:#fff;background:#102a24eF;padding:12px 15px;border-radius:12px;line-height:1.5;box-sizing:border-box}
-#hud strong{font-size:18px}#help{font-size:13px;opacity:.95;margin-top:5px}
-#status{font-size:12px;color:#d9efdf;margin-top:5px}
-#panel{position:fixed;z-index:6;left:50%;top:50%;transform:translate(-50%,-50%);width:min(360px,calc(100vw - 36px));padding:20px;box-sizing:border-box;border-radius:18px;background:#ffffffed;color:#173126;text-align:center;box-shadow:0 12px 40px #0004}
-#panel h1{margin:0 0 8px;font-size:24px}#panel p{font-size:14px;line-height:1.6}
-button{border:0;border-radius:12px;padding:13px 17px;background:#e9c46a;color:#18251f;font-weight:800;font-size:16px;margin:5px;cursor:pointer}
-#reset{position:fixed;z-index:5;right:12px;top:12px}
-#power{position:fixed;z-index:5;bottom:16px;left:50%;transform:translateX(-50%);width:min(280px,70vw);display:none}
-#power input{width:100%}
-</style>
-</head>
-<body>
-<div id="hud"><strong>⛳ VR ミニゴルフ</strong><br><span id="score">打数: 0　ホール: 1</span><div id="help">VR：スティックで移動、トリガーを押しながら振り離すとショット。<br>PC/スマホ：画面をドラッグして方向を決め、クリック/タップでショット。</div><div id="status">準備完了</div></div>
-<button id="reset">リセット</button>
-<div id="panel"><h1>VR ミニゴルフ</h1><p>Meta QuestではHTTPSのページから開いて「VRでプレイ」。<br>PCでは「通常プレイ」でマウス操作を試せます。</p><button id="vr">VRでプレイ</button><button id="flat">通常プレイ</button></div>
-<div id="power"><input id="powerRange" type="range" min="1" max="8" step=".1" value="4"><div style="text-align:center;color:#173126;font-weight:700">ショットの強さ</div></div>
-<script type="module">
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>天売島脱出ゲーム！</title>
+<script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+<style>html,body{margin:0;background:#000}</style>
+<script>
+'use strict';
+/* =====================================================================
+   天売島脱出ゲーム！  A-Frame 1.8.0 / WebXR / Meta Quest 3 (コントローラー専用)
+   ===================================================================== */
 
-const scene=new THREE.Scene(); scene.background=new THREE.Color(0x9bd8ef); scene.fog=new THREE.Fog(0x9bd8ef,20,48);
-const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.05,100);
-camera.position.set(0,2.2,5.7); camera.lookAt(0,0,-3);
-
-// WebXRでの移動をまとめるための親グループ（リグ）を作成
-const cameraRig = new THREE.Group();
-cameraRig.position.set(0, 0, 0);
-scene.add(cameraRig);
-cameraRig.add(camera);
-
-const renderer=new THREE.WebGLRenderer({antialias:true}); renderer.setPixelRatio(Math.min(devicePixelRatio,2)); renderer.setSize(innerWidth,innerHeight); renderer.xr.enabled=true; renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap; renderer.outputColorSpace=THREE.SRGBColorSpace; document.body.appendChild(renderer.domElement);
-scene.add(new THREE.HemisphereLight(0xffffff,0x64805c,2));
-const sun=new THREE.DirectionalLight(0xffffff,2); sun.position.set(-4,8,5); sun.castShadow=true; sun.shadow.mapSize.set(1024,1024); scene.add(sun);
-const mat=(c,r=.85)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
-const grass=mat(0x56a85a),fair=mat(0x78c96b),trim=mat(0x397c45),white=mat(0xffffff),dark=mat(0x263238),red=mat(0xe34b45);
-const ground=new THREE.Mesh(new THREE.BoxGeometry(30,.2,30),mat(0x477c48));ground.position.y=-.18;ground.receiveShadow=true;scene.add(ground);
-const course=new THREE.Mesh(new THREE.BoxGeometry(4,.22,13),grass);course.position.set(0,0,-2);course.receiveShadow=true;course.castShadow=true;scene.add(course);
-const top=new THREE.Mesh(new THREE.BoxGeometry(3.7,.025,12.7),fair);top.position.set(0,.125,-2);top.receiveShadow=true;scene.add(top);
-for(const x of [-1.92,1.92]){const rail=new THREE.Mesh(new THREE.BoxGeometry(.14,.34,13),trim);rail.position.set(x,.22,-2);rail.castShadow=true;scene.add(rail);}
-const cupZ=-7.25;
-const hole=new THREE.Mesh(new THREE.CylinderGeometry(.24,.24,.025,32),dark);hole.position.set(0,.145,cupZ);scene.add(hole);
-const ring=new THREE.Mesh(new THREE.TorusGeometry(.25,.035,8,32),white);ring.rotation.x=Math.PI/2;ring.position.set(0,.17,cupZ);scene.add(ring);
-const pole=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,1.55,12),white);pole.position.set(0,.95,cupZ);scene.add(pole);
-const fg=new THREE.BufferGeometry();fg.setAttribute('position',new THREE.Float32BufferAttribute([0,1.65,cupZ,.85,1.35,cupZ,0,1.05,cupZ],3));fg.setIndex([0,1,2]);fg.computeVertexNormals();scene.add(new THREE.Mesh(fg,new THREE.MeshStandardMaterial({color:0xe94c4c,side:THREE.DoubleSide})));
-for(const [x,z] of [[-3,-3],[3,-5],[-3,2],[3,2],[-4,-9],[4,-9]]){const t=new THREE.Mesh(new THREE.CylinderGeometry(.12,.16,.8,8),mat(0x80552f));t.position.set(x,.4,z);scene.add(t);const c=new THREE.Mesh(new THREE.ConeGeometry(.7,1.5,9),mat(0x2f8c50));c.position.set(x,1.45,z);c.castShadow=true;scene.add(c);}
-const ball=new THREE.Mesh(new THREE.SphereGeometry(.12,24,18),new THREE.MeshStandardMaterial({color:0xffffff,roughness:.25}));ball.castShadow=true;scene.add(ball);
-let velocity=new THREE.Vector3(),strokes=0,holed=false,lastShot=0,flatMode=false,aim=0;
-const score=document.getElementById('score'),help=document.getElementById('help'),status=document.getElementById('status');
-function reset(){
-  ball.position.set(0,.27,-1.45);velocity.set(0,0,0);strokes=0;holed=false;aim=0;
-  cameraRig.position.set(0,0,0);
-  score.textContent='打数: 0　ホール: 1';
-  help.innerHTML='VR：スティックで移動、トリガーを押しながら振り離すとショット。<br>PC/スマホ：ドラッグで方向を調整、クリック/タップでショット。';
-  status.textContent='準備完了';
-}
-reset();
-
-const controllers=[];
-for(let i=0;i<2;i++){
- const c=renderer.xr.getController(i);
- cameraRig.add(c);
- controllers.push(c);
- const grip=renderer.xr.getControllerGrip(i);
- cameraRig.add(grip);
- const club=new THREE.Group();
- const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.022,.03,.75,10),mat(0x4b3828));shaft.position.y=-.37;
- const head=new THREE.Mesh(new THREE.BoxGeometry(.28,.09,.16),mat(0x303840));head.position.set(0,-.77,-.03);club.add(shaft,head);c.add(club);
- c.userData.samples=[];c.userData.pressed=false;
- c.addEventListener('selectstart',()=>{c.userData.pressed=true;c.userData.samples=[];});
- c.addEventListener('selectend',()=>{c.userData.pressed=false;const s=c.userData.samples;if(s.length>1)vrShot(s);c.userData.samples=[];});
-}
-function vrShot(s){
- if(holed||performance.now()-lastShot<400)return;
- const start=s[0],end=s[s.length-1],delta=end.clone().sub(start);
- const hand=controllers.find(c=>c.userData.samples===s);
- if(end.distanceTo(ball.position)>2.0)return;
- let dir=new THREE.Vector3(delta.x,0,delta.z);
- if(dir.length()<.02)dir.set(0,0,-1);
- dir.normalize();
- const power=THREE.MathUtils.clamp(delta.length()*5,1.5,7);
- velocity.addScaledVector(dir,power);strokes++;updateScore();lastShot=performance.now();
-}
-function updateScore(){score.textContent=`打数: ${strokes}　ホール: 1`;}
-function shot(dir,power){
- if(holed||velocity.length()>.15)return;
- velocity.copy(dir).normalize().multiplyScalar(power);strokes++;updateScore();lastShot=performance.now();
-}
-let dragging=false,lastX=0;
-renderer.domElement.addEventListener('pointerdown',e=>{if(!renderer.xr.isPresenting){dragging=true;lastX=e.clientX;renderer.domElement.setPointerCapture(e.pointerId);}});
-renderer.domElement.addEventListener('pointermove',e=>{if(dragging){aim+=(e.clientX-lastX)*.008;lastX=e.clientX;}});
-renderer.domElement.addEventListener('pointerup',()=>{dragging=false;});
-renderer.domElement.addEventListener('click',e=>{if(!renderer.xr.isPresenting && flatMode){const dir=new THREE.Vector3(Math.sin(aim),0,-Math.cos(aim));shot(dir,Number(document.getElementById('powerRange').value));}});
-document.getElementById('power').style.display='block';
-document.getElementById('flat').onclick=()=>{flatMode=true;document.getElementById('panel').style.display='none';document.getElementById('power').style.display='block';status.textContent='通常プレイ中：画面をドラッグして方向、クリックでショット';};
-document.getElementById('vr').onclick=async()=>{
- if(!navigator.xr){status.textContent='WebXR非対応です。QuestブラウザでHTTPSページを開いてください。';return;}
- try{if(!await navigator.xr.isSessionSupported('immersive-vr')){status.textContent='VR非対応です。HTTPSで開いているか確認してください。';return;}
- const session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});await renderer.xr.setSession(session);document.getElementById('panel').style.display='none';flatMode=false;status.textContent='VR接続中';}
- catch(err){status.textContent='VR開始エラー: '+err.message+'（HTTPSで開いてください）';}
+// ==PURE-START==  (DOMに触れない純関数。node で単体テストする)
+const CFG = {
+  buoyNames: ['赤', '青', '黄'],
+  buoyColors: ['#e63946', '#2a6fdb', '#f4c20d'],
+  buoyOrder: [1, 2, 0],                 // 青(空) → 黄(太陽) → 赤(夕やけ)
+  rocks: [
+    { key: 'red',    name: '赤',  color: '#c0392b', x: 3.8, z: -5.2, puffins: 2, gulls: 1 },
+    { key: 'blue',   name: '青',  color: '#2e6fd8', x: 2.2, z: -5.8, puffins: 4, gulls: 0 },
+    { key: 'yellow', name: '黄',  color: '#e0b81a', x: 5.2, z: -6.0, puffins: 3, gulls: 1 }
+  ],
+  codeOrder: ['red', 'blue', 'yellow'],
+  lampTarget: [1, 0, 1, 1],
+  hintPenalty: 10,
+  ranks: [[120, 'S'], [180, 'A'], [240, 'B']],
+  island: { cx: 0, cz: -4, r: 11.5 },
+  colliders: [
+    { x: -5, z: -6.5, r: 1.3 },   // 灯台
+    { x: 3.8, z: -5.2, r: 0.9 }, { x: 2.2, z: -5.8, r: 0.9 }, { x: 5.2, z: -6.0, r: 0.9 }, // 岩
+    { x: -4.8, z: -2.6, r: 0.7 }  // スイッチ盤
+  ]
 };
-document.getElementById('reset').onclick=reset;
 
-function updateBall(dt){
- if(holed)return;
- velocity.multiplyScalar(Math.pow(.986,dt*60));
- ball.position.x+=velocity.x*dt;ball.position.z+=velocity.z*dt;
- if(ball.position.x< -1.72){ball.position.x=-1.72;velocity.x=Math.abs(velocity.x)*.55;}
- if(ball.position.x>1.72){ball.position.x=1.72;velocity.x=-Math.abs(velocity.x)*.55;}
- ball.position.y=.27;if(velocity.length()<.06)velocity.set(0,0,0);
- const d=Math.hypot(ball.position.x,ball.position.z-cupZ);
- if(d<.24&&velocity.length()<2.8){holed=true;velocity.set(0,0,0);ball.position.set(0,.27,cupZ);help.textContent=`ホールイン！ ${strokes}打でした。右上のリセットで再挑戦できます。`;status.textContent='クリア！';}
+function codeAnswer(rocks, order) {
+  return order.map(function (k) { return rocks.find(function (r) { return r.key === k; }).puffins; });
 }
-
-// スティック入力を処理してカメラ位置を移動させる関数
-function handleStickMovement(dt) {
-  const session = renderer.xr.getSession();
-  if (!session) return;
-
-  for (const source of session.inputSources) {
-    if (source && source.gamepad) {
-      const axes = source.gamepad.axes;
-      let xAxis = 0;
-      let yAxis = 0;
-      
-      if (axes.length >= 4) {
-        xAxis = axes[2] !== undefined ? axes[2] : (axes[0] !== undefined ? axes[0] : 0);
-        yAxis = axes[3] !== undefined ? axes[3] : (axes[1] !== undefined ? axes[1] : 0);
-      } else if (axes.length >= 2) {
-        xAxis = axes[0];
-        yAxis = axes[1];
-      }
-
-      if (Math.abs(xAxis) > 0.1 || Math.abs(yAxis) > 0.1) {
-        const moveSpeed = 3.5 * dt;
-
-        const camEuler = new THREE.Euler(0, 0, 0, 'YXZ');
-        camEuler.setFromQuaternion(camera.quaternion);
-        
-        const forward = new THREE.Vector3(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), camEuler.y);
-        const right = new THREE.Vector3(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), camEuler.y);
-
-        cameraRig.position.addScaledVector(forward, -yAxis * moveSpeed);
-        cameraRig.position.addScaledVector(right, xAxis * moveSpeed);
-      }
+function formatTime(sec) {
+  sec = Math.max(0, sec);
+  const t = Math.floor(sec * 10 + 1e-6);
+  const m = Math.floor(t / 600), s = Math.floor((t % 600) / 10), d = t % 10;
+  return m + ':' + String(s).padStart(2, '0') + '.' + d;
+}
+function rankFor(sec, ranks) {
+  for (let i = 0; i < ranks.length; i++) if (sec <= ranks[i][0]) return ranks[i][1];
+  return 'C';
+}
+function isNewBest(t, best) { return best == null || t < best; }
+function buoyStep(prog, idx, order) {
+  const k = prog.length;
+  if (order[k] === idx) {
+    const np = prog.concat(idx);
+    return { prog: np, result: np.length === order.length ? 'ok' : 'progress' };
+  }
+  return { prog: [], result: 'fail' };
+}
+function cycleDigit(d, delta) { return (((d + delta) % 10) + 10) % 10; }
+function arraysEqual(a, b) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+function toggleAt(arr, i) { const c = arr.slice(); c[i] = c[i] ? 0 : 1; return c; }
+function moveVector(x, y, yaw, speed, dt, dead) {
+  dead = dead == null ? 0.15 : dead;
+  const mag = Math.hypot(x, y);
+  if (mag < dead) return { dx: 0, dz: 0, mag: 0 };
+  const m = Math.min(mag, 1);
+  const k = ((m - dead) / (1 - dead)) / mag;
+  const nx = x * k, ny = y * k;
+  const rx = Math.cos(yaw), rz = -Math.sin(yaw);   // 右
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw);  // 前
+  return { dx: (rx * nx + fx * -ny) * speed * dt, dz: (rz * nx + fz * -ny) * speed * dt, mag: (m - dead) / (1 - dead) };
+}
+function snapTurn(x, armed, hi, lo) {
+  hi = hi == null ? 0.7 : hi; lo = lo == null ? 0.3 : lo;
+  if (armed && Math.abs(x) >= hi) return { turn: x > 0 ? 1 : -1, armed: false };
+  if (!armed && Math.abs(x) <= lo) return { turn: 0, armed: true };
+  return { turn: 0, armed: armed };
+}
+function rotateAround(px, pz, cx, cz, theta) {
+  const x = px - cx, z = pz - cz, c = Math.cos(theta), s = Math.sin(theta);
+  return { x: cx + x * c + z * s, z: cz - x * s + z * c };
+}
+function clampCircle(x, z, cx, cz, r) {
+  const dx = x - cx, dz = z - cz, d = Math.hypot(dx, dz);
+  if (d <= r) return { x: x, z: z };
+  return { x: cx + dx / d * r, z: cz + dz / d * r };
+}
+function resolveCircles(x, z, circles, pr) {
+  pr = pr == null ? 0.3 : pr;
+  for (let i = 0; i < circles.length; i++) {
+    const c = circles[i];
+    let dx = x - c.x, dz = z - c.z, d = Math.hypot(dx, dz);
+    const min = c.r + pr;
+    if (d < min) {
+      if (d < 1e-6) { dx = 1; dz = 0; d = 1; }
+      x = c.x + dx / d * min; z = c.z + dz / d * min;
     }
   }
+  return { x: x, z: z };
+}
+function vignetteTarget(moveMag, turnFlash, enabled, maxO) {
+  maxO = maxO == null ? 0.7 : maxO;
+  if (!enabled) return 0;
+  return Math.min(maxO, moveMag * maxO + (turnFlash ? 0.45 : 0));
+}
+function hintFor(solved) {
+  if (!solved.buoy) return 'ヒント：看板を読もう。空・太陽・夕やけは何色？ その順に浮きをさわろう。';
+  if (!solved.code) return 'ヒント：箱のメッセージの順に、赤・青・黄の岩の上の「黒い鳥」を数えよう。';
+  if (!solved.lamp) return 'ヒント：メモの ●（つく）と ○（きえる）のとおりに灯台のスイッチを入れよう。';
+  return 'もうすぐ脱出！';
+}
+function reduceUI(s, ev, tutSeen) {
+  const n = { mode: s.mode, overlay: s.overlay, from: s.from };
+  const m = s.mode, o = s.overlay;
+  switch (ev) {
+    case 'start': case 'retry':
+      if ((m === 'title' && !o) || m === 'result') { n.mode = 'playing'; n.overlay = tutSeen ? null : 'tutorial'; n.from = null; }
+      break;
+    case 'howto': if (m === 'title' && !o) n.overlay = 'tutorial'; break;
+    case 'tut-ok': if (o === 'tutorial') n.overlay = null; break;
+    case 'settings':
+      if (m === 'title' && !o) { n.overlay = 'settings'; n.from = 'title'; }
+      else if (m === 'playing' && o === 'pause') { n.overlay = 'settings'; n.from = 'pause'; }
+      break;
+    case 'set-back': if (o === 'settings') n.overlay = s.from === 'pause' ? 'pause' : null; break;
+    case 'pause':
+      if (m === 'playing') { if (o === null) n.overlay = 'pause'; else if (o === 'pause') n.overlay = null; }
+      break;
+    case 'quit-ask': if (m === 'playing' && (o === null || o === 'pause')) n.overlay = 'confirm'; break;
+    case 'quit-no': if (o === 'confirm') n.overlay = 'pause'; break;
+    case 'quit-yes': if (o === 'confirm') { n.mode = 'title'; n.overlay = null; } break;
+    case 'finish': if (m === 'playing' && !o) { n.mode = 'result'; n.overlay = null; } break;
+    case 'totitle': if (m === 'result') { n.mode = 'title'; n.overlay = null; } break;
+  }
+  return n;
+}
+// ==PURE-END==
+
+/* ---------- 状態(1か所) ---------- */
+const state = {
+  mode: 'title',            // title / playing / result
+  overlay: null,            // null / tutorial / pause / settings / confirm
+  from: null,
+  time: 0, hints: 0, finished: false, finishTimer: 0,
+  solved: { buoy: false, code: false, lamp: false },
+  buoyProg: [], digits: [0, 0, 0], lamps: [0, 0, 0, 0],
+  best: null, tutorialSeen: false, newBest: false,
+  toastT: 0,
+  settings: { move: true, vignette: true, turn: 45, height: 0, sfx: true }
+};
+const Input = { mx: 0, my: 0, tx: 0, ty: 0 };
+const $ = function (id) { return document.getElementById(id); };
+const FONT = '"Noto Sans JP","Noto Sans CJK JP","Hiragino Sans","Yu Gothic","Meiryo",sans-serif';
+
+/* ---------- 保存 ---------- */
+const Store = {
+  key: 'teuri_escape_v1',
+  load: function () { try { const j = localStorage.getItem(this.key); return j ? JSON.parse(j) : {}; } catch (e) { return {}; } },
+  save: function () {
+    try {
+      localStorage.setItem(this.key, JSON.stringify({ best: state.best, tutorialSeen: state.tutorialSeen, settings: state.settings }));
+    } catch (e) { /* 保存できなくても遊べる */ }
+  }
+};
+
+/* ---------- 効果音(WebAudio合成) ---------- */
+const Sfx = {
+  ctx: null, master: null, amb: false,
+  init: function () {
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AC();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = state.settings.sfx ? 0.5 : 0;
+      this.master.connect(this.ctx.destination);
+      this.startAmbient();
+    } catch (e) { this.ctx = null; }
+  },
+  setOn: function (on) { if (this.master) this.master.gain.value = on ? 0.5 : 0; },
+  tone: function (f, d, type, v, t0, slide) {
+    if (!this.ctx || !state.settings.sfx) return;
+    const c = this.ctx, t = c.currentTime + (t0 || 0);
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type || 'sine';
+    o.frequency.setValueAtTime(f, t);
+    if (slide) o.frequency.linearRampToValueAtTime(Math.max(40, f + slide), t + d);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(v || 0.15, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+    o.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + d + 0.05);
+  },
+  startAmbient: function () {  // 波の音(ごく小さく)
+    if (!this.ctx || this.amb) return;
+    this.amb = true;
+    const c = this.ctx, len = c.sampleRate * 2, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; }
+    const src = c.createBufferSource(); src.buffer = buf; src.loop = true;
+    const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 500;
+    const g = c.createGain(); g.gain.value = 0.10;
+    const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.12; lg.gain.value = 0.05;
+    lfo.connect(lg); lg.connect(g.gain);
+    src.connect(lp); lp.connect(g); g.connect(this.master);
+    src.start(); lfo.start();
+  },
+  click: function () { this.tone(660, 0.06, 'square', 0.06); },
+  toggle: function () { this.tone(440, 0.07, 'triangle', 0.12); this.tone(660, 0.07, 'triangle', 0.08, 0.04); },
+  ok: function () { [523, 659, 784].forEach(function (f, i) { Sfx.tone(f, 0.2, 'triangle', 0.16, i * 0.09); }); },
+  ng: function () { this.tone(220, 0.28, 'sawtooth', 0.07, 0, -90); },
+  turn: function () { this.tone(300, 0.04, 'sine', 0.05); },
+  open: function () { this.tone(300, 0.4, 'sawtooth', 0.06, 0, 200); this.tone(900, 0.25, 'triangle', 0.1, 0.35); },
+  win: function () { [523, 659, 784, 1047].forEach(function (f, i) { Sfx.tone(f, 0.3, 'triangle', 0.16, i * 0.12); }); },
+  horn: function () { this.tone(196, 1.0, 'sawtooth', 0.07); this.tone(247, 1.0, 'sawtooth', 0.05); }
+};
+
+/* ---------- コンポーネント ---------- */
+function roundRectPath(x, px, py, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  x.beginPath();
+  x.moveTo(px + r, py); x.arcTo(px + w, py, px + w, py + h, r); x.arcTo(px + w, py + h, px, py + h, r);
+  x.arcTo(px, py + h, px, py, r); x.arcTo(px, py, px + w, py, r); x.closePath();
+}
+function wrapLines(x, text, maxW) {
+  const out = [];
+  String(text).split('\n').forEach(function (para) {
+    let line = '';
+    for (const ch of para) {
+      if (line && x.measureText(line + ch).width > maxW) { out.push(line); line = ch; } else line += ch;
+    }
+    out.push(line);
+  });
+  return out;
 }
 
-const clock=new THREE.Clock();
-renderer.setAnimationLoop(()=>{
- const dt=Math.min(clock.getDelta(),.04);
- handleStickMovement(dt);
-
- for(const c of controllers){if(c.userData.pressed){const p=c.getWorldPosition(new THREE.Vector3());c.userData.samples.push(p);if(c.userData.samples.length>12)c.userData.samples.shift();}}
- updateBall(dt);renderer.render(scene,camera);
+// 日本語テキスト入りの板(canvasテクスチャ, 1024px以下)
+AFRAME.registerComponent('jp-label', {
+  schema: {
+    text: { default: '' }, w: { default: 1 }, h: { default: 0.3 }, size: { default: 0.07 },
+    color: { default: '#ffffff' }, bg: { default: 'rgba(12,22,40,0.92)' }, border: { default: '' },
+    align: { default: 'center' }, radius: { default: 0.04 }, bold: { default: true }, hover: { default: false }
+  },
+  init: function () {
+    const d = this.data;
+    this.s = Math.min(1024 / d.w, 1024 / d.h, 700);
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = Math.max(8, Math.round(d.w * this.s));
+    this.canvas.height = Math.max(8, Math.round(d.h * this.s));
+    this.ctx = this.canvas.getContext('2d');
+    this.tex = new THREE.CanvasTexture(this.canvas);
+    this.tex.colorSpace = THREE.SRGBColorSpace;
+    this.tex.anisotropy = 4;
+    const mat = new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, toneMapped: false });
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(d.w, d.h), mat);
+    this.el.setObject3D('mesh', this.mesh);
+    this.draw();
+  },
+  update: function () { if (this.ctx) this.draw(); },
+  draw: function () {
+    const d = this.data, c = this.canvas, x = this.ctx, s = this.s, W = c.width, H = c.height;
+    x.clearRect(0, 0, W, H);
+    roundRectPath(x, 2, 2, W - 4, H - 4, d.radius * s);
+    if (d.bg) { x.fillStyle = d.bg; x.fill(); }
+    if (d.hover) { x.fillStyle = 'rgba(255,255,255,0.28)'; x.fill(); }
+    const bw = d.hover ? Math.max(4, 0.012 * s) : (d.border ? Math.max(2, 0.006 * s) : 0);
+    if (bw) { x.lineWidth = bw; x.strokeStyle = d.hover ? '#ffffff' : d.border; x.stroke(); }
+    if (d.text) {
+      const px = d.size * s;
+      x.font = (d.bold ? 'bold ' : '') + px + 'px ' + FONT;
+      x.fillStyle = d.color; x.textBaseline = 'middle'; x.textAlign = d.align;
+      const pad = 0.05 * s, lines = wrapLines(x, d.text, W - pad * 2), lh = px * 1.3;
+      let y = H / 2 - (lines.length - 1) * lh / 2;
+      const tx = d.align === 'left' ? pad : (d.align === 'right' ? W - pad : W / 2);
+      for (let i = 0; i < lines.length; i++) { x.fillText(lines[i], tx, y); y += lh; }
+    }
+    this.tex.needsUpdate = true;
+  },
+  remove: function () {
+    this.el.removeObject3D('mesh');
+    this.tex.dispose(); this.mesh.material.dispose(); this.mesh.geometry.dispose();
+  }
 });
-window.addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+
+// 3Dボタン: .clickable な要素への click で Game.press を呼ぶ
+AFRAME.registerComponent('btn', {
+  schema: { act: { type: 'string' }, arg: { type: 'int', default: 0 } },
+  init: function () {
+    const el = this.el, self = this;
+    el.classList.add('btn');
+    el.addEventListener('click', function () {
+      if (!el.classList.contains('clickable')) return;
+      Game.press(self.data.act, self.data.arg, el);
+    });
+    el.addEventListener('raycaster-intersected', function () { self.hover(true); });
+    el.addEventListener('raycaster-intersected-cleared', function () { self.hover(false); });
+  },
+  hover: function (v) {
+    const el = this.el;
+    if (el.components['jp-label']) { if (el.components['jp-label'].data.hover !== v) el.setAttribute('jp-label', 'hover', v); }
+    else el.object3D.scale.setScalar(v ? 1.15 : 1);
+  }
+});
+
+// パネルをプレイヤー(原点)の方へ向ける(一度だけ)
+AFRAME.registerComponent('face-target', {
+  schema: { px: { default: 0 }, pz: { default: 0 } },
+  init: function () { this.el.object3D.rotation.y = Math.atan2(-this.data.px, -this.data.pz); }
+});
+
+// 視界の縁を暗くするビネット(頭に固定した1枚)
+AFRAME.registerComponent('vignette', {
+  init: function () {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const x = c.getContext('2d');
+    x.fillStyle = '#000'; x.fillRect(0, 0, 256, 256);
+    const g = x.createRadialGradient(128, 128, 0, 128, 128, 128);
+    g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(0.3, 'rgba(0,0,0,1)'); g.addColorStop(0.85, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.globalCompositeOperation = 'destination-out'; x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+    const mat = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthTest: false, depthWrite: false, opacity: 0, toneMapped: false });
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.7), mat);
+    this.mesh.position.z = -0.16; this.mesh.renderOrder = 999; this.mesh.frustumCulled = false; this.mesh.visible = false;
+    this.el.setObject3D('mesh', this.mesh);
+  },
+  setOpacity: function (o) { this.mesh.material.opacity = o; this.mesh.visible = o > 0.01; }
+});
+
+// コントローラー入力(スティック・ボタン)
+AFRAME.registerComponent('hand-input', {
+  schema: { side: { default: 'left' } },
+  init: function () {
+    const el = this.el, side = this.data.side;
+    el.addEventListener('thumbstickmoved', function (e) {
+      if (side === 'left') { Input.mx = e.detail.x; Input.my = e.detail.y; } else { Input.tx = e.detail.x; Input.ty = e.detail.y; }
+    });
+    const pause = function () { Sfx.init(); Game.press('pause', 0); };
+    el.addEventListener(side === 'left' ? 'ybuttondown' : 'bbuttondown', pause);
+  }
+});
+
+// 移動・スナップターン・ビネット・高さ補正(リグ)
+AFRAME.registerComponent('locomotion', {
+  init: function () {
+    this.armed = true; this.vig = 0; this.flash = 0; this.baseY = 0;
+    this.v = new THREE.Vector3(); this.head = null; this.vigC = null;
+  },
+  tick: function (time, dtms) {
+    if (!this.head) { this.head = $('head'); this.vigC = $('vig').components.vignette; if (!this.vigC) return; }
+    const dt = Math.min(dtms, 100) / 1000, rig = this.el.object3D, S = state.settings;
+    rig.position.y = this.baseY + S.height;
+    let moveMag = 0;
+    if (Game.active()) {
+      const st = snapTurn(Input.tx, this.armed);
+      this.armed = st.armed;
+      if (st.turn) {
+        this.head.object3D.getWorldPosition(this.v);
+        const r = rotateAround(rig.position.x, rig.position.z, this.v.x, this.v.z, -st.turn * S.turn * Math.PI / 180);
+        rig.position.x = r.x; rig.position.z = r.z; rig.rotation.y += -st.turn * S.turn * Math.PI / 180;
+        this.flash = 0.25; Sfx.turn();
+      }
+      if (S.move && (Input.mx || Input.my)) {
+        const cam = this.head.getObject3D('camera');
+        if (cam) {
+          cam.getWorldDirection(this.v);
+          const yaw = Math.atan2(-this.v.x, -this.v.z);
+          const mv = moveVector(Input.mx, Input.my, yaw, 1.6, dt);
+          moveMag = mv.mag;
+          if (mv.mag > 0) {
+            let p = clampCircle(rig.position.x + mv.dx, rig.position.z + mv.dz, CFG.island.cx, CFG.island.cz, CFG.island.r);
+            p = resolveCircles(p.x, p.z, CFG.colliders);
+            if (state.solved.buoy && !state.solved.code) p = resolveCircles(p.x, p.z, [{ x: 2.6, z: -2.4, r: 0.6 }]);
+            rig.position.x = p.x; rig.position.z = p.z;
+          }
+        }
+      }
+    }
+    if (this.flash > 0) this.flash -= dt;
+    const target = vignetteTarget(moveMag, this.flash > 0, S.vignette);
+    this.vig += (target - this.vig) * Math.min(1, dt * 8);
+    if (Math.abs(this.vig - (this._last || 0)) > 0.01 || (this.vig < 0.01 && this._last)) { this.vigC.setOpacity(this.vig < 0.01 ? 0 : this.vig); this._last = this.vig; }
+  }
+});
+
+// 時間・演出・鳥・船などの毎フレーム処理(重い処理なし)
+AFRAME.registerComponent('game-loop', {
+  init: function () { this.acc = 0; this.last = ''; this.t = 0; },
+  tick: function (time, dtms) {
+    if (!Game.ready) return;
+    const dt = Math.min(dtms, 100) / 1000; this.t += dt;
+    const run = state.mode === 'playing' && !state.overlay;
+    if (run) {
+      if (!state.finished) {
+        state.time += dt;
+        this.acc += dt;
+        if (this.acc >= 0.1) { this.acc = 0; const s = 'タイム ' + formatTime(state.time); if (s !== this.last) { this.last = s; UI.t(UI.refs.time, s); } }
+      }
+      const sh = Game.ship;
+      if (sh.active) {
+        const p = sh.el.object3D.position, dx = sh.tx - p.x, dz = sh.tz - p.z, d = Math.hypot(dx, dz);
+        if (d < 0.3) { sh.active = false; Game.shipArrived(); }
+        else { const sp = Math.min(9, 1.5 + d * 0.6) * dt; p.x += dx / d * Math.min(sp, d); p.z += dz / d * Math.min(sp, d); p.y = -0.2 + Math.sin(this.t * 2) * 0.03; }
+      }
+      if (state.finishTimer > 0) { state.finishTimer -= dt; if (state.finishTimer <= 0) Game.finishGame(); }
+      if (Game.beam.visible) Game.beam.rotation.y += dt * 1.2;
+    }
+    if (state.toastT > 0) { state.toastT -= dt; if (state.toastT <= 0) UI.apply(); }
+    const lid = Game.lid;
+    if (lid && Math.abs(lid.rotation.x - Game.lidTarget) > 0.001) lid.rotation.x += (Game.lidTarget - lid.rotation.x) * Math.min(1, dt * 5);
+    const gl = Game.gulls;
+    for (let i = 0; i < gl.length; i++) {
+      const g = gl[i], a = this.t * g.sp + g.ph;
+      g.el.position.set(CFG.island.cx + Math.cos(a) * g.r, g.h + Math.sin(this.t * 1.3 + i) * 0.3, CFG.island.cz + Math.sin(a) * g.r);
+      g.el.rotation.y = -a + Math.PI;
+      g.wing.rotation.z = Math.sin(this.t * 5 + i) * 0.35;
+    }
+  }
+});
+
+/* ---------- 画面(UI)の部品 ---------- */
+const UI = {
+  groups: {}, refs: {}, scene: null,
+  mk: function (tag, attrs, parent) {
+    const e = document.createElement(tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    (parent || this.scene).appendChild(e);
+    return e;
+  },
+  P: function (parent, prim, geo, color, pos, o) {   // プリミティブ
+    o = o || {};
+    const a = { geometry: 'primitive: ' + prim + '; ' + geo, material: 'color: ' + color + '; roughness: 1; metalness: 0' + (o.mat ? '; ' + o.mat : ''), position: pos };
+    if (o.rot) a.rotation = o.rot;
+    if (o.scale) a.scale = o.scale;
+    return this.mk('a-entity', a, parent);
+  },
+  G: function (name, parent, x, y, z, face) {          // 表示グループ
+    const e = this.mk('a-entity', { position: x + ' ' + y + ' ' + z }, parent);
+    if (face) e.setAttribute('face-target', { px: x, pz: z });
+    this.groups[name] = { el: e, btns: [] };
+    e.dataset.group = name;
+    return e;
+  },
+  L: function (g, text, x, y, w, h, size, o) {         // 文字板
+    o = o || {};
+    const p = { text: text, w: w, h: h, size: size }, z = o.z == null ? 0.02 : o.z;
+    for (const k in o) if (k !== 'z') p[k] = o[k];
+    return this.mk('a-entity', { 'jp-label': p, position: x + ' ' + y + ' ' + z }, g);
+  },
+  B: function (g, act, arg, text, x, y, w, h, size, bg) {   // ボタン
+    const e = this.L(g, text, x, y, w, h, size, { bg: bg || '#1d6fd1', border: '#cfe3ff', z: 0.05 });
+    e.setAttribute('btn', { act: act, arg: arg });
+    this.groups[g.dataset.group].btns.push(e);
+    return e;
+  },
+  t: function (el, text) { if (el) el.setAttribute('jp-label', 'text', text); },
+  bg: function (el, color) { if (el) el.setAttribute('jp-label', 'bg', color); },
+  refreshRay: function () {
+    ['leftHand', 'rightHand', 'mouse'].forEach(function (id) {
+      const e = $(id), c = e && e.components.raycaster; if (c) c.refreshObjects();
+    });
+  },
+  flags: function () {
+    const s = state, m = s.mode, o = s.overlay, play = Game.active();
+    return {
+      title: [m === 'title' && !o], tutorial: [o === 'tutorial'], settings: [o === 'settings'],
+      pause: [m === 'playing' && o === 'pause'], confirm: [o === 'confirm'], result: [m === 'result'],
+      wrist: [m === 'playing'],
+      world: [true], sign: [true],
+      buoys: [true, play && !s.solved.buoy],
+      chest: [s.solved.buoy, false],
+      code: [s.solved.buoy && !s.solved.code && m !== 'title', play && s.solved.buoy && !s.solved.code],
+      note: [s.solved.code, false],
+      lamps: [true, play && s.solved.code && !s.finished]
+    };
+  },
+  apply: function () {
+    const f = this.flags();
+    for (const name in this.groups) {
+      const gr = this.groups[name], fl = f[name] || [false, false];
+      gr.el.object3D.visible = fl[0];
+      const clickable = fl[0] && (fl.length > 1 ? fl[1] : true);
+      gr.btns.forEach(function (b) { if (clickable) b.classList.add('clickable'); else b.classList.remove('clickable'); });
+    }
+    const showToast = state.toastT > 0 && state.mode === 'playing' && !state.overlay;
+    if (this.refs.toastG) this.refs.toastG.object3D.visible = showToast;
+    // 文言の更新
+    this.t(this.refs.best, 'ベストタイム：' + (state.best == null ? '--' : formatTime(state.best)));
+    this.t(this.refs.wristPause, state.overlay === 'pause' ? 'つづける' : 'ポーズ');
+    this.t(this.refs.lampHead, state.solved.code ? '灯台のスイッチ' : 'うごかない…（ランプの油がない）');
+    this.refreshRay();
+  }
+};
+
+/* ---------- ゲーム本体 ---------- */
+const Game = {
+  ready: false, ship: { active: false, el: null, tx: 0, tz: -27 }, beam: null, lid: null, lidTarget: 0, gulls: [],
+  buoys: [], lampBtns: [], digitEls: [], lampMat: null, answer: [],
+  active: function () { return state.mode === 'playing' && !state.overlay && !state.finished; },
+  toast: function (text, sec) {
+    UI.t(UI.refs.toast, text); state.toastT = sec || 4; UI.apply();
+  },
+  go: function (ev) {
+    const n = reduceUI(state, ev, state.tutorialSeen);
+    state.mode = n.mode; state.overlay = n.overlay; state.from = n.from;
+  },
+  resetWorld: function () {
+    state.solved = { buoy: false, code: false, lamp: false };
+    state.buoyProg = []; state.digits = [0, 0, 0]; state.lamps = [0, 0, 0, 0];
+    state.time = 0; state.hints = 0; state.finished = false; state.finishTimer = 0; state.newBest = false; state.toastT = 0;
+    Game.ship.active = false; Game.ship.el.object3D.visible = false;
+    Game.beam.visible = false; Game.lampMat.setAttribute('material', 'color', '#777777');
+    Game.lid.rotation.x = 0; Game.lidTarget = 0;
+    Game.buoys.forEach(function (b, i) { b.setAttribute('material', 'emissive', '#000000'); });
+    Game.digitEls.forEach(function (d) { UI.t(d, '0'); });
+    Game.lampBtns.forEach(function (b) { UI.t(b, '○'); UI.bg(b, '#33404f'); });
+    UI.t(UI.refs.time, 'タイム 0:00.0');
+    const rig = $('rig').object3D; rig.position.set(0, 0, 0); rig.rotation.y = 0;
+  },
+  press: function (act, arg, el) {
+    Sfx.init();
+    switch (act) {
+      case 'start': case 'retry':
+        Game.resetWorld(); Game.go(act); Sfx.click();
+        UI.apply();
+        if (!state.overlay) Game.toast('謎を3つ解いて島から脱出しよう！', 5);
+        break;
+      case 'howto': Game.go('howto'); Sfx.click(); UI.apply(); break;
+      case 'tut-ok':
+        Game.go('tut-ok'); Sfx.click();
+        if (state.mode === 'playing' && !state.tutorialSeen) { state.tutorialSeen = true; Store.save(); }
+        UI.apply();
+        if (state.mode === 'playing') Game.toast('まずは看板を読んで、浮きをさわろう', 5);
+        break;
+      case 'settings': Game.go('settings'); Sfx.click(); Game.refreshSettings(); UI.apply(); break;
+      case 'set-back': Game.go('set-back'); Sfx.click(); Store.save(); UI.apply(); break;
+      case 'pause': Game.go('pause'); Sfx.click(); UI.apply(); break;
+      case 'quit-ask': Game.go('quit-ask'); Sfx.click(); UI.apply(); break;
+      case 'quit-no': Game.go('quit-no'); Sfx.click(); UI.apply(); break;
+      case 'quit-yes': Game.go('quit-yes'); Sfx.click(); Game.resetWorld(); UI.apply(); break;
+      case 'totitle': Game.go('totitle'); Sfx.click(); Game.resetWorld(); UI.apply(); break;
+      case 'hint':
+        if (!Game.active()) break;
+        state.hints++; state.time += CFG.hintPenalty; Sfx.click();
+        Game.toast(hintFor(state.solved) + '（+' + CFG.hintPenalty + '秒）', 8);
+        break;
+      case 'set-move': state.settings.move = !state.settings.move; Sfx.click(); Game.refreshSettings(); Store.save(); break;
+      case 'set-vig': state.settings.vignette = !state.settings.vignette; Sfx.click(); Game.refreshSettings(); Store.save(); break;
+      case 'set-turn': state.settings.turn = state.settings.turn === 45 ? 30 : (state.settings.turn === 30 ? 60 : 45); Sfx.click(); Game.refreshSettings(); Store.save(); break;
+      case 'set-h': {
+        const h = Math.round((state.settings.height + arg * 0.05) * 100) / 100;
+        state.settings.height = Math.max(-0.5, Math.min(0.8, h)); Sfx.click(); Game.refreshSettings(); Store.save(); break;
+      }
+      case 'set-sfx': state.settings.sfx = !state.settings.sfx; Sfx.setOn(state.settings.sfx); Game.refreshSettings(); Store.save(); if (state.settings.sfx) Sfx.click(); break;
+      case 'buoy': Game.onBuoy(arg, el); break;
+      case 'dig-up': case 'dig-down': {
+        state.digits[arg] = cycleDigit(state.digits[arg], act === 'dig-up' ? 1 : -1);
+        UI.t(Game.digitEls[arg], String(state.digits[arg])); Sfx.click(); break;
+      }
+      case 'open': Game.onOpen(); break;
+      case 'lamp': Game.onLamp(arg); break;
+    }
+  },
+  refreshSettings: function () {
+    const S = state.settings, R = UI.refs;
+    UI.t(R.sMove, 'スティック移動：' + (S.move ? 'ON' : 'OFF'));
+    UI.t(R.sVig, 'ビネット：' + (S.vignette ? 'ON' : 'OFF'));
+    UI.t(R.sTurn, 'ターン角：' + S.turn + '°');
+    UI.t(R.sH, '高さ補正：' + (S.height >= 0 ? '+' : '') + Math.round(S.height * 100) + 'cm');
+    UI.t(R.sSfx, '効果音：' + (S.sfx ? 'ON' : 'OFF'));
+  },
+  onBuoy: function (idx, el) {
+    if (!Game.active() || state.solved.buoy) return;
+    const r = buoyStep(state.buoyProg, idx, CFG.buoyOrder);
+    state.buoyProg = r.prog;
+    if (r.result === 'fail') {
+      Game.buoys.forEach(function (b) { b.setAttribute('material', 'emissive', '#000000'); });
+      Sfx.ng(); Game.toast('ちがう…最初からやり直し', 3);
+    } else {
+      el.setAttribute('material', 'emissive', CFG.buoyColors[idx]);
+      el.setAttribute('material', 'emissiveIntensity', 0.8);
+      if (r.result === 'ok') {
+        state.solved.buoy = true; Sfx.ok();
+        Game.chestRoot.setAttribute('scale', '0.01 0.01 0.01');
+        Game.chestRoot.setAttribute('animation__pop', { property: 'scale', from: '0.01 0.01 0.01', to: '1 1 1', dur: 600, easing: 'easeOutBack' });
+        Game.toast('謎1クリア！ 箱が現れた。鍵の暗号を解こう', 6);
+      } else { Sfx.toggle(); }
+    }
+    UI.apply();
+  },
+  onOpen: function () {
+    if (!Game.active() || !state.solved.buoy || state.solved.code) return;
+    if (arraysEqual(state.digits, Game.answer)) {
+      state.solved.code = true; Game.lidTarget = -1.25; Sfx.open(); Sfx.ok();
+      Game.toast('謎2クリア！ メモを見つけた。灯台へ行こう', 6);
+    } else { Sfx.ng(); Game.toast('開かない…数え間違いかも', 3); }
+    UI.apply();
+  },
+  onLamp: function (i) {
+    if (!Game.active() || !state.solved.code) return;
+    state.lamps = toggleAt(state.lamps, i);
+    UI.t(Game.lampBtns[i], state.lamps[i] ? '●' : '○');
+    UI.bg(Game.lampBtns[i], state.lamps[i] ? '#d19a00' : '#33404f');
+    Sfx.toggle();
+    if (arraysEqual(state.lamps, CFG.lampTarget)) Game.solveLamp();
+  },
+  solveLamp: function () {
+    state.solved.lamp = true; state.finished = true;
+    Game.lampMat.setAttribute('material', 'color', '#fff2a0'); Game.beam.visible = true;
+    Sfx.win();
+    const sh = Game.ship;
+    sh.el.object3D.position.set(22, -0.2, -62); sh.tx = 0; sh.tz = -27;
+    sh.el.object3D.rotation.y = Math.atan2(sh.tx - 22, sh.tz + 62);
+    sh.el.object3D.visible = true; sh.active = true;
+    Game.toast('謎3クリア！ 灯台が光った。救助船が近づいてくる…', 6);
+    UI.apply();
+  },
+  shipArrived: function () { Sfx.horn(); state.finishTimer = 2.0; Game.toast('救助船が到着！ 島から脱出成功！', 4); },
+  finishGame: function () {
+    const t = state.time;
+    state.newBest = isNewBest(t, state.best);
+    if (state.newBest) state.best = t;
+    Store.save();
+    Game.go('finish');
+    const pen = state.hints * CFG.hintPenalty;
+    UI.t(UI.refs.rTime, 'タイム ' + formatTime(t));
+    UI.t(UI.refs.rRank, 'ランク ' + rankFor(t, CFG.ranks) + '   ヒント ' + state.hints + '回（+' + pen + '秒）');
+    UI.t(UI.refs.rBest, 'ベスト ' + formatTime(state.best) + (state.newBest ? '   ★ハイスコア更新！' : ''));
+    Sfx.win(); UI.apply();
+  }
+};
+
+/* ---------- シーン構築 ---------- */
+function buildWorld() {
+  const U = UI, sc = U.scene;
+  const W = U.G('world', sc, 0, 0, 0, false);  // 景色(常に表示)
+  U.groups.world.el.object3D.visible = true;
+
+  // 空・海・島
+  U.P(W, 'plane', 'width: 400; height: 400', '#2d7fc1', '0 -0.3 0', { rot: '-90 0 0', mat: 'shader: flat' });
+  U.P(W, 'cylinder', 'radius: 15.8; height: 0.2; segmentsRadial: 32', '#e8d8a0', '0 -0.18 -4');
+  U.P(W, 'cylinder', 'radius: 14; height: 0.3; segmentsRadial: 32', '#6aa84f', '0 -0.15 -4');
+  U.P(W, 'sphere', 'radius: 1; segmentsWidth: 12; segmentsHeight: 8', '#5c8a6a', '-45 -4 -95', { scale: '40 14 12', mat: 'shader: flat' });
+  U.P(W, 'cone', 'radiusBottom: 26; radiusTop: 0; height: 40; segmentsRadial: 16', '#7b8aa3', '40 6 -150', { mat: 'shader: flat' });
+  U.P(W, 'sphere', 'radius: 5; segmentsWidth: 12; segmentsHeight: 8', '#fff3b0', '-35 45 -110', { mat: 'shader: flat' });
+  [[-20, 28, -80], [25, 32, -90], [5, 36, -100]].forEach(function (p) {
+    U.P(W, 'sphere', 'radius: 1; segmentsWidth: 10; segmentsHeight: 6', '#ffffff', p.join(' '), { scale: '12 2.2 3', mat: 'shader: flat' });
+  });
+
+  // 灯台
+  const LH = U.mk('a-entity', { position: '-5 0 -6.5' }, sc);
+  U.P(LH, 'cylinder', 'radius: 0.9; height: 5; segmentsRadial: 16', '#f4f4f4', '0 2.5 0');
+  U.P(LH, 'cylinder', 'radius: 0.92; height: 0.8; segmentsRadial: 16', '#d62828', '0 1.2 0');
+  U.P(LH, 'cylinder', 'radius: 0.86; height: 0.8; segmentsRadial: 16', '#d62828', '0 3.4 0');
+  U.P(LH, 'cylinder', 'radius: 1.15; height: 0.15; segmentsRadial: 16', '#333333', '0 5.05 0');
+  Game.lampMat = U.P(LH, 'cylinder', 'radius: 0.55; height: 0.9; segmentsRadial: 12', '#777777', '0 5.6 0', { mat: 'shader: flat' });
+  U.P(LH, 'cone', 'radiusBottom: 0.85; radiusTop: 0; height: 0.7; segmentsRadial: 12', '#d62828', '0 6.4 0');
+  const beamPivot = U.mk('a-entity', { position: '0 5.6 0' }, LH);
+  U.P(beamPivot, 'box', 'width: 0.3; height: 0.25; depth: 7', '#fff2a0', '0 0 -3.8', { mat: 'shader: flat; transparent: true; opacity: 0.45' });
+  Game.beam = beamPivot.object3D; Game.beam.visible = false;
+
+  // 岩と鳥(ウトウ=黒い鳥, ウミネコ=白い鳥)
+  CFG.rocks.forEach(function (r) {
+    U.P(W, 'dodecahedron', 'radius: 0.8', r.color, r.x + ' 0.5 ' + r.z, { scale: '1 0.7 1' });
+    const n = r.puffins + r.gulls;
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 + 0.6, bx = r.x + Math.cos(a) * 0.32, bz = r.z + Math.sin(a) * 0.32;
+      const gull = i >= r.puffins, rotY = Math.round(-a * 180 / Math.PI + 90);
+      const b = U.mk('a-entity', { position: bx + ' 1.2 ' + bz, rotation: '0 ' + rotY + ' 0' }, W);
+      U.P(b, 'sphere', 'radius: 0.13; segmentsWidth: 10; segmentsHeight: 8', gull ? '#f2f2f2' : '#1b1b1b', '0 0 0', { scale: '0.9 1.2 1' });
+      U.P(b, 'cone', 'radiusBottom: 0.035; radiusTop: 0; height: 0.12; segmentsRadial: 6', gull ? '#e8a317' : '#ff7a1a', '0 0.04 0.14', { rot: '90 0 0' });
+    }
+  });
+
+  // 浮き(順番のなぞ) + 看板
+  const BG = U.G('buoys', sc, 0, 0, 0, false);
+  CFG.buoyColors.forEach(function (col, i) {
+    const x = -1.4 + i * 1.4;
+    U.P(BG, 'cylinder', 'radius: 0.05; height: 0.5; segmentsRadial: 6', '#6b4a2a', x + ' 0.25 -4');
+    const b = U.mk('a-entity', {
+      geometry: 'primitive: sphere; radius: 0.27; segmentsWidth: 14; segmentsHeight: 10',
+      material: 'color: ' + col + '; roughness: 0.6; metalness: 0; emissive: #000000',
+      position: x + ' 0.8 -4', btn: { act: 'buoy', arg: i }
+    }, BG);
+    U.groups.buoys.btns.push(b); Game.buoys.push(b);
+  });
+  const SG = U.G('sign', sc, -2.6, 1.45, -3.2, true);
+  U.groups.sign.el.object3D.visible = true;
+  U.L(SG, '【浮きのなぞ】\n空 → 太陽 → 夕やけ\nの色の順にさわれ', 0, 0, 1.9, 0.95, 0.1, { bg: '#7a4b1e', border: '#e6c48a' });
+  U.P(SG, 'box', 'width: 0.08; height: 1.5; depth: 0.08', '#5a3a18', '0 -1.2 -0.05');
+
+  // 宝箱(謎1のあとに出現)
+  const CG = U.G('chest', sc, 2.6, 0, -2.4, true);
+  const root = U.mk('a-entity', {}, CG); Game.chestRoot = root;
+  U.P(root, 'box', 'width: 0.9; height: 0.45; depth: 0.55', '#8b5a2b', '0 0.225 0');
+  const lidPivot = U.mk('a-entity', { position: '0 0.45 -0.275' }, root); Game.lid = lidPivot.object3D;
+  U.P(lidPivot, 'box', 'width: 0.92; height: 0.15; depth: 0.57', '#a0662f', '0 0.075 0.275');
+  U.P(root, 'box', 'width: 0.12; height: 0.14; depth: 0.04', '#f2c94c', '0 0.42 0.28');
+
+  // 箱の暗証番号パネル
+  Game.answer = codeAnswer(CFG.rocks, CFG.codeOrder);
+  const KG = U.G('code', sc, 2.6, 1.55, -2.3, true);
+  U.L(KG, '赤い岩 → 青い岩 → 黄色い岩 の順に\n岩の上の「黒い鳥」の数を入れよう', 0, 0.72, 2.3, 0.5, 0.075, { bg: '#2b1d0e', border: '#e6c48a' });
+  [-0.5, 0, 0.5].forEach(function (x, i) {
+    U.B(KG, 'dig-up', i, '▲', x, 0.3, 0.42, 0.28, 0.2);
+    Game.digitEls.push(U.L(KG, '0', x, -0.02, 0.42, 0.5, 0.38, { bg: '#fffbe6', color: '#222222', border: '#e6c48a' }));
+    U.B(KG, 'dig-down', i, '▼', x, -0.34, 0.42, 0.28, 0.2);
+  });
+  U.B(KG, 'open', 0, 'ひらく', 0, -0.75, 1.3, 0.32, 0.13, '#2e9e4f');
+
+  // メモ(謎2のあと)
+  const NG = U.G('note', sc, 2.6, 1.55, -2.3, true);
+  U.L(NG, '灯台のメモ\n' + CFG.lampTarget.map(function (v) { return v ? '●' : '○'; }).join('  ') + '\n● = つける  ○ = けす', 0, 0, 1.9, 1.0, 0.11, { bg: '#fff3c4', color: '#3a2a00', border: '#b8860b' });
+
+  // 灯台のスイッチ盤(謎3)
+  const LG = U.G('lamps', sc, -4.8, 1.4, -2.6, true);
+  U.groups.lamps.el.object3D.visible = true;
+  U.L(LG, '', 0, 0, 2.2, 1.2, 0.1, { bg: '#4a3220', border: '#e6c48a', z: 0 });
+  UI.refs.lampHead = U.L(LG, 'うごかない…（ランプの油がない）', 0, 0.4, 2.0, 0.3, 0.09, { bg: 'rgba(0,0,0,0)', color: '#ffe066' });
+  for (let i = 0; i < 4; i++) {
+    const b = U.B(LG, 'lamp', i, '○', -0.75 + i * 0.5, -0.12, 0.42, 0.42, 0.3, '#33404f');
+    Game.lampBtns.push(b);
+  }
+  U.L(LG, '● ランプ  ならびを合わせよう', 0, -0.45, 2.0, 0.2, 0.07, { bg: 'rgba(0,0,0,0)', color: '#ffffff' });
+  U.P(LG, 'box', 'width: 0.08; height: 1.4; depth: 0.08', '#3a2a18', '-0.95 -1.0 -0.05');
+  U.P(LG, 'box', 'width: 0.08; height: 1.4; depth: 0.08', '#3a2a18', '0.95 -1.0 -0.05');
+
+  // 救助船
+  const ship = U.mk('a-entity', { position: '0 -0.2 -60', visible: false }, sc);
+  U.P(ship, 'box', 'width: 1.6; height: 0.7; depth: 3.8', '#b22222', '0 0.2 0');
+  U.P(ship, 'cone', 'radiusBottom: 0.8; radiusTop: 0; height: 1.0; segmentsRadial: 4', '#b22222', '0 0.2 2.35', { rot: '90 0 0' });
+  U.P(ship, 'box', 'width: 1.1; height: 0.7; depth: 1.3', '#f4f4f4', '0 0.9 -0.3');
+  U.P(ship, 'cylinder', 'radius: 0.18; height: 0.6; segmentsRadial: 8', '#1d3557', '0 1.5 -0.6');
+  Game.ship.el = ship;
+
+  // 飛ぶウミネコ(3羽・使い回し)
+  for (let i = 0; i < 3; i++) {
+    const g = U.mk('a-entity', {}, sc);
+    U.P(g, 'sphere', 'radius: 0.15; segmentsWidth: 8; segmentsHeight: 6', '#ffffff', '0 0 0', { scale: '1 0.7 1.8', mat: 'shader: flat' });
+    const wing = U.P(g, 'box', 'width: 1.1; height: 0.03; depth: 0.3', '#e8e8e8', '0 0.03 0', { mat: 'shader: flat' });
+    Game.gulls.push({ el: g.object3D, wing: wing.object3D, r: 8 + i * 2.5, h: 5 + i * 0.8, sp: 0.18 + i * 0.05, ph: i * 2.1 });
+  }
+
+  // 画面パネル(タイトル・あそびかた・ポーズ・設定・確認・リザルト)
+  const T = U.G('title', sc, 0, 1.45, -2.4, false), R = UI.refs;
+  U.L(T, '', 0, 0, 2.9, 2.0, 0.1, { z: 0 });
+  U.L(T, '天売島 脱出ゲーム！', 0, 0.72, 2.7, 0.4, 0.2, { bg: 'rgba(0,0,0,0)', color: '#ffe066' });
+  U.L(T, '漂着した島の謎を解いて、脱出しよう', 0, 0.38, 2.7, 0.2, 0.085, { bg: 'rgba(0,0,0,0)' });
+  R.best = U.L(T, 'ベストタイム：--', 0, 0.12, 2.7, 0.2, 0.085, { bg: 'rgba(0,0,0,0)', color: '#9be7ff' });
+  U.B(T, 'start', 0, 'スタート', 0, -0.25, 1.5, 0.36, 0.15, '#2e9e4f');
+  U.B(T, 'howto', 0, 'あそびかた', -0.7, -0.68, 1.3, 0.3, 0.1);
+  U.B(T, 'settings', 0, 'せってい', 0.7, -0.68, 1.3, 0.3, 0.1);
+
+  const TU = U.G('tutorial', sc, 0, 1.5, -2.4, false);
+  U.L(TU, '【あそびかた】\n左スティック … 歩く\n右スティック … 向きを変える\n右手のレーザー＋トリガー … 調べる・押す\n左手首のメニュー … ポーズ・ヒント・終了\n目標：3つの謎を解いて島から脱出！', 0, 0.2, 3.0, 1.5, 0.095, { z: 0 });
+  U.B(TU, 'tut-ok', 0, 'OK！', 0, -0.8, 1.2, 0.32, 0.14, '#2e9e4f');
+
+  const PA = U.G('pause', sc, 0, 1.5, -2.4, false);
+  U.L(PA, '', 0, 0, 2.2, 1.7, 0.1, { z: 0 });
+  U.L(PA, 'ポーズ', 0, 0.62, 1.6, 0.3, 0.16, { bg: 'rgba(0,0,0,0)', color: '#ffe066' });
+  U.B(PA, 'pause', 0, 'つづける', 0, 0.2, 1.6, 0.3, 0.11, '#2e9e4f');
+  U.B(PA, 'settings', 0, 'せってい', 0, -0.2, 1.6, 0.3, 0.11);
+  U.B(PA, 'quit-ask', 0, 'おわる（タイトルへ）', 0, -0.6, 1.6, 0.3, 0.095, '#b03a2e');
+
+  const SE = U.G('settings', sc, 0, 1.5, -2.4, false);
+  U.L(SE, '', 0, 0, 2.5, 2.6, 0.1, { z: 0 });
+  U.L(SE, 'せってい', 0, 1.05, 1.6, 0.3, 0.15, { bg: 'rgba(0,0,0,0)', color: '#ffe066' });
+  R.sMove = U.B(SE, 'set-move', 0, '', 0, 0.62, 2.1, 0.3, 0.1);
+  R.sVig = U.B(SE, 'set-vig', 0, '', 0, 0.26, 2.1, 0.3, 0.1);
+  R.sTurn = U.B(SE, 'set-turn', 0, '', 0, -0.1, 2.1, 0.3, 0.1);
+  U.B(SE, 'set-h', -1, '－', -0.95, -0.46, 0.4, 0.3, 0.14);
+  R.sH = U.L(SE, '', 0, -0.46, 1.4, 0.3, 0.085, { bg: '#16263f', border: '#cfe3ff' });
+  U.B(SE, 'set-h', 1, '＋', 0.95, -0.46, 0.4, 0.3, 0.14);
+  R.sSfx = U.B(SE, 'set-sfx', 0, '', 0, -0.82, 2.1, 0.3, 0.1);
+  U.B(SE, 'set-back', 0, 'もどる', 0, -1.2, 1.4, 0.3, 0.11, '#2e9e4f');
+
+  const CO = U.G('confirm', sc, 0, 1.5, -2.4, false);
+  U.L(CO, 'ゲームをおわって\nタイトルにもどりますか？', 0, 0.2, 2.4, 0.8, 0.12, {});
+  U.B(CO, 'quit-yes', 0, 'はい', -0.6, -0.4, 1.0, 0.32, 0.12, '#b03a2e');
+  U.B(CO, 'quit-no', 0, 'いいえ', 0.6, -0.4, 1.0, 0.32, 0.12, '#2e9e4f');
+
+  const RE = U.G('result', sc, 0, 1.5, -2.4, false);
+  U.L(RE, '', 0, 0, 2.9, 2.1, 0.1, { z: 0 });
+  U.L(RE, '脱出成功！', 0, 0.8, 2.6, 0.38, 0.2, { bg: 'rgba(0,0,0,0)', color: '#ffe066' });
+  R.rTime = U.L(RE, '', 0, 0.42, 2.7, 0.3, 0.16, { bg: 'rgba(0,0,0,0)' });
+  R.rRank = U.L(RE, '', 0, 0.08, 2.8, 0.26, 0.09, { bg: 'rgba(0,0,0,0)', color: '#9be7ff' });
+  R.rBest = U.L(RE, '', 0, -0.2, 2.8, 0.26, 0.09, { bg: 'rgba(0,0,0,0)' });
+  U.B(RE, 'retry', 0, 'もういちど', -0.72, -0.72, 1.3, 0.34, 0.11, '#2e9e4f');
+  U.B(RE, 'totitle', 0, 'タイトルへ', 0.72, -0.72, 1.3, 0.34, 0.11);
+
+  // フィードバック表示(上方・短い文)
+  R.toastG = U.mk('a-entity', { position: '0 2.35 -2.8' }, sc);
+  R.toast = U.L(R.toastG, '', 0, 0, 3.4, 0.5, 0.085, { bg: 'rgba(0,0,0,0.78)', z: 0 });
+  R.toastG.object3D.visible = false;
+
+  // 左手首メニュー(いつでも押せる 終了ボタン付き)
+  const WR = U.G('wrist', $('leftHand'), 0, 0.07, 0.06, false);
+  WR.setAttribute('rotation', '-60 0 0');
+  U.L(WR, '', 0, 0.01, 0.27, 0.2, 0.03, { z: 0 });
+  R.time = U.L(WR, 'タイム 0:00.0', 0, 0.065, 0.25, 0.05, 0.034, { bg: 'rgba(0,0,0,0)', color: '#ffe066' });
+  R.wristPause = U.B(WR, 'pause', 0, 'ポーズ', -0.085, 0.005, 0.082, 0.055, 0.022, '#1d6fd1');
+  U.B(WR, 'hint', 0, 'ヒント', 0.0, 0.005, 0.082, 0.055, 0.022, '#7d5ba6');
+  U.B(WR, 'quit-ask', 0, '終了', 0.085, 0.005, 0.082, 0.055, 0.022, '#b03a2e');
+  U.L(WR, 'ヒント＝+10秒', 0, -0.05, 0.25, 0.04, 0.02, { bg: 'rgba(0,0,0,0)', color: '#cfd8e8', bold: false });
+}
+
+function initGame() {
+  UI.scene = $('scene');
+  const saved = Store.load();
+  if (saved.best != null && isFinite(saved.best)) state.best = saved.best;
+  state.tutorialSeen = !!saved.tutorialSeen;
+  if (saved.settings) {
+    const s = saved.settings;
+    if (typeof s.move === 'boolean') state.settings.move = s.move;
+    if (typeof s.vignette === 'boolean') state.settings.vignette = s.vignette;
+    if (s.turn === 30 || s.turn === 45 || s.turn === 60) state.settings.turn = s.turn;
+    if (typeof s.height === 'number') state.settings.height = Math.max(-0.5, Math.min(0.8, s.height));
+    if (typeof s.sfx === 'boolean') state.settings.sfx = s.sfx;
+  }
+  buildWorld();
+  Game.ready = true;
+  Game.refreshSettings();
+  UI.apply();
+
+  const sc = UI.scene;
+  sc.addEventListener('enter-vr', function () {
+    Sfx.init();
+    setTimeout(function () {   // 床基準でない場合の保険(頭の高さが0付近なら座高ぶん上げる)
+      const y = $('head').object3D.position.y;
+      if (y < 0.4) $('rig').components.locomotion.baseY = 1.2;
+    }, 1500);
+  });
+  sc.addEventListener('mousedown', function () { Sfx.init(); }, true);
+  window.addEventListener('keydown', function (e) {   // デスクトップ確認用
+    if (e.key === 'p' || e.key === 'P') Game.press('pause', 0);
+    if (e.key === 'Enter' && state.mode === 'title' && !state.overlay) Game.press('start', 0);
+  });
+}
+document.addEventListener('DOMContentLoaded', function () {
+  const sc = document.getElementById('scene');
+  if (sc.hasLoaded) initGame(); else sc.addEventListener('loaded', initGame);
+});
 </script>
-</body></html>
+</head>
+<body>
+<a-scene id="scene"
+         renderer="antialias: false; foveationLevel: 1; highRefreshRate: true"
+         webxr="optionalFeatures: local-floor, bounded-floor"
+         background="color: #8ecae6"
+         device-orientation-permission-ui="enabled: false">
+
+  <a-entity light="type: ambient; color: #ffffff; intensity: 0.85"></a-entity>
+  <a-entity light="type: directional; color: #fff6dd; intensity: 0.9" position="-2 6 3"></a-entity>
+
+  <a-entity id="game-loop" game-loop></a-entity>
+  <a-entity id="mouse" cursor="rayOrigin: mouse" raycaster="objects: .clickable; interval: 100"></a-entity>
+
+  <!-- 床基準のリグ(カメラとコントローラー) -->
+  <a-entity id="rig" locomotion position="0 0 0">
+    <a-entity id="head" camera look-controls="pointerLockEnabled: false" position="0 1.6 0">
+      <a-entity id="vig" vignette></a-entity>
+    </a-entity>
+    <a-entity id="leftHand" laser-controls="hand: left" raycaster="objects: .clickable; far: 25; interval: 30" hand-input="side: left"></a-entity>
+    <a-entity id="rightHand" laser-controls="hand: right" raycaster="objects: .clickable; far: 25; interval: 30" hand-input="side: right"></a-entity>
+  </a-entity>
+</a-scene>
+</body>
+</html>
