@@ -42,9 +42,9 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const settings = Object.assign({ move: 'smooth', vignette: true, snap: 30, seated: false, height: 0, sound: true }, store('athletic_settings_v1') || {});
 const saveSettings = () => store('athletic_settings_v1', settings);
 const DIFFS = {
-  easy:   { name: 'やさしい', limit: 300, scale: 1.25, speed: 0.7, penalty: 50,  mult: 1,   target: 0.34 },
-  normal: { name: 'ふつう',   limit: 240, scale: 1.0,  speed: 1.0, penalty: 100, mult: 1.5, target: 0.27 },
-  hard:   { name: 'むずかしい', limit: 180, scale: 0.8,  speed: 1.4, penalty: 150, mult: 2,   target: 0.2 }
+  easy:   { name: 'やさしい', limit: 300, scale: 1.25, speed: 0.7, penalty: 50,  mult: 1,   target: 0.34, reach: 0.30, holdStep: 0.5,  holdPer: 4 },
+  normal: { name: 'ふつう',   limit: 270, scale: 1.0,  speed: 1.0, penalty: 100, mult: 1.5, target: 0.27, reach: 0.22, holdStep: 0.55, holdPer: 3 },
+  hard:   { name: 'むずかしい', limit: 210, scale: 0.8,  speed: 1.4, penalty: 150, mult: 2,   target: 0.2, reach: 0.16, holdStep: 0.65, holdPer: 3 }
 };
 let highScores = Object.assign({ easy: 0, normal: 0, hard: 0 }, store('athletic_hs_v1') || {});
 
@@ -85,6 +85,8 @@ function tone(f0, f1, dur, type, vol, delay) {
   } catch (e) {}
 }
 const SFX = {
+  grab: () => tone(180, 120, 0.08, 'triangle', 0.5),
+  release: () => tone(400, 300, 0.05, 'sine', 0.2),
   click: () => tone(660, 880, 0.08, 'sine', 0.4),
   jump: () => tone(300, 640, 0.18, 'sine', 0.4),
   land: () => tone(140, 60, 0.12, 'triangle', 0.5),
@@ -140,7 +142,8 @@ function mkText(parent, text, x, y, w, h, fs, color, extra) {
   e.setAttribute('jtext', Object.assign({ text, w, h, fs, color: color || '#ffffff' }, extra || {}));
   return e;
 }
-/* ===== コース定義(中心x, 上面y, 中心z, 幅, 奥行き, オプション) ===== */
+/* ===== コース定義(中心x, 上面y, 中心z, 幅, 奥行き, オプション) =====
+   wall: 手前の面にホールドを付けたボルダリング壁(下まで続く柱) */
 const COURSE = [
   [0, 0, 0, 6, 6, { name: 'start' }],
   [0, 0, -6, 3, 3], [-1.5, 0, -10, 2.5, 2.5], [1.5, 0.4, -14, 2.5, 2.5],
@@ -150,35 +153,76 @@ const COURSE = [
   [0, 0.8, -40, 3, 3, { mx: 3, period: 7 }],
   [0, 0.8, -44.5, 3, 3],
   [0, 1.1, -48.5, 3, 3, { my: 0.3, period: 5 }],
-  [0, 1.4, -53, 4, 4, { cp: 2 }],
-  [1.5, 1.9, -57, 2.5, 2.5], [-1, 2.4, -60.5, 2.5, 2.5], [-3, 2.9, -64.5, 2.5, 2.5], [-0.5, 3.4, -68.5, 2.5, 2.5],
-  [0, 3.4, -73.5, 5, 5, { cp: 3 }],
-  [3, 2.9, -78.5, 2.5, 2.5], [0, 2.4, -82.5, 2.5, 2.5], [-3, 1.9, -86.5, 2.5, 2.5],
-  [0, 1.4, -92, 6, 6, { goal: true }]
+  [0, 1.4, -53, 4, 4, { cp: 1 }],                       // 10: 壁1の手前
+  [0, 4.8, -57, 4, 4, { wall: 1, cp: 1, base: 1.4 }],   // 11: 壁1の頂上
+  [0, 4.8, -61.7, 3, 3],                                // 12: トラバース出発
+  [-8.5, 4.8, -61.7, 3, 3, { cp: 1 }],                  // 13: トラバース到着
+  [-8.5, 4.8, -66.2, 3, 3],
+  [-6.5, 4.8, -70.5, 4, 4],                             // 15: 壁2の手前
+  [-6.5, 8.6, -75, 6, 5, { wall: 1, goal: true, base: 4.8 }] // 16: ゴール(壁2の頂上)
 ];
 const TARGETS = [[-4, 1.6, -8], [4, 2.0, -12], [-4.5, 2.4, -20], [4, 2.4, -26], [-4.5, 2.4, -31],
-  [4.5, 2.8, -42], [-4.5, 3.0, -49], [5, 4.2, -62], [-5.5, 5.2, -72], [5, 4.6, -84]];
+  [4.5, 2.8, -42], [-4.5, 3.0, -49], [4.5, 6.5, -58], [-4.5, 8.0, -66], [-12.5, 8.2, -74]];
 const SIGNS = [
-  [0, 1.9, -2.5, '上を向くとジャンプ!\n左スティックで進もう', 1.5],
+  [0, 1.9, -2.5, '左スティックで歩く\n顔を上に向けると小ジャンプ', 1.5],
   [-3.2, 2.2, -16, '的をねらって\nトリガーで撃つ', 1.1],
   [0, 2.5, -30, '細い平均台\nゆっくり進もう', 1.1],
-  [0, 2.5, -41, '動く足場\nタイミングよく!', 1.1]
+  [0, 2.5, -41, '動く足場\nタイミングよく!', 1.1],
+  [-3.4, 3.6, -52, 'ボルダリング壁!\nホールドに手を近づけて\nグリップ(中指)でつかむ', 1.2],
+  [-4.4, 8.4, -60.2, '天井トラバース\n手を持ちかえて進もう', 1.1],
+  [-11.5, 7.0, -69.5, '最後の壁!\nてっぺんにゴールがある', 1.1]
 ];
-const GOAL_BTN = new THREE.Vector3(0, 1.4 + 1.1, -93.5);
+const GOAL_BTN = new THREE.Vector3();
 
-let platforms = [], targets = [], courseRoot = null, goalBtnEl = null, flags = [];
-const MAT = { grass: '#5fae4a', dirt: '#8a6a45', beam: '#a9783c', mover: '#e0a030' };
+let platforms = [], targets = [], holds = [], courseRoot = null, goalBtnEl = null, flags = [];
+const MAT = { grass: '#5fae4a', dirt: '#8a6a45', beam: '#a9783c', mover: '#e0a030', rock: '#8f867a' };
+const HOLD_COLS = ['#e8453c', '#f2b632', '#3c8de8', '#34c27a', '#e8629e', '#ff8a2a'];
+let holdColor = 0;
+
+function addHold(x, y, z) {
+  const e = mk('a-sphere', { radius: 0.085, scale: '1 0.75 1', position: x + ' ' + y + ' ' + z, color: HOLD_COLS[holdColor++ % HOLD_COLS.length], 'segments-width': 10, 'segments-height': 7 }, courseRoot);
+  holds.push({ pos: new THREE.Vector3(x, y, z), el: e, lit: false });
+}
+/* 壁の手前の面にホールドを並べ、頂上に手すり(つかめる棒)を付ける */
+function buildWallHolds(p, D, baseY) {
+  let seed = 11 + p.i * 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const faceZ = p.z + p.hd, xmin = p.x - p.hw + 0.45, xmax = p.x + p.hw - 0.45, n = D.holdPer;
+  let row = 0;
+  for (let y = baseY + 0.75; y < p.top - 0.35; y += D.holdStep, row++) {
+    for (let j = 0; j < n; j++) {
+      const t = (j + (row % 2 ? 0.75 : 0.25)) / n;
+      addHold(xmin + (xmax - xmin) * clamp(t, 0, 1) + (rnd() - 0.5) * 0.16, y + (rnd() - 0.5) * 0.12, faceZ + 0.07);
+    }
+  }
+  [xmin + 0.2, xmax - 0.2].forEach((x) => {
+    mk('a-cylinder', { radius: 0.03, height: 1.45, position: x + ' ' + (p.top + 0.72) + ' ' + (faceZ - 0.3), color: '#cfcfcf' }, courseRoot);
+    addHold(x, p.top - 0.4, faceZ + 0.07);
+    [0.2, 0.8, 1.3].forEach((h) => addHold(x, p.top + h, faceZ - 0.22));
+  });
+}
+/* 天井トラバース: 足場12から13まで、頭上のホールドを手で渡っていく */
+function buildTraverse(a, b, D) {
+  const y = a.top + 1.85, z = a.z, x0 = a.x - a.hw - 0.15, x1 = b.x + b.hw - 0.1;
+  mk('a-box', { width: x0 - x1 + 1.2, height: 0.3, depth: 1.0, position: ((x0 + x1) / 2) + ' ' + (y + 0.28) + ' ' + z, color: MAT.rock }, courseRoot);
+  [x0 + 0.3, x1 - 0.3].forEach((x) => mk('a-cylinder', { radius: 0.14, height: 2.3, position: x + ' ' + (a.top + 1.15) + ' ' + (z - 1.4), color: MAT.rock }, courseRoot));
+  mk('a-box', { width: 0.3, height: 0.3, depth: 1.8, position: (x0 + 0.3) + ' ' + (y + 0.28) + ' ' + (z - 0.9), color: MAT.rock }, courseRoot);
+  mk('a-box', { width: 0.3, height: 0.3, depth: 1.8, position: (x1 - 0.3) + ' ' + (y + 0.28) + ' ' + (z - 0.9), color: MAT.rock }, courseRoot);
+  for (let x = x0; x > x1; x -= D.holdStep) addHold(x, y, z);
+  addHold(x1, y, z);
+}
 
 function buildCourse(diffKey) {
   const D = DIFFS[diffKey];
   if (courseRoot) courseRoot.parentNode.removeChild(courseRoot);
-  courseRoot = mk('a-entity', {}, worldEl); platforms = []; targets = []; flags = [];
+  courseRoot = mk('a-entity', {}, worldEl); platforms = []; targets = []; holds = []; flags = []; holdColor = 0;
   COURSE.forEach((c, i) => {
-    const o = c[5] || {}, s = o.name === 'start' || o.goal ? Math.min(D.scale, 1) : D.scale;
-    const w = c[3] * (o.beam ? 1 : s) * (o.beam ? s : 1) , d = c[4] * (o.beam ? 1 : s);
-    const p = { i, bx: c[0], by: c[1], bz: c[2], x: c[0], top: c[1], z: c[2], hw: w / 2, hd: d / 2, o, dx: 0, dy: 0, dz: 0 };
+    const o = c[5] || {}, s = o.name === 'start' || o.wall ? Math.min(D.scale, 1) : D.scale;
+    const w = c[3] * s, d = (o.beam || o.wall) ? c[4] : c[4] * s;
+    const bot = o.wall ? -2 : c[1] - 0.6;
+    const p = { i, bx: c[0], by: c[1], bz: c[2], x: c[0], top: c[1], z: c[2], hw: w / 2, hd: d / 2, bot, o, dx: 0, dy: 0, dz: 0 };
     p.el = mk('a-entity', { position: p.x + ' ' + p.top + ' ' + p.z }, courseRoot);
-    mk('a-box', { width: w, height: 0.5, depth: d, position: '0 -0.35 0', color: o.mx || o.my ? '#b07a2a' : MAT.dirt, 'flat-shading': true }, p.el);
+    const H = p.top - bot - 0.1;
+    mk('a-box', { width: w, height: H, depth: d, position: '0 ' + (-0.1 - H / 2) + ' 0', color: o.wall ? MAT.rock : (o.mx || o.my ? '#b07a2a' : MAT.dirt) }, p.el);
     mk('a-box', { width: w, height: 0.1, depth: d, position: '0 -0.05 0', color: o.mx || o.my ? MAT.mover : (o.beam ? MAT.beam : MAT.grass) }, p.el);
     if (o.cp || o.goal) {
       const f = mk('a-entity', { position: '0 0 ' + (-d / 2 + 0.6) }, p.el);
@@ -190,15 +234,19 @@ function buildCourse(diffKey) {
     }
     platforms.push(p);
   });
+  buildWallHolds(platforms[11], D, COURSE[11][5].base);
+  buildWallHolds(platforms[16], D, COURSE[16][5].base);
+  buildTraverse(platforms[12], platforms[13], D);
   const g = platforms[platforms.length - 1];
-  const gp = mk('a-entity', { position: '0 1.4 -93.5' }, courseRoot);
+  GOAL_BTN.set(g.bx, g.by + 1.1, g.bz - 1.2);
+  const gp = mk('a-entity', { position: g.bx + ' ' + g.by + ' ' + (g.bz - 1.2) }, courseRoot);
   mk('a-cylinder', { radius: 0.22, height: 1.0, position: '0 0.5 0', color: '#6b6b6b' }, gp);
-  goalBtnEl = mk('a-cylinder', { radius: 0.17, height: 0.14, position: '0 1.07 0', color: '#e03030', class: '' }, gp);
+  goalBtnEl = mk('a-cylinder', { radius: 0.17, height: 0.14, position: '0 1.07 0', color: '#e03030' }, gp);
   goalBtnEl.addEventListener('click', (e) => pressGoal(e.detail && e.detail.cursorEl));
   const gt = mk('a-entity', { position: '0 1.75 0' }, gp);
-  gt.setAttribute('jtext', { text: 'ゴールボタン\nトリガーでおす', w: 1.4, h: 0.4, fs: 0.12, color: '#ffffff' });
+  gt.setAttribute('jtext', { text: 'ゴールボタン\nトリガーまたは手でおす', w: 1.6, h: 0.4, fs: 0.12, color: '#ffffff' });
   SIGNS.forEach((s) => { const e = mk('a-entity', { position: s[0] + ' ' + s[1] + ' ' + s[2] }, courseRoot);
-    e.setAttribute('jtext', { text: s[3], w: 2.2, h: 0.7, fs: 0.13, color: '#fff7b0' }); });
+    e.setAttribute('jtext', { text: s[3], w: 2.4, h: 0.8, fs: 0.12, color: '#fff7b0' }); });
   TARGETS.forEach((t, i) => {
     const r = D.target * 1.6, e = mk('a-entity', { position: t.join(' '), rotation: '0 ' + (t[0] < 0 ? 90 : -90) + ' 0' }, courseRoot);
     mk('a-cylinder', { radius: r, height: 0.04, rotation: '90 0 0', color: '#d8392b' }, e);
@@ -244,21 +292,23 @@ const P = { x: 0, z: 1.5, feet: 0, vy: 0, grounded: true, plat: null, coyote: 0,
 const AX = { lx: 0, ly: 0, rx: 0, ry: 0 }, KEY = {};
 let snapArmed = true, stepArmed = true, lastPose = null;
 const _v = new THREE.Vector3(), _w = new THREE.Vector3();
-const MOVE_SPEED = 3.0, JUMP_V = 4.4, GRAV = 9.8, STEP_LEN = 1.2;
+const MOVE_SPEED = 3.0, JUMP_V = 3.6, GRAV = 9.8, STEP_LEN = 1.2;
 const PITCH_ON = 0.49, PITCH_OFF = 0.2;
 
 function applyRig() { rigEl.object3D.position.set(P.x, P.feet + settings.height, P.z); }
 function resetPlayer() {
+  if (typeof clearHolds === 'function') clearHolds();
   P.x = 0; P.z = 1.5; P.feet = 0; P.vy = 0; P.grounded = true; P.plat = platforms[0]; G.cp = 0; applyRig();
 }
 function respawn() {
+  clearHolds();
   const p = platforms[G.cp]; P.x = G.cp ? p.bx : 0; P.z = G.cp ? p.bz : 1.5; P.feet = p.top; P.vy = 0; P.grounded = true; P.plat = p; applyRig();
 }
 
 /* ===== 当たり判定 ===== */
 function blocked(x, z, feet) {
   for (const p of platforms) {
-    if (Math.abs(x - p.x) < p.hw + 0.2 && Math.abs(z - p.z) < p.hd + 0.2 && p.top > feet + 0.35 && p.top - 0.6 < feet + 1.7) return true;
+    if (Math.abs(x - p.x) < p.hw + 0.2 && Math.abs(z - p.z) < p.hd + 0.2 && p.top > feet + 0.35 && p.bot < feet + 1.7) return true;
   }
   return false;
 }
@@ -347,6 +397,63 @@ function jump() {
   P.vy = JUMP_V; P.grounded = false; P.plat = null; P.coyote = 0; SFX.jump();
 }
 
+
+/* ===== ボルダリング: グリップでホールドをつかみ、手を引いて体を動かす ===== */
+const HANDS = { left: { el: leftEl, hold: null, near: null }, right: { el: rightEl, hold: null, near: null } };
+const _h = new THREE.Vector3(), _d = new THREE.Vector3();
+const climbVel = new THREE.Vector3(); let wasClimbing = false;
+P.avx = 0; P.avz = 0;
+function nearestHold(pos) {
+  let best = null, bd = DIFFS[G.diff].reach;
+  for (const h of holds) { const d = pos.distanceTo(h.pos); if (d < bd) { bd = d; best = h; } }
+  return best;
+}
+function grip(side, down) {
+  const h = HANDS[side];
+  if (!down) { if (h.hold) { h.hold = null; SFX.release(); } return; }
+  if (G.mode !== 'playing') return;
+  h.el.object3D.getWorldPosition(_h);
+  const hd = nearestHold(_h);
+  if (hd) { h.hold = hd; SFX.grab(); haptic(h.el); }
+}
+leftEl.addEventListener('gripdown', () => grip('left', true)); leftEl.addEventListener('gripup', () => grip('left', false));
+rightEl.addEventListener('gripdown', () => grip('right', true)); rightEl.addEventListener('gripup', () => grip('right', false));
+function clearHolds() { HANDS.left.hold = null; HANDS.right.hold = null; wasClimbing = false; climbVel.set(0, 0, 0); P.avx = P.avz = 0; }
+function highlightHolds() {
+  for (const h of holds) h.lit = false;
+  for (const k in HANDS) {
+    const H = HANDS[k]; if (H.hold) { H.hold.lit = true; continue; }
+    if (G.mode !== 'playing') continue;
+    H.el.object3D.getWorldPosition(_h); const n = nearestHold(_h); if (n) n.lit = true;
+  }
+  for (const h of holds) { const s = h.lit ? 1.4 : 1; if (h.el.object3D.scale.x !== s) h.el.object3D.scale.set(s, s * 0.75, s); }
+}
+/* つかんでいる間は重力なし。手が動いた分だけ体が逆に動く。両手を離すと手の動きの勢いで飛ぶ(ダイノ) */
+function updateClimb(dt) {
+  highlightHolds();
+  const hs = [HANDS.left, HANDS.right].filter((h) => h.hold);
+  if (!hs.length || G.mode !== 'playing') {
+    if (wasClimbing) {
+      wasClimbing = false; P.grounded = false; P.plat = null;
+      P.vy = clamp(climbVel.y, -2, 4.5); P.avx = clamp(climbVel.x, -3.5, 3.5); P.avz = clamp(climbVel.z, -3.5, 3.5);
+    }
+    if (G.mode !== 'playing') { HANDS.left.hold = null; HANDS.right.hold = null; }
+    return false;
+  }
+  wasClimbing = true; P.grounded = false; P.plat = null; P.vy = 0; P.avx = P.avz = 0;
+  _d.set(0, 0, 0);
+  hs.forEach((h) => { h.el.object3D.getWorldPosition(_h); _d.add(_h.sub(h.hold.pos).negate()); });
+  _d.divideScalar(hs.length);
+  if (_d.length() > 0.6) _d.setLength(0.6);
+  const ox = P.x, oy = P.feet, oz = P.z;
+  tryMove(_d.x, _d.z); P.feet += _d.y;
+  const g = groundAt(P.x, P.z, P.feet);
+  if (g.p && P.feet < g.y) P.feet = g.y;
+  _w.set((P.x - ox) / dt, (P.feet - oy) / dt, (P.z - oz) / dt);
+  climbVel.lerp(_w, 0.35);
+  return true;
+}
+
 /* ===== メインループ ===== */
 AFRAME.registerComponent('game-loop', {
   tick(time, dtMs) {
@@ -398,6 +505,8 @@ function stepPlayer(dt, active) {
   // 動く足場に乗っている
   if (P.plat && P.grounded) { P.x += P.plat.dx; P.z += P.plat.dz; P.feet = P.plat.top; }
   const head = headForward();
+  if (active && G.fadePhase !== 1 && updateClimb(dt)) { applyRig(); return; }
+  if (!active) highlightHolds();
   if (active && G.fadePhase !== 1) {
     let mx = AX.lx, my = AX.ly;
     if (KEY.KeyW) my -= 1; if (KEY.KeyS) my += 1; if (KEY.KeyA) mx -= 1; if (KEY.KeyD) mx += 1;
@@ -430,10 +539,11 @@ function stepPlayer(dt, active) {
   }
   if (!P.grounded) {
     P.vy = Math.max(-20, P.vy - GRAV * dt);
+    if (P.avx || P.avz) { tryMove(P.avx * dt, P.avz * dt); const k = Math.max(0, 1 - 1.2 * dt); P.avx *= k; P.avz *= k; }
     const nf = P.feet + P.vy * dt;
     if (P.vy <= 0) {
       const g = groundAt(P.x, P.z, P.feet);
-      if (g.p && nf <= g.y) { if (P.vy < -3) SFX.land(); P.feet = g.y; P.vy = 0; P.grounded = true; P.plat = g.p; onLand(g.p); }
+      if (g.p && nf <= g.y) { if (P.vy < -3) SFX.land(); P.feet = g.y; P.vy = 0; P.avx = P.avz = 0; P.grounded = true; P.plat = g.p; onLand(g.p); }
       else P.feet = nf;
     } else {
       if (blocked(P.x, P.z, nf)) P.vy = 0; else P.feet = nf;
@@ -501,7 +611,7 @@ let tSafetyPose, tSafetyH, tHS, tSetH, tRes, tCount, diffBtns = {}, bSet = {};
 (function buildScreens() {
   let s = mkScreen('safety', 2.8, 2.6);
   mkText(s.el, 'はじめに 周りを確認してください', 0, 1.05, 2.6, 0.3, 0.12, '#ffe27a');
-  mkText(s.el, '立って遊びます。まわりに人や物がないか確認し、\nQuestのガーディアン(境界)を設定してください。\nコントローラーを持って動いても安全な広さが必要です。', 0, 0.45, 2.6, 0.9, 0.092);
+  mkText(s.el, '立って遊びます。まわりに人や物がないか確認し、\nQuestのガーディアン(境界)を設定してください。\n壁を登るときは腕を大きく動かします。広い場所で遊んでください。', 0, 0.45, 2.6, 0.9, 0.092);
   mkButton(s, '立って遊ぶ', -0.7, -0.22, 1.2, 0.26, () => { setSeated(false); refreshSafety(); });
   mkButton(s, '座って遊ぶ', 0.7, -0.22, 1.2, 0.26, () => { setSeated(true); refreshSafety(); });
   tSafetyPose = mkText(s.el, '', 0, -0.52, 2.4, 0.2, 0.085, '#9fffa8');
@@ -513,10 +623,10 @@ let tSafetyPose, tSafetyH, tHS, tSetH, tRes, tCount, diffBtns = {}, bSet = {};
 
   s = mkScreen('title', 2.8, 2.6);
   mkText(s.el, 'アスレチック', 0, 0.98, 2.6, 0.45, 0.27, '#ffe27a');
-  mkText(s.el, '的を撃ちながらコースを進み、ゴールのボタンをおそう!', 0, 0.58, 2.6, 0.2, 0.085);
+  mkText(s.el, '壁をよじ登り、的を撃って、てっぺんのゴールボタンをおそう!', 0, 0.58, 2.6, 0.2, 0.085);
   ['easy', 'normal', 'hard'].forEach((k, i) => { diffBtns[k] = mkButton(s, DIFFS[k].name, (i - 1) * 0.9, 0.18, 0.85, 0.26, () => { G.diff = k; store('athletic_diff_v1', k); buildCourse(k); resetPlayer(); refreshTitle(); }); });
   tHS = mkText(s.el, '', 0, -0.2, 2.4, 0.2, 0.1, '#ffffff');
-  mkButton(s, 'スタート', 0, -0.6, 1.6, 0.32, () => { if (store('athletic_tut_v1')) startRun(); else { G.tutStart = true; setMode('tutorial'); } }, { color: '#2f9e4f', fs: 0.13 });
+  mkButton(s, 'スタート', 0, -0.6, 1.6, 0.32, () => { if (store('athletic_tut_v2')) startRun(); else { G.tutStart = true; setMode('tutorial'); } }, { color: '#2f9e4f', fs: 0.13 });
   mkButton(s, 'あそびかた', -0.9, -1.07, 0.8, 0.24, () => { G.tutStart = false; setMode('tutorial'); }, { fs: 0.08 });
   mkButton(s, 'せってい', 0, -1.07, 0.8, 0.24, () => { G.back = 'title'; setMode('settings'); }, { fs: 0.08 });
   addExit(s, 0.9, -1.07);
@@ -535,8 +645,8 @@ let tSafetyPose, tSafetyH, tHS, tSetH, tRes, tCount, diffBtns = {}, bSet = {};
 
   s = mkScreen('tutorial', 2.8, 2.6);
   mkText(s.el, 'あそびかた', 0, 1.05, 2.0, 0.3, 0.14, '#ffe27a');
-  mkText(s.el, '① 左スティック: 進む\n② 顔を上に向ける: ジャンプ\n③ 右スティック左右: 向きを変える\n④ トリガー: 的を撃つ(1つ +100点)\n⑤ 最後のゴールボタンをおす!\n落ちてもチェックポイントから再開。\n左手のボタンでポーズ・終了できます。', 0, 0.0, 2.6, 1.7, 0.1, '#ffffff', { align: 'left' });
-  mkButton(s, 'はじめる', 0, -1.1, 1.6, 0.28, () => { store('athletic_tut_v1', 1); if (G.tutStart) startRun(); else setMode('title'); }, { color: '#2f9e4f', fs: 0.12 });
+  mkText(s.el, '① 手をホールドに近づけて、グリップ(中指)でつかむ\n② つかんだまま手を引くと、体が上がる。手をかえて登ろう\n③ 両手を離すと落ちる。手を振って離すと飛べる\n④ 左スティック: 歩く / 顔を上: 小ジャンプ\n⑤ 右スティック左右: 向き / トリガー: 的を撃つ\n⑥ 頂上のゴールボタンをおす! 落ちたら記録点から再開', 0, 0.0, 2.6, 1.7, 0.092, '#ffffff', { align: 'left' });
+  mkButton(s, 'はじめる', 0, -1.1, 1.6, 0.28, () => { store('athletic_tut_v2', 1); if (G.tutStart) startRun(); else setMode('title'); }, { color: '#2f9e4f', fs: 0.12 });
 
   s = mkScreen('paused', 2.4, 2.4);
   mkText(s.el, 'ポーズ', 0, 0.95, 2.0, 0.3, 0.15, '#ffe27a');
