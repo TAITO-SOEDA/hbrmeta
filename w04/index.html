@@ -23,7 +23,7 @@
 <body>
 <div id="hud">速度 <span id="speed">0</span> km/h<br>スコア <span id="score">0</span></div>
 <div id="message"><div><h2>VRドライブ・ミニ</h2><p>障害物をよけて走ろう！</p><p class="small">開始ボタンを押してね</p></div></div>
-<div id="help">操作：W / ↑ アクセル　S / ↓ ブレーキ　A・D / ←・→ ハンドル<br>ゲームパッド：左スティックで左右、右トリガーでアクセル<br>VR：両手のコントローラーをハンドル左右に近づけ、左右のグリップボタン（握るボタン）を押したまま回す。右トリガーでアクセル</div>
+<div id="help">運転席視点：本革風ステアリング・メーター・センターコンソール・ドア・ミラーを追加<br>VR：左右のコントローラーをハンドルの左右に置き、両方のグリップを握って実際に回す。右トリガー＝アクセル／左トリガー＝ブレーキ</div>
 <div id="buttons"><button id="start">ゲーム開始</button><button id="vr">VRで遊ぶ</button></div>
 <script type="module">
 import * as THREE from 'three';
@@ -86,18 +86,56 @@ for(let i=0;i<48;i++){
 
 // Cockpit attached to camera so it stays around the player
 const cockpit=new THREE.Group(); camera.add(cockpit);
-const dash=new THREE.Mesh(new THREE.BoxGeometry(1.65,.32,.55),mat(0x18232c));
-dash.position.set(0,-.58,-.72); cockpit.add(dash);
-const hood=new THREE.Mesh(new THREE.BoxGeometry(1.4,.12,.65),mat(0x2879b9));
-hood.position.set(0,-.49,-1.03); cockpit.add(hood);
-const wheel=new THREE.Group(); wheel.position.set(0,-.34,-.55); cockpit.add(wheel);
-const rim=new THREE.Mesh(new THREE.TorusGeometry(.32,.045,10,32),mat(0x15191d));
-rim.rotation.x=0.18; wheel.add(rim);
-const hub=new THREE.Mesh(new THREE.CylinderGeometry(.09,.09,.09,16),mat(0x333b43));
-hub.rotation.x=Math.PI/2; wheel.add(hub);
+const leather=mat(0x171b20,.42), softTouch=mat(0x252b31,.62), chrome=mat(0x9da8b0,.25), glass=new THREE.MeshStandardMaterial({color:0x9dcfe0,roughness:.12,metalness:.05,transparent:true,opacity:.13,side:THREE.DoubleSide});
+// Deep dashboard, soft-touch upper pad and a blue hood visible beyond the windshield.
+const dash=new THREE.Mesh(new THREE.BoxGeometry(1.9,.34,.62),softTouch);
+dash.position.set(0,-.61,-.83); cockpit.add(dash);
+const dashTop=new THREE.Mesh(new THREE.BoxGeometry(1.92,.09,.62),leather);
+dashTop.position.set(0,-.425,-.83); cockpit.add(dashTop);
+const hood=new THREE.Mesh(new THREE.BoxGeometry(1.48,.13,.9),mat(0x1c4260,.36));
+hood.position.set(0,-.56,-1.42); cockpit.add(hood);
+// Windshield, roof header, A-pillars and door tops create a convincing seated-in-car view.
+const wind=new THREE.Mesh(new THREE.PlaneGeometry(2.55,1.35),glass); wind.position.set(0,.08,-1.48); cockpit.add(wind);
+const frameMat=mat(0x11171d,.48);
+function bar(parent, size, pos, material=frameMat, rot=[0,0,0]){const m=new THREE.Mesh(new THREE.BoxGeometry(...size),material);m.position.set(...pos);m.rotation.set(...rot);parent.add(m);return m;}
+bar(cockpit,[2.55,.13,.14],[0,.79,-1.48]);
+bar(cockpit,[.12,1.55,.16],[-1.22,.12,-1.43],frameMat,[0,0,-.16]);
+bar(cockpit,[.12,1.55,.16],[1.22,.12,-1.43],frameMat,[0,0,.16]);
+bar(cockpit,[.22,.22,1.45],[-1.02,-.55,-.58],softTouch);
+bar(cockpit,[.22,.22,1.45],[1.02,-.55,-.58],softTouch);
+// Instrument binnacle and realistic analog-style dials.
+const cluster=new THREE.Mesh(new THREE.BoxGeometry(.78,.28,.18),leather);cluster.position.set(0,-.37,-.91);cockpit.add(cluster);
+for(let x of [-.23,.23]){
+ const dial=new THREE.Mesh(new THREE.CircleGeometry(.115,32),mat(0x071019,.25));dial.position.set(x,-.365,-.805);cockpit.add(dial);
+ const ring=new THREE.Mesh(new THREE.TorusGeometry(.116,.009,8,32),chrome);ring.position.copy(dial.position);cockpit.add(ring);
+ const needle=new THREE.Mesh(new THREE.BoxGeometry(.008,.075,.008),mat(0xff5b42,.3));needle.position.set(x,-.35,-.792);needle.rotation.z=-.65;cockpit.add(needle);
+}
+// Center stack, vents, screen, gear selector and console.
+bar(cockpit,[.48,.42,.22],[0,-.77,-.63],softTouch);
+bar(cockpit,[.32,.19,.025],[0,-.69,-.505],mat(0x101b25,.22));
+bar(cockpit,[.38,.045,.025],[0,-.54,-.505],chrome);
+for(let x of [-.14,.14])bar(cockpit,[.11,.035,.025],[x,-.52,-.505],frameMat);
+bar(cockpit,[.5,.12,.72],[0,-1.02,-.12],leather);
+const shifter=new THREE.Mesh(new THREE.CylinderGeometry(.045,.055,.23,12),chrome);shifter.position.set(.23,-.83,-.16);cockpit.add(shifter);
+const knob=new THREE.Mesh(new THREE.SphereGeometry(.075,16,12),leather);knob.position.set(.23,-.71,-.16);cockpit.add(knob);
+// Side mirrors, mirror housings and door trim.
+for(const side of [-1,1]){
+ const mirror=new THREE.Mesh(new THREE.BoxGeometry(.22,.13,.055),frameMat);mirror.position.set(side*1.25,.13,-1.18);mirror.rotation.y=side*.18;cockpit.add(mirror);
+ const mirrorGlass=new THREE.Mesh(new THREE.BoxGeometry(.18,.095,.012),mat(0x9ab8c8,.18));mirrorGlass.position.set(side*1.25,.13,-1.145);cockpit.add(mirrorGlass);
+ bar(cockpit,[.08,.22,.85],[side*.91,-.72,-.35],leather,[0,0,side*.08]);
+}
+// Steering wheel with leather rim, metallic spokes, center horn pad and thumb grips.
+const column=new THREE.Mesh(new THREE.CylinderGeometry(.075,.11,.32,16),softTouch);column.rotation.x=Math.PI/2;column.position.set(0,-.39,-.64);cockpit.add(column);
+const wheel=new THREE.Group(); wheel.position.set(0,-.39,-.43); cockpit.add(wheel);
+const rim=new THREE.Mesh(new THREE.TorusGeometry(.34,.043,14,48),leather); wheel.add(rim);
+const innerRing=new THREE.Mesh(new THREE.TorusGeometry(.295,.009,8,48),chrome);wheel.add(innerRing);
+const hub=new THREE.Mesh(new THREE.CylinderGeometry(.105,.105,.075,24),softTouch);hub.rotation.x=Math.PI/2;wheel.add(hub);
+const badge=new THREE.Mesh(new THREE.CircleGeometry(.055,24),chrome);badge.position.z=.043;wheel.add(badge);
 for(let a=0;a<3;a++){
- const spoke=new THREE.Mesh(new THREE.BoxGeometry(.045,.34,.055),mat(0x20272e));
- spoke.position.y=-.02; spoke.rotation.z=a*Math.PI*2/3; wheel.add(spoke);
+ const spoke=bar(wheel,[.052,.31,.045],[0,-.02,.005],chrome,[0,0,a*Math.PI*2/3]);
+}
+for(const side of [-1,1]){
+ const grip=new THREE.Mesh(new THREE.SphereGeometry(.055,12,10),leather);grip.scale.set(1,1.45,.8);grip.position.set(side*.29,-.02,0);wheel.add(grip);
 }
 
 // Visible Quest-style controller grips. Their tracked poses are used to grab the wheel.
@@ -176,7 +214,7 @@ function controllerInput(){
   // Convert tracked controller positions into the cockpit/camera coordinate system.
   const lp=camera.worldToLocal(left.obj.getWorldPosition(new THREE.Vector3()).clone());
   const rp=camera.worldToLocal(right.obj.getWorldPosition(new THREE.Vector3()).clone());
-  const center=new THREE.Vector3(0,-.34,-.55);
+  const center=new THREE.Vector3(0,-.39,-.43);
   const mid=lp.clone().add(rp).multiplyScalar(.5);
   const handSpan=lp.distanceTo(rp);
   const nearWheel=mid.distanceTo(center)<.72 && handSpan>.22 && handSpan<1.25;
@@ -208,7 +246,7 @@ function update(dt){
  steer=THREE.MathUtils.damp(steer,input.turn,input.handSteer===null?8:18,dt);
  // player position is camera rig offset; steering wheel follows
  camera.position.x=THREE.MathUtils.clamp(camera.position.x+steer*speed*.035*dt,-4.4,4.4);
- wheel.rotation.z=-steer*.72;
+ wheel.rotation.z=-steer*.9;
  wheel.scale.setScalar(wheelGrabbed?1.025:1);
  for(const part of roadParts){part.position.z+=speed*dt;if(part.position.z>5)part.position.z-=190;part.position.x=roadCurve(part.position.z);}
  for(const edge of edgeParts){edge.mesh.position.z+=speed*dt;if(edge.mesh.position.z>5)edge.mesh.position.z-=190;edge.mesh.position.x=roadCurve(edge.mesh.position.z)+edge.side*6.05;}
