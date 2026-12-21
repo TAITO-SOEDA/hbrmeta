@@ -1,288 +1,962 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>VRドライブ・ミニ</title>
-<style>
-  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101820;color:#fff;font-family:system-ui,sans-serif}
-  canvas{display:block}
-  #hud{position:fixed;top:12px;left:12px;z-index:5;background:#07111dcc;padding:10px 14px;border-radius:12px;line-height:1.5;font-weight:700}
-  #help{position:fixed;left:12px;bottom:12px;z-index:5;background:#07111dcc;padding:10px 12px;border-radius:12px;font-size:13px;max-width:min(430px,85vw)}
-  #buttons{position:fixed;right:12px;bottom:12px;z-index:6;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-  button{border:0;border-radius:12px;padding:12px 15px;background:#ffb000;color:#171717;font-weight:800;font-size:15px}
-  #vr{background:#42d392}
-  #message{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;z-index:4;pointer-events:none}
-  #message>div{background:#07111dcc;padding:22px 26px;border-radius:18px;max-width:80vw}
-  .small{font-size:13px;font-weight:500;opacity:.85}
-</style>
-<script type="importmap">
-{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>仮面ライダードライブ（教習所コース）</title>
+<!-- A-Frame 1.8.0 に固定（@latestは使わない）。404ならリリースページで最新版URLを確認して直す -->
+<script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+
+<!-- ============ 純関数（A-Frameに依存しない。nodeで単体テストする） ============ -->
+<script id="logic">
+(function (root) {
+  'use strict';
+
+  // 難易度設定: vmax=最高速(m/s) width=道幅(m) outPenalty=コースアウト1回の加算秒 stopPenalty=一時停止失敗の加算秒
+  var DIFF = {
+    easy:   { key: 'easy',   label: 'やさしい',   vmax: 8,  width: 8.5, outPenalty: 3, stopPenalty: 0 },
+    normal: { key: 'normal', label: 'ふつう',     vmax: 11, width: 7.0, outPenalty: 5, stopPenalty: 5 },
+    hard:   { key: 'hard',   label: 'むずかしい', vmax: 14, width: 5.8, outPenalty: 7, stopPenalty: 5 }
+  };
+
+  // コース定義: t='s' 直線(len m) / t='a' 円弧(deg 正=左, r m)
+  var SEGS = [
+    { t: 's', len: 60 },
+    { t: 'a', deg: 90, r: 35 },
+    { t: 's', len: 60, stopAt: 52 },
+    { t: 'a', deg: -70, r: 28, cones: true },
+    { t: 'a', deg: 70, r: 28, cones: true },
+    { t: 's', len: 25 },
+    { t: 'a', deg: -90, r: 9, cones: true },
+    { t: 's', len: 14, cones: true },
+    { t: 'a', deg: 90, r: 9, cones: true },
+    { t: 's', len: 25 },
+    { t: 'a', deg: 50, r: 30, cones: true },
+    { t: 'a', deg: -50, r: 30, cones: true },
+    { t: 's', len: 110 },
+    { t: 'a', deg: 180, r: 40 },
+    { t: 's', len: 100 },
+    { t: 'a', deg: -90, r: 30 },
+    { t: 's', len: 80 }
+  ];
+
+  function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+  // 前進方向 f = (-sin h, -cos h)。hが増えると左へ曲がる。
+  function buildPath(segs, step) {
+    step = step || 1;
+    var pts = [{ x: 0, z: 0, h: 0, s: 0 }];
+    var x = 0, z = 0, h = 0, s = 0;
+    var info = [];
+    segs.forEach(function (sg) {
+      var s0 = s;
+      var len = sg.t === 's' ? sg.len : Math.abs(sg.deg * Math.PI / 180) * sg.r;
+      var n = Math.max(1, Math.round(len / step));
+      var ds = len / n;
+      var dh = sg.t === 's' ? 0 : (sg.deg * Math.PI / 180) / n;
+      for (var i = 0; i < n; i++) {
+        var hm = h + dh / 2;
+        x += -Math.sin(hm) * ds;
+        z += -Math.cos(hm) * ds;
+        h += dh;
+        s += ds;
+        pts.push({ x: x, z: z, h: h, s: s });
+      }
+      info.push({ s0: s0, s1: s, def: sg });
+    });
+    return { pts: pts, length: s, segs: info };
+  }
+
+  function minSeparation(pts, gapS) {
+    var best = Infinity;
+    for (var i = 0; i < pts.length; i += 2) {
+      for (var j = i + 1; j < pts.length; j += 2) {
+        if (Math.abs(pts[j].s - pts[i].s) <= gapS) continue;
+        var dx = pts[i].x - pts[j].x, dz = pts[i].z - pts[j].z;
+        var d = Math.sqrt(dx * dx + dz * dz);
+        if (d < best) best = d;
+      }
+    }
+    return best;
+  }
+
+  function nearestIdx(pts, x, z, hint, back, fwd) {
+    var lo = Math.max(0, hint - back), hi = Math.min(pts.length - 1, hint + fwd);
+    var best = hint, bd = Infinity;
+    for (var i = lo; i <= hi; i++) {
+      var dx = pts[i].x - x, dz = pts[i].z - z, d = dx * dx + dz * dz;
+      if (d < bd) { bd = d; best = i; }
+    }
+    return { i: best, d: Math.sqrt(bd) };
+  }
+
+  // 両手の位置(コントローラー座標)からハンドル角→操舵(-1..1, 右が+)
+  function steerFromHands(lx, ly, rx, ry) {
+    var dx = Math.abs(rx - lx), dy = ry - ly;
+    if (dx < 0.05 && Math.abs(dy) < 0.05) return 0;
+    var a = Math.atan2(dy, dx) * 180 / Math.PI; // 右手が高い=+ (左へ)
+    var dead = 3, max = 70, m = Math.abs(a);
+    if (m < dead) return 0;
+    var v = Math.min(1, (m - dead) / (max - dead));
+    return a > 0 ? -v : v;
+  }
+
+  function stepSpeed(v, acc, brk, vmax, offroad, dt) {
+    var vm = offroad ? vmax * 0.35 : vmax;
+    var a = acc * 4.0 * (1 - Math.min(1, v / vm));
+    if (acc < 0.05) a -= 0.6 + 0.04 * v;
+    a -= brk * 9;
+    if (v > vm) a -= 6;
+    return Math.max(0, v + a * dt);
+  }
+
+  function stepPose(p, v, steer, dt) {
+    var maxSteer = 0.55 / (1 + v / 7);
+    var delta = steer * maxSteer;
+    var yaw = clamp(v * Math.tan(delta) / 2.6, -0.9, 0.9);
+    var h = p.h - yaw * dt; // 右(steer>0)でhが減る
+    var hm = (p.h + h) / 2;
+    return { x: p.x - Math.sin(hm) * v * dt, z: p.z - Math.cos(hm) * v * dt, h: h };
+  }
+
+  // 一時停止: 線(stopS)の手前9m〜線の1m先で速度が1.0m/s以下になれば成功
+  function stopUpdate(st, s, v, stopS) {
+    if (st.done) return null;
+    if (s >= stopS - 9 && s < stopS + 1) { if (v < st.min) st.min = v; return null; }
+    if (s >= stopS + 1) { st.done = true; st.ok = st.min <= 1.0; return st.ok ? 'ok' : 'fail'; }
+    return null;
+  }
+
+  function parTime(length, vmax) { return length / (0.68 * vmax); }
+
+  function calcResult(o) {
+    var d = DIFF[o.diff];
+    var penOut = o.outs * d.outPenalty;
+    var penStop = o.stopFail ? d.stopPenalty : 0;
+    var finalTime = o.time + penOut + penStop;
+    var ratio = finalTime / parTime(o.length, d.vmax);
+    var score = clamp(Math.round((2 - ratio) * 1000), 0, 2000);
+    var rank = (ratio <= 1.0 && o.outs === 0) ? 'S' : (ratio <= 1.2 && o.outs <= 2) ? 'A' : (ratio <= 1.5) ? 'B' : 'C';
+    return { time: o.time, outs: o.outs, penOut: penOut, penStop: penStop, stopFail: !!o.stopFail,
+             finalTime: finalTime, score: score, rank: rank, ratio: ratio };
+  }
+
+  function isNewBest(prev, finalTime) { return !prev || finalTime < prev.finalTime; }
+
+  function fmtTime(sec) {
+    var t = Math.floor(Math.max(0, sec) * 10 + 1e-6);
+    var m = Math.floor(t / 600), s = Math.floor((t % 600) / 10), d = t % 10;
+    return (m < 10 ? '0' : '') + m + ':' + (s < 10 ? '0' : '') + s + '.' + d;
+  }
+
+  function transition(screen, ev) {
+    if (screen === 'title' && ev === 'START') return 'playing';
+    if (screen === 'playing' && ev === 'FINISH') return 'result';
+    if (screen === 'playing' && ev === 'QUIT') return 'title';
+    if (screen === 'playing' && ev === 'RETRY') return 'playing';
+    if (screen === 'result' && ev === 'RETRY') return 'playing';
+    if (screen === 'result' && ev === 'TITLE') return 'title';
+    return screen;
+  }
+
+  var api = { DIFF: DIFF, SEGS: SEGS, clamp: clamp, buildPath: buildPath, minSeparation: minSeparation,
+    nearestIdx: nearestIdx, steerFromHands: steerFromHands, stepSpeed: stepSpeed, stepPose: stepPose,
+    stopUpdate: stopUpdate, parTime: parTime, calcResult: calcResult, isNewBest: isNewBest,
+    fmtTime: fmtTime, transition: transition };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Logic = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+</script>
+
+<!-- ============ ゲーム本体（A-Frameコンポーネント） ============ -->
+<script id="game">
+(function () {
+  'use strict';
+  var Lg = window.Logic;
+  var THREE = AFRAME.THREE;
+  var GAME_TITLE = '仮面ライダードライブ'; // 公開する場合は名称を変えること（商標のため）
+  var FONT = '"Noto Sans JP","Noto Sans CJK JP","Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,sans-serif';
+
+  // ---------- 状態（1か所で管理） ----------
+  var state = { screen: 'title', paused: false, diff: 'normal', howtoFrom: 'title',
+                heightOff: 0, tutorialSeen: false, best: {}, run: null, msgT: 0 };
+  var car = { x: 0, z: 0, h: 0, v: 0 };
+  var input = { steer: 0, acc: 0, brk: 0, hands: false };
+  var panels = {}, buttons = [], labels = {};
+  var SAVE_KEY = 'kr_drive_save_v1';
+
+  function loadSave() {
+    try {
+      var s = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+      if (s) {
+        state.best = s.best || {};
+        state.tutorialSeen = !!s.tut;
+        state.heightOff = Lg.clamp(+s.h || 0, -0.5, 0.6);
+        if (s.diff && Lg.DIFF[s.diff]) state.diff = s.diff;
+      }
+    } catch (e) { /* 保存できない環境でも遊べる */ }
+  }
+  function save() {
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({ best: state.best, tut: state.tutorialSeen, h: state.heightOff, diff: state.diff }));
+    } catch (e) { /* 無視 */ }
+  }
+
+  // ---------- 効果音（WebAudioで合成。最初の操作後に初期化） ----------
+  var Sfx = (function () {
+    var ctx = null, master = null, eng = null, engGain = null, lastEng = 0;
+    function init() {
+      if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+      try {
+        var AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        ctx = new AC();
+        master = ctx.createGain(); master.gain.value = 0.3; master.connect(ctx.destination);
+        eng = ctx.createOscillator(); eng.type = 'sawtooth'; eng.frequency.value = 50;
+        var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 380;
+        engGain = ctx.createGain(); engGain.gain.value = 0;
+        eng.connect(lp); lp.connect(engGain); engGain.connect(master); eng.start();
+      } catch (e) { ctx = null; }
+    }
+    function tone(f, d, type, vol, delay, slideTo) {
+      if (!ctx) return;
+      var t = ctx.currentTime + (delay || 0);
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = type || 'sine';
+      o.frequency.setValueAtTime(f, t);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + d);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol || 0.15, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+      o.connect(g); g.connect(master);
+      o.start(t); o.stop(t + d + 0.03);
+    }
+    return {
+      init: init,
+      click: function () { tone(660, 0.08, 'square', 0.08); },
+      count: function () { tone(520, 0.14, 'sine', 0.15); },
+      go: function () { tone(880, 0.3, 'sine', 0.18); },
+      out: function () { tone(180, 0.35, 'sawtooth', 0.1, 0, 90); },
+      stopOk: function () { tone(740, 0.1, 'sine', 0.12); tone(990, 0.14, 'sine', 0.12, 0.1); },
+      stopNg: function () { tone(220, 0.25, 'square', 0.08); },
+      goal: function () { [523, 659, 784, 1046].forEach(function (f, i) { tone(f, 0.3, 'triangle', 0.14, i * 0.14); }); },
+      pause: function () { tone(440, 0.1, 'sine', 0.1); },
+      engine: function (ratio, acc, on) {
+        if (!ctx) return;
+        var now = performance.now();
+        if (now - lastEng < 60) return;
+        lastEng = now;
+        var t = ctx.currentTime;
+        eng.frequency.setTargetAtTime(48 + ratio * 120 + acc * 18, t, 0.08);
+        engGain.gain.setTargetAtTime(on ? 0.05 + 0.05 * acc : 0, t, 0.1);
+      }
+    };
+  })();
+
+  // ---------- 便利関数 ----------
+  var created = [];
+  function mk(tag, attrs, parent) {
+    var el = document.createElement(tag);
+    created.push(el);
+    for (var k in attrs) { if (Object.prototype.hasOwnProperty.call(attrs, k)) el.setAttribute(k, attrs[k]); }
+    if (parent) parent.appendChild(el);
+    return el;
+  }
+  function isShown(el) {
+    var o = el.object3D;
+    while (o) { if (!o.visible) return false; o = o.parent; }
+    return true;
+  }
+  function $(sel) { return document.querySelector(sel); }
+  function setText(el, s) {
+    if (!el) return;
+    if (el.components && el.components['jp-text']) el.components['jp-text'].setText(s);
+    else el.setAttribute('jp-text', 'text', s); // まだ初期化前なら属性として渡す
+  }
+  function afterLoaded(list, cb) {
+    var left = 0, fired = false;
+    function one() { if (--left <= 0 && !fired) { fired = true; cb(); } }
+    list.forEach(function (e) { if (!e.hasLoaded) { left++; e.addEventListener('loaded', one, { once: true }); } });
+    if (left === 0) { fired = true; cb(); }
+  }
+
+  // ---------- 日本語テキスト（Canvas→テクスチャ。A-Frame標準フォントは日本語が出ないため） ----------
+  AFRAME.registerComponent('jp-text', {
+    schema: { text: { default: '' }, w: { default: 1 }, h: { default: 0.2 }, size: { default: 0.06 },
+              color: { default: '#ffffff' }, bg: { default: '' }, align: { default: 'center' },
+              stroke: { default: '' }, border: { default: '' }, radius: { default: 0.03 } },
+    init: function () {
+      this.canvas = document.createElement('canvas');
+      this.ctx = this.canvas.getContext('2d');
+      this.tex = null;
+      this.mat = new THREE.MeshBasicMaterial({ transparent: true, alphaTest: 0.02, toneMapped: false, fog: false });
+      this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), this.mat);
+      this.el.setObject3D('mesh', this.mesh);
+      this.txt = null;
+    },
+    update: function () {
+      var d = this.data;
+      this.txt = d.text;
+      this.mesh.scale.set(d.w, d.h, 1);
+      var cw = Math.min(1024, Math.ceil(d.w * 640));
+      var ch = Math.min(1024, Math.max(32, Math.ceil(d.h * cw / d.w)));
+      if (!this.tex || this.canvas.width !== cw || this.canvas.height !== ch) {
+        this.canvas.width = cw; this.canvas.height = ch;
+        if (this.tex) this.tex.dispose();
+        this.tex = new THREE.CanvasTexture(this.canvas);
+        if (THREE.SRGBColorSpace) this.tex.colorSpace = THREE.SRGBColorSpace;
+        this.mat.map = this.tex; this.mat.needsUpdate = true;
+      }
+      this.draw();
+    },
+    setText: function (s) { if (s === this.txt) return; this.txt = s; this.draw(); },
+    draw: function () {
+      var d = this.data, c = this.ctx, W = this.canvas.width, H = this.canvas.height, ppm = W / d.w;
+      c.clearRect(0, 0, W, H);
+      if (d.bg) {
+        var r = d.radius * ppm;
+        c.beginPath();
+        c.moveTo(r, 0); c.lineTo(W - r, 0); c.quadraticCurveTo(W, 0, W, r);
+        c.lineTo(W, H - r); c.quadraticCurveTo(W, H, W - r, H);
+        c.lineTo(r, H); c.quadraticCurveTo(0, H, 0, H - r);
+        c.lineTo(0, r); c.quadraticCurveTo(0, 0, r, 0); c.closePath();
+        c.fillStyle = d.bg; c.fill();
+        if (d.border) { c.lineWidth = 0.012 * ppm; c.strokeStyle = d.border; c.stroke(); }
+      }
+      if (this.txt) {
+        var lines = String(this.txt).split('\n');
+        var px = Math.round(d.size * ppm);
+        c.font = 'bold ' + px + 'px ' + FONT;
+        var mw = 0, i;
+        for (i = 0; i < lines.length; i++) mw = Math.max(mw, c.measureText(lines[i]).width);
+        if (mw > W * 0.95) { px = Math.floor(px * W * 0.95 / mw); c.font = 'bold ' + px + 'px ' + FONT; }
+        c.textBaseline = 'middle'; c.textAlign = d.align; c.lineJoin = 'round';
+        var lh = px * 1.35, y0 = H / 2 - (lines.length - 1) * lh / 2;
+        var x = d.align === 'left' ? 0.04 * ppm : (d.align === 'right' ? W - 0.04 * ppm : W / 2);
+        for (i = 0; i < lines.length; i++) {
+          var y = y0 + i * lh;
+          if (d.stroke) { c.lineWidth = px * 0.2; c.strokeStyle = d.stroke; c.strokeText(lines[i], x, y); }
+          c.fillStyle = d.color; c.fillText(lines[i], x, y);
+        }
+      }
+      this.tex.needsUpdate = true;
+    }
+  });
+
+  // ---------- 3Dボタン（.clickable + click） ----------
+  var COL = { base: '#1d4ed8', hot: '#3b82f6', sel: '#15803d', selHot: '#22c55e', danger: '#b91c1c', dangerHot: '#ef4444' };
+  AFRAME.registerComponent('ui-button', {
+    schema: { action: { type: 'string' }, kind: { default: 'base' } },
+    init: function () {
+      var self = this, el = this.el;
+      this.hot = false; this.sel = (this.data.action === 'diff:' + state.diff);
+      this.paint();
+      el.addEventListener('mouseenter', function () { self.hot = true; self.paint(); });
+      el.addEventListener('mouseleave', function () { self.hot = false; self.paint(); });
+      el.addEventListener('click', function () {
+        if (!isShown(el)) return;
+        Sfx.init(); Sfx.click();
+        doAction(self.data.action);
+      });
+    },
+    setSel: function (b) { this.sel = b; this.paint(); },
+    paint: function () {
+      var k = this.data.kind, c;
+      if (k === 'danger') c = this.hot ? COL.dangerHot : COL.danger;
+      else if (this.sel) c = this.hot ? COL.selHot : COL.sel;
+      else c = this.hot ? COL.hot : COL.base;
+      this.el.setAttribute('material', 'color', c);
+    }
+  });
+
+  // ---------- コース（1メッシュ化した道路・ライン、インスタンス化した木とコーン） ----------
+  AFRAME.registerComponent('course', {
+    init: function () {
+      var self = this;
+      this.ready = false;
+      var path = Lg.buildPath(Lg.SEGS, 1);
+      this.pts = path.pts; this.length = path.length; this.segs = path.segs;
+      this.hw = 3.5;
+      this.stopS = 0;
+      this.segs.forEach(function (g) { if (g.def.stopAt) self.stopS = g.s0 + g.def.stopAt; });
+
+      this.matRoad = new THREE.MeshLambertMaterial({ color: 0x3b3f46, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+      this.matLine = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 });
+      this.road = null; this.lines = null;
+
+      // コーン(最大200)
+      var cg = new THREE.ConeGeometry(0.16, 0.55, 8); cg.translate(0, 0.275, 0);
+      this.cones = new THREE.InstancedMesh(cg, new THREE.MeshLambertMaterial({ color: 0xff6a00 }), 200);
+      this.cones.frustumCulled = false; this.cones.count = 0;
+      this.el.setObject3D('cones', this.cones);
+
+      this.buildScenery();
+      this.makeFixtures();
+      this.ready = true;
+    },
+
+    setPose: function (x, z, h) {
+      var c = Math.cos(h), s = Math.sin(h), o = this.el.object3D;
+      o.position.set(-x * c + z * s, 0, -x * s - z * c);
+      o.rotation.y = -h;
+    },
+
+    // 木・建物まわり(一度だけ生成)
+    buildScenery: function () {
+      var pts = this.pts, rnd = 12345;
+      function rand() { rnd = (rnd * 1664525 + 1013904223) >>> 0; return rnd / 4294967296; }
+      var buildings = [[22, -4], [-25, -25], [30, -42]];
+      var cand = [], i, j;
+      for (var s = 20; s < this.length - 10; s += 13) {
+        var idx = Math.min(pts.length - 1, Math.round(s));
+        var p = pts[idx], rx = Math.cos(p.h), rz = -Math.sin(p.h);
+        for (var side = -1; side <= 1; side += 2) {
+          var off = side * (13 + rand() * 10);
+          cand.push({ x: p.x + rx * off, z: p.z + rz * off, k: 0.8 + rand() * 0.7 });
+        }
+      }
+      var keep = [];
+      for (i = 0; i < cand.length && keep.length < 180; i++) {
+        var c = cand[i], ok = true;
+        for (j = 0; j < pts.length; j += 2) {
+          var dx = pts[j].x - c.x, dz = pts[j].z - c.z;
+          if (dx * dx + dz * dz < 121) { ok = false; break; }
+        }
+        for (j = 0; ok && j < buildings.length; j++) {
+          var bx = buildings[j][0] - c.x, bz = buildings[j][1] - c.z;
+          if (bx * bx + bz * bz < 196) ok = false;
+        }
+        if (ok) keep.push(c);
+      }
+      var tg = new THREE.CylinderGeometry(0.2, 0.26, 2, 6); tg.translate(0, 1, 0);
+      var fg = new THREE.ConeGeometry(1.6, 4, 7); fg.translate(0, 4, 0);
+      var trunks = new THREE.InstancedMesh(tg, new THREE.MeshLambertMaterial({ color: 0x6b4423 }), Math.max(1, keep.length));
+      var leaves = new THREE.InstancedMesh(fg, new THREE.MeshLambertMaterial({ color: 0x2f7d3a }), Math.max(1, keep.length));
+      var m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3();
+      for (i = 0; i < keep.length; i++) {
+        ps.set(keep[i].x, 0, keep[i].z); sc.set(keep[i].k, keep[i].k, keep[i].k);
+        m.compose(ps, q, sc);
+        trunks.setMatrixAt(i, m); leaves.setMatrixAt(i, m);
+      }
+      trunks.frustumCulled = false; leaves.frustumCulled = false;
+      this.el.setObject3D('trunks', trunks); this.el.setObject3D('leaves', leaves);
+    },
+
+    // ゲート・標識（位置は道幅に合わせてbuild時に更新）
+    makeFixtures: function () {
+      var root = this.el;
+      function gate(label, bannerColor) {
+        var g = mk('a-entity', {}, root);
+        var pl = mk('a-entity', { geometry: 'primitive: box; width: 0.3; height: 5; depth: 0.3', material: 'color: #e5e7eb; shader: flat', position: '0 2.5 0' }, g);
+        var pr = mk('a-entity', { geometry: 'primitive: box; width: 0.3; height: 5; depth: 0.3', material: 'color: #e5e7eb; shader: flat', position: '0 2.5 0' }, g);
+        mk('a-entity', { 'jp-text': { text: label, w: 10, h: 1, size: 0.7, color: '#ffffff', bg: bannerColor, border: '#ffffff' }, position: '0 4.6 0' }, g);
+        return { g: g, pl: pl, pr: pr };
+      }
+      this.gateStart = gate('スタート', '#15803d');
+      this.gateGoal = gate('ゴール', '#b91c1c');
+      var sg = mk('a-entity', {}, root);
+      mk('a-entity', { geometry: 'primitive: box; width: 0.1; height: 2.2; depth: 0.1', material: 'color: #9ca3af; shader: flat', position: '0 1.1 0' }, sg);
+      mk('a-entity', { 'jp-text': { text: '止まれ', w: 1.3, h: 0.8, size: 0.4, color: '#ffffff', bg: '#c62828', border: '#ffffff' }, position: '0 2.3 0.06' }, sg);
+      this.stopSign = sg;
+      // 教習所の建物とまわりの箱
+      var b = mk('a-entity', { geometry: 'primitive: box; width: 14; height: 5; depth: 8', material: 'color: #d6d3d1', position: '22 2.5 -4' }, root);
+      mk('a-entity', { 'jp-text': { text: '教習所', w: 6, h: 1.2, size: 0.9, color: '#1f2937', bg: '#fde68a' }, position: '0 1.2 4.03' }, b);
+      mk('a-entity', { geometry: 'primitive: box; width: 10; height: 6; depth: 10', material: 'color: #a8a29e', position: '-25 3 -25' }, root);
+      mk('a-entity', { geometry: 'primitive: box; width: 8; height: 4; depth: 8', material: 'color: #bfa88a', position: '30 2 -42' }, root);
+    },
+
+    place: function (ent, s, lateral, yawFlip) {
+      var idx = Math.min(this.pts.length - 1, Math.round(s)), p = this.pts[idx];
+      var rx = Math.cos(p.h), rz = -Math.sin(p.h);
+      ent.object3D.position.set(p.x + rx * lateral, 0, p.z + rz * lateral);
+      ent.object3D.rotation.y = p.h;
+    },
+
+    // 難易度に応じて道幅を作り直す（難易度を選んだときだけ呼ぶ）
+    build: function (diffKey) {
+      var D = Lg.DIFF[diffKey], hw = D.width / 2, pts = this.pts, n = pts.length;
+      this.hw = hw;
+      var pos = [], idx = [];
+      function strip(i0, i1, o0, o1, y) {
+        var base = pos.length / 3;
+        for (var i = i0; i <= i1; i++) {
+          var p = pts[i], rx = Math.cos(p.h), rz = -Math.sin(p.h);
+          pos.push(p.x + rx * o0, y, p.z + rz * o0, p.x + rx * o1, y, p.z + rz * o1);
+        }
+        for (var k = 0; k < i1 - i0; k++) {
+          var a = base + k * 2;
+          idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
+      }
+      function build(positions, indices) {
+        var g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        var nr = []; for (var i = 0; i < positions.length / 3; i++) nr.push(0, 1, 0);
+        g.setAttribute('normal', new THREE.Float32BufferAttribute(nr, 3));
+        g.setIndex(indices);
+        g.computeBoundingSphere();
+        return g;
+      }
+      strip(0, n - 1, -hw, hw, 0.03);
+      var roadGeo = build(pos, idx);
+      pos = []; idx = [];
+      // 外側線
+      strip(0, n - 1, -hw + 0.12, -hw + 0.3, 0.05);
+      strip(0, n - 1, hw - 0.3, hw - 0.12, 0.05);
+      // 中央の破線
+      for (var i = 0; i + 3 < n; i += 8) strip(i, i + 3, -0.07, 0.07, 0.05);
+      // 横線（スタート・一時停止・ゴール）
+      var self = this;
+      function bar(s) {
+        var ix = Math.min(n - 1, Math.round(s)), p = pts[ix], rx = Math.cos(p.h), rz = -Math.sin(p.h), fx = -Math.sin(p.h), fz = -Math.cos(p.h);
+        var base = pos.length / 3, t = 0.25;
+        var cs = [[-hw, -t], [hw, -t], [-hw, t], [hw, t]];
+        for (var k = 0; k < 4; k++) pos.push(p.x + rx * cs[k][0] + fx * cs[k][1], 0.05, p.z + rz * cs[k][0] + fz * cs[k][1]);
+        idx.push(base, base + 1, base + 2, base + 1, base + 3, base + 2);
+      }
+      bar(7); bar(this.stopS); bar(this.length - 4);
+      var lineGeo = build(pos, idx);
+      if (this.road) this.road.geometry.dispose();
+      if (this.lines) this.lines.geometry.dispose();
+      this.road = new THREE.Mesh(roadGeo, this.matRoad);
+      this.lines = new THREE.Mesh(lineGeo, this.matLine);
+      this.road.frustumCulled = false; this.lines.frustumCulled = false;
+      this.el.setObject3D('road', this.road);
+      this.el.setObject3D('lines', this.lines);
+
+      // コーン（クランク・S字・スラロームの縁）
+      var m = new THREE.Matrix4(), cnt = 0;
+      this.segs.forEach(function (g) {
+        if (!g.def.cones) return;
+        for (var s = Math.ceil(g.s0); s <= g.s1; s += 5) {
+          var p = pts[Math.min(n - 1, s)], rx = Math.cos(p.h), rz = -Math.sin(p.h);
+          for (var side = -1; side <= 1; side += 2) {
+            if (cnt >= 200) return;
+            var off = side * (hw + 0.4);
+            m.makeTranslation(p.x + rx * off, 0, p.z + rz * off);
+            self.cones.setMatrixAt(cnt++, m);
+          }
+        }
+      });
+      this.cones.count = cnt;
+      this.cones.instanceMatrix.needsUpdate = true;
+
+      // ゲート・標識の位置
+      var gl = hw + 0.6;
+      this.place(this.gateStart.g, 8, 0); this.gateStart.pl.object3D.position.set(-gl, 2.5, 0); this.gateStart.pr.object3D.position.set(gl, 2.5, 0);
+      this.place(this.gateGoal.g, this.length - 6, 0); this.gateGoal.pl.object3D.position.set(-gl, 2.5, 0); this.gateGoal.pr.object3D.position.set(gl, 2.5, 0);
+      this.place(this.stopSign, this.stopS - 6, hw + 1.3);
+    }
+  });
+
+  // ---------- 入力（コントローラー専用。机上テスト用にキーボードも） ----------
+  AFRAME.registerComponent('drive-input', {
+    init: function () {
+      var self = this;
+      this.Lh = $('#leftHand'); this.Rh = $('#rightHand');
+      this.g = { l: false, r: false };
+      this.acc = 0; this.brk = 0; this.stick = 0;
+      this.kb = { l: false, r: false, a: false, b: false };
+      this.Lh.addEventListener('gripdown', function () { self.g.l = true; });
+      this.Lh.addEventListener('gripup', function () { self.g.l = false; });
+      this.Rh.addEventListener('gripdown', function () { self.g.r = true; });
+      this.Rh.addEventListener('gripup', function () { self.g.r = false; });
+      this.Rh.addEventListener('triggerchanged', function (e) { self.acc = e.detail.value; });
+      this.Rh.addEventListener('triggerdown', function () { Sfx.init(); self.acc = Math.max(self.acc, 1); });
+      this.Rh.addEventListener('triggerup', function () { self.acc = 0; });
+      this.Lh.addEventListener('triggerchanged', function (e) { self.brk = e.detail.value; });
+      this.Lh.addEventListener('triggerdown', function () { Sfx.init(); self.brk = Math.max(self.brk, 1); });
+      this.Lh.addEventListener('triggerup', function () { self.brk = 0; });
+      var stick = function (e) { var x = e.detail.x; self.stick = Math.abs(x) > 0.15 ? x : 0; };
+      this.Lh.addEventListener('thumbstickmoved', stick);
+      this.Rh.addEventListener('thumbstickmoved', stick);
+      var pause = function () { togglePause(); };
+      this.Rh.addEventListener('bbuttondown', pause);
+      this.Lh.addEventListener('ybuttondown', pause);
+      window.addEventListener('keydown', function (e) { self.key(e, true); });
+      window.addEventListener('keyup', function (e) { self.key(e, false); });
+    },
+    key: function (e, down) {
+      var k = e.code;
+      if (k === 'ArrowLeft' || k === 'KeyA') this.kb.l = down;
+      else if (k === 'ArrowRight' || k === 'KeyD') this.kb.r = down;
+      else if (k === 'ArrowUp' || k === 'KeyW') this.kb.a = down;
+      else if (k === 'ArrowDown' || k === 'KeyS') this.kb.b = down;
+      else if (k === 'KeyP' && down) togglePause();
+      if (down) Sfx.init();
+    },
+    tick: function (t, dtms) {
+      var dt = Math.min(dtms, 50) / 1000;
+      var both = this.g.l && this.g.r, target;
+      input.hands = both;
+      if (both) {
+        var lp = this.Lh.object3D.position, rp = this.Rh.object3D.position;
+        target = Lg.steerFromHands(lp.x, lp.y, rp.x, rp.y);
+      } else if (this.stick !== 0) target = this.stick;
+      else target = (this.kb.r ? 1 : 0) - (this.kb.l ? 1 : 0);
+      input.steer += (target - input.steer) * Math.min(1, dt * 14);
+      input.acc = Math.max(this.acc, this.kb.a ? 1 : 0);
+      input.brk = Math.max(this.brk, this.kb.b ? 1 : 0);
+    }
+  });
+
+  // ---------- 走行シミュレーション ----------
+  AFRAME.registerComponent('car-sim', {
+    init: function () {
+      this.world = $('#world'); this.wheel = $('#wheel'); this.sun = $('#sun');
+    },
+    tick: function (time, dtms) {
+      var course = this.world.components && this.world.components.course;
+      if (!course || !course.ready) return;
+      var dt = Math.min(dtms, 50) / 1000;
+      this.wheel.object3D.rotation.z = -input.steer * 1.4;
+      var run = state.run;
+      if (state.screen === 'playing' && !state.paused && run) this.sim(dt, course, run);
+      else Sfx.engine(0, 0, false);
+      course.setPose(car.x, car.z, car.h);
+      var c = Math.cos(car.h), s = Math.sin(car.h);
+      this.sun.object3D.position.set(-3 * c - 4 * s, 8, -3 * s + 4 * c); // 太陽は世界に固定
+    },
+    sim: function (dt, course, run) {
+      var D = Lg.DIFF[state.diff];
+      if (run.phase === 'countdown') {
+        run.cd -= dt;
+        var n = Math.ceil(run.cd);
+        if (n !== run.lastCd && n >= 1) { run.lastCd = n; showMsg(String(n), 0.9, '#ffffff', 0.5); Sfx.count(); }
+        if (run.cd <= 0) { run.phase = 'run'; showMsg('スタート！', 1.2, '#7CFC9A', 0.22); Sfx.go(); }
+        return;
+      }
+      if (run.phase === 'finish') {
+        car.v = Lg.stepSpeed(car.v, 0, 0.8, D.vmax, false, dt);
+        var pf = Lg.stepPose(car, car.v, 0, dt); car.x = pf.x; car.z = pf.z; car.h = pf.h;
+        Sfx.engine(car.v / D.vmax, 0, true);
+        run.finT -= dt;
+        if (run.finT <= 0) goResult();
+        return;
+      }
+      run.time += dt;
+      car.v = Lg.stepSpeed(car.v, input.acc, input.brk, D.vmax, run.outNow, dt);
+      var p = Lg.stepPose(car, car.v, input.steer, dt);
+      car.x = p.x; car.z = p.z; car.h = p.h;
+      var nr = Lg.nearestIdx(course.pts, car.x, car.z, run.idx, 30, 40);
+      run.idx = nr.i;
+      var hw = D.width / 2;
+      if (!run.outNow && nr.d > hw) {
+        run.outNow = true; run.outs++;
+        showMsg('コースアウト！', 1.3, '#ffd54a', 0.2); Sfx.out();
+      } else if (run.outNow && nr.d < hw - 0.4) run.outNow = false;
+      var s = course.pts[run.idx].s;
+      var ev = Lg.stopUpdate(run.stop, s, car.v, course.stopS);
+      if (ev === 'ok') { showMsg('一時停止 OK！', 1.3, '#7CFC9A', 0.2); Sfx.stopOk(); }
+      else if (ev === 'fail') {
+        showMsg(D.stopPenalty ? '止まれていない！ +' + D.stopPenalty + '秒' : '止まれの線では止まろう', 1.6, '#ffd54a', 0.15);
+        Sfx.stopNg();
+      }
+      Sfx.engine(car.v / D.vmax, input.acc, true);
+      if (run.idx >= course.pts.length - 3) {
+        run.phase = 'finish'; run.finT = 2.5;
+        showMsg('ゴール！', 2.5, '#ffd54a', 0.3); Sfx.goal();
+      }
+    }
+  });
+
+  // ---------- HUD更新（0.1秒ごと、文字が変わったときだけ描き直す） ----------
+  AFRAME.registerComponent('hud-updater', {
+    init: function () {
+      this.acc = 0;
+      this.eTime = $('#hTime'); this.eSpeed = $('#hSpeed'); this.eOut = $('#hOut'); this.eRemain = $('#hRemain');
+      this.eHint = $('#hHint'); this.eMsg = $('#msg');
+    },
+    tick: function (time, dtms) {
+      var dt = Math.min(dtms, 50) / 1000;
+      if (state.msgT > 0) { state.msgT -= dt; if (state.msgT <= 0) this.eMsg.object3D.visible = false; }
+      this.acc += dt;
+      if (this.acc < 0.1) return;
+      this.acc = 0;
+      var run = state.run, course = $('#world').components.course;
+      if (state.screen !== 'playing' || !run || !course) return;
+      setText(this.eTime, 'じかん ' + Lg.fmtTime(run.time));
+      setText(this.eSpeed, '時速 ' + Math.round(car.v * 3.6) + 'km/h');
+      setText(this.eOut, 'コースアウト ' + run.outs);
+      var rem = Math.max(0, Math.round(course.length - course.pts[run.idx].s));
+      setText(this.eRemain, 'のこり ' + rem + 'm');
+      setText(this.eHint, input.hands ? 'B / Y ボタン：ポーズ・終了' : '両手のグリップをにぎって ハンドルを回そう');
+    }
+  });
+
+  // ---------- メッセージ表示 ----------
+  function showMsg(text, dur, color, size) {
+    var el = $('#msg');
+    el.setAttribute('jp-text', { text: text, color: color || '#fff', size: size || 0.2, stroke: '#000000', w: 1.8, h: 0.7 });
+    el.object3D.visible = true;
+    state.msgT = dur;
+  }
+
+  // ---------- UI（タイトル/あそびかた/ポーズ/リザルト：すべて3Dボタン） ----------
+  function mkPanel(name, y, z, w, h) {
+    var p = mk('a-entity', { position: '0 ' + y + ' ' + z }, $('#ui'));
+    mk('a-entity', { 'jp-text': { text: '', w: w, h: h, bg: 'rgba(8,16,36,0.93)', border: '#ffd54a' } }, p);
+    p.object3D.visible = false;
+    panels[name] = p;
+    return p;
+  }
+  function mkLabel(p, x, y, w, h, text, size, color, align) {
+    return mk('a-entity', { 'jp-text': { text: text, w: w, h: h, size: size, color: color || '#ffffff', align: align || 'center' }, position: x + ' ' + y + ' 0.01' }, p);
+  }
+  function mkBtn(p, x, y, w, h, label, action, size, kind) {
+    var b = mk('a-entity', { geometry: { primitive: 'box', width: w, height: h, depth: 0.03 }, material: { shader: 'flat', color: kind === 'danger' ? COL.danger : COL.base },
+                 position: x + ' ' + y + ' 0.02', 'ui-button': { action: action, kind: kind || 'base' } }, p);
+    var t = mk('a-entity', { 'jp-text': { text: label, w: w, h: h, size: size || 0.08 }, position: x + ' ' + y + ' 0.045' }, p);
+    b.classList.add('clickable');
+    buttons.push(b);
+    b._label = t;
+    return b;
+  }
+  function heightRow(p, y) {
+    mkBtn(p, -0.65, y, 0.5, 0.15, 'たかさ ー', 'hDown', 0.065);
+    var v = mkLabel(p, 0, y, 0.6, 0.15, '', 0.075);
+    mkBtn(p, 0.65, y, 0.5, 0.15, 'たかさ ＋', 'hUp', 0.065);
+    return v;
+  }
+
+  function buildUI() {
+    // タイトル
+    var t = mkPanel('title', 1.45, -2.3, 2.3, 1.6);
+    mkLabel(t, 0, 0.62, 2.2, 0.3, GAME_TITLE, 0.17, '#ffd54a');
+    mkLabel(t, 0, 0.45, 2.2, 0.14, '教習所コース', 0.08);
+    mkLabel(t, 0, 0.3, 2.2, 0.12, 'むずかしさを えらぼう', 0.065, '#cbd5e1');
+    mkBtn(t, -0.7, 0.14, 0.62, 0.2, 'やさしい', 'diff:easy', 0.09);
+    mkBtn(t, 0, 0.14, 0.62, 0.2, 'ふつう', 'diff:normal', 0.09);
+    mkBtn(t, 0.7, 0.14, 0.62, 0.2, 'むずかしい', 'diff:hard', 0.08);
+    labels.best = mkLabel(t, 0, -0.06, 2.2, 0.14, '', 0.07, '#fde68a');
+    mkBtn(t, 0, -0.27, 0.9, 0.24, 'スタート', 'start', 0.13).setAttribute('ui-button', { action: 'start', kind: 'base' });
+    labels.hTitle = heightRow(t, -0.5);
+    mkBtn(t, -0.5, -0.68, 0.8, 0.15, 'あそびかた', 'howto', 0.065);
+    mkBtn(t, 0.5, -0.68, 0.8, 0.15, 'VRをおわる', 'exit', 0.065, 'danger');
+
+    // あそびかた（最初に表示するチュートリアル）
+    var h = mkPanel('howto', 1.45, -2.3, 2.3, 1.6);
+    mkLabel(h, 0, 0.64, 2.2, 0.25, 'あそびかた', 0.14, '#ffd54a');
+    mkLabel(h, 0, 0.05, 2.2, 0.95,
+      'りょうての グリップを にぎって\nハンドルを まわすように 手を動かす\n（右手が下がる＝右へ曲がる）\n右トリガー：アクセル　左トリガー：ブレーキ\n白い線の中を走って ゴールをめざそう\n止まれの線では いったん止まろう\nB / Y ボタン：ポーズ・おわる', 0.075);
+    labels.howtoOk = mkBtn(h, 0, -0.62, 0.9, 0.22, 'はじめる', 'howtoOk', 0.11);
+
+    // ポーズ
+    var ps = mkPanel('pause', 1.45, -2.1, 1.6, 1.5);
+    mkLabel(ps, 0, 0.6, 1.5, 0.22, 'ポーズ', 0.13, '#ffd54a');
+    mkBtn(ps, 0, 0.36, 0.9, 0.2, 'つづける', 'resume', 0.09);
+    mkBtn(ps, 0, 0.12, 0.9, 0.2, 'やりなおす', 'retry', 0.09);
+    mkBtn(ps, 0, -0.12, 0.9, 0.2, 'タイトルへ', 'title', 0.09);
+    labels.hPause = heightRow(ps, -0.35);
+    mkBtn(ps, 0, -0.58, 0.9, 0.18, 'VRをおわる', 'exit', 0.08, 'danger');
+
+    // リザルト
+    var r = mkPanel('result', 1.45, -2.3, 2.2, 1.6);
+    mkLabel(r, 0, 0.62, 2.1, 0.28, 'ゴール！', 0.16, '#ffd54a');
+    labels.result = mkLabel(r, 0, 0.12, 2.1, 0.8, '', 0.085);
+    mkBtn(r, -0.6, -0.45, 0.9, 0.2, 'もういちど', 'retry', 0.09);
+    mkBtn(r, 0.6, -0.45, 0.9, 0.2, 'タイトルへ', 'title', 0.09);
+    mkBtn(r, 0, -0.68, 0.9, 0.15, 'VRをおわる', 'exit', 0.065, 'danger');
+  }
+
+  function raycasters() { return [$('#leftHand'), $('#rightHand'), $('#mouse')]; }
+  function syncClickable() {
+    buttons.forEach(function (b) { if (isShown(b)) b.classList.add('clickable'); else b.classList.remove('clickable'); });
+    raycasters().forEach(function (e) { if (e && e.components && e.components.raycaster) e.components.raycaster.refreshObjects(); });
+  }
+  function setRays(on) {
+    ['#leftHand', '#rightHand'].forEach(function (s) { $(s).setAttribute('raycaster', { enabled: on, showLine: on }); });
+  }
+  function showPanel(name) {
+    Object.keys(panels).forEach(function (k) { panels[k].object3D.visible = (k === name); });
+    var on = !!name;
+    setRays(on);
+    $('#hud').object3D.visible = (state.screen === 'playing' && !state.paused);
+    $('#wheelGroup').object3D.visible = !on; // メニュー中はハンドルでパネルが隠れないようにする
+    if (name === 'howto') setText(labels.howtoOk._label, state.howtoFrom === 'start' ? 'はじめる' : 'もどる');
+    refreshUI();
+    syncClickable();
+  }
+  function refreshUI() {
+    buttons.forEach(function (b) {
+      var a = b.getAttribute('ui-button').action;
+      if (a.indexOf('diff:') === 0 && b.components['ui-button']) b.components['ui-button'].setSel(a.slice(5) === state.diff);
+    });
+    var best = state.best[state.diff];
+    setText(labels.best, best ? 'ベスト　' + Lg.fmtTime(best.finalTime) + '　ランク ' + best.rank : 'ベスト　--:--.-');
+    var ht = 'たかさ ' + (state.heightOff >= 0 ? '+' : '') + state.heightOff.toFixed(2) + 'm';
+    setText(labels.hTitle, ht); setText(labels.hPause, ht);
+  }
+
+  // ---------- 画面遷移・アクション ----------
+  function applyHeight() { $('#rig').object3D.position.y = state.heightOff; }
+  function adjustHeight(d) {
+    state.heightOff = Lg.clamp(Math.round((state.heightOff + d) * 100) / 100, -0.5, 0.6);
+    applyHeight(); save(); refreshUI();
+  }
+  function setDiff(k) {
+    state.diff = k; save();
+    $('#world').components.course.build(k);
+    refreshUI();
+  }
+  function resetCar() { car.x = 0; car.z = 0; car.h = 0; car.v = 0; input.steer = 0; }
+
+  function startGame() {
+    state.screen = Lg.transition(state.screen, state.screen === 'title' ? 'START' : 'RETRY');
+    state.paused = false;
+    resetCar();
+    state.run = { phase: 'countdown', cd: 3.0, lastCd: 99, time: 0, outs: 0, outNow: false, idx: 0, finT: 0,
+                  stop: { min: 99, done: false, ok: null }, result: null };
+    $('#msg').object3D.visible = false;
+    showPanel(null);
+    $('#hud').object3D.visible = true;
+    setText($('#hHint'), '');
+  }
+  function goResult() {
+    var run = state.run, course = $('#world').components.course, D = Lg.DIFF[state.diff];
+    var R = Lg.calcResult({ diff: state.diff, time: run.time, outs: run.outs, stopFail: !(run.stop.done && run.stop.ok), length: course.length });
+    var isNew = Lg.isNewBest(state.best[state.diff], R.finalTime);
+    if (isNew) { state.best[state.diff] = { finalTime: R.finalTime, score: R.score, rank: R.rank }; save(); }
+    run.result = R;
+    state.screen = Lg.transition(state.screen, 'FINISH');
+    var stopLine = R.stopFail ? (D.stopPenalty ? '一時停止　できず（＋' + D.stopPenalty + '秒）' : '一時停止　できず（ペナルティなし）') : '一時停止　OK';
+    setText(labels.result, [
+      'タイム　' + Lg.fmtTime(R.time),
+      'コースアウト　' + R.outs + '回（＋' + R.penOut + '秒）',
+      stopLine,
+      'けっか　' + Lg.fmtTime(R.finalTime),
+      'スコア ' + R.score + '　ランク ' + R.rank,
+      isNew ? 'ベスト記録を更新！' : 'ベスト　' + Lg.fmtTime(state.best[state.diff].finalTime)
+    ].join('\n'));
+    Sfx.engine(0, 0, false);
+    showPanel('result');
+  }
+  function goTitle() {
+    state.screen = Lg.transition(state.screen, state.screen === 'result' ? 'TITLE' : 'QUIT');
+    if (state.screen !== 'title') state.screen = 'title';
+    state.paused = false; state.run = null;
+    resetCar();
+    $('#msg').object3D.visible = false;
+    showPanel('title');
+  }
+  function togglePause(force) {
+    if (state.screen !== 'playing' || !state.run || state.run.phase === 'finish') return;
+    var p = (typeof force === 'boolean') ? force : !state.paused;
+    if (p === state.paused) return;
+    state.paused = p;
+    Sfx.init(); Sfx.pause();
+    showPanel(p ? 'pause' : null);
+  }
+  function exitApp() {
+    var sc = $('a-scene');
+    try { if (sc.is('vr-mode')) sc.exitVR(); } catch (e) { /* 無視 */ }
+    if (state.screen !== 'title') goTitle();
+  }
+  function doAction(a) {
+    if (a.indexOf('diff:') === 0) { setDiff(a.slice(5)); return; }
+    switch (a) {
+      case 'start':
+        if (!state.tutorialSeen) { state.howtoFrom = 'start'; showPanel('howto'); } else startGame();
+        break;
+      case 'howto': state.howtoFrom = 'title'; showPanel('howto'); break;
+      case 'howtoOk':
+        if (state.howtoFrom === 'start') { state.tutorialSeen = true; save(); startGame(); } else showPanel('title');
+        break;
+      case 'hUp': adjustHeight(0.05); break;
+      case 'hDown': adjustHeight(-0.05); break;
+      case 'exit': exitApp(); break;
+      case 'resume': togglePause(false); break;
+      case 'retry': startGame(); break;
+      case 'title': goTitle(); break;
+    }
+  }
+
+  // ---------- 起動 ----------
+  function boot() {
+    loadSave();
+    buildUI();
+    $('#world').components.course.build(state.diff);
+    applyHeight();
+    var sc = $('a-scene'), ov = $('#overlay2d');
+    sc.addEventListener('enter-vr', function () { Sfx.init(); if (ov) ov.style.display = 'none'; });
+    sc.addEventListener('exit-vr', function () { if (ov) ov.style.display = 'block'; togglePause(true); });
+    window.addEventListener('pointerdown', function () { Sfx.init(); }, { once: true });
+    state.screen = 'title';
+    afterLoaded(created, function () { showPanel('title'); });
+  }
+  document.addEventListener('DOMContentLoaded', function () {
+    var sc = $('a-scene');
+    if (sc.hasLoaded) boot(); else sc.addEventListener('loaded', boot);
+  });
+})();
 </script>
 </head>
 <body>
-<div id="hud">速度 <span id="speed">0</span> km/h<br>スコア <span id="score">0</span></div>
-<div id="message"><div><h2>VRドライブ・ミニ</h2><p>障害物をよけて走ろう！</p><p class="small">開始ボタンを押してね</p></div></div>
-<div id="help">運転席視点：本革風ステアリング・メーター・センターコンソール・ドア・ミラーを追加<br>VR：左右のコントローラーをハンドルの左右に置き、両方のグリップを握って実際に回す。右トリガー＝アクセル／左トリガー＝ブレーキ</div>
-<div id="buttons"><button id="start">ゲーム開始</button><button id="vr">VRで遊ぶ</button></div>
-<script type="module">
-import * as THREE from 'three';
+<div id="overlay2d" style="position:fixed;left:8px;top:8px;z-index:9;max-width:70vw;padding:8px 12px;background:rgba(0,0,0,.6);color:#fff;font:14px/1.5 sans-serif;border-radius:6px;pointer-events:none">
+  Meta Quest：右下のゴーグルボタン（VR）で開始<br>PC確認用：矢印キー/WASD=運転、Pキー=ポーズ、マウスでボタンをクリック
+</div>
 
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x8bd3ff);
-scene.fog = new THREE.Fog(0x8bd3ff, 32, 115);
-const camera = new THREE.PerspectiveCamera(75, innerWidth/innerHeight, 0.1, 180);
-camera.position.set(0,1.35,0);
-camera.rotation.order='YXZ';
-const renderer = new THREE.WebGLRenderer({antialias:true});
-renderer.setPixelRatio(Math.min(devicePixelRatio,2));
-renderer.setSize(innerWidth,innerHeight);
-renderer.xr.enabled = true;
-renderer.shadowMap.enabled = true;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-document.body.appendChild(renderer.domElement);
+<a-scene id="scene"
+         renderer="antialias: false; foveationLevel: 1; highRefreshRate: true"
+         webxr="optionalFeatures: local-floor, bounded-floor"
+         xr-mode-ui="enabled: true"
+         background="color: #a9d6f5"
+         fog="type: linear; color: #a9d6f5; near: 60; far: 280"
+         car-sim hud-updater>
 
-scene.add(new THREE.HemisphereLight(0xffffff,0x59705a,2.0));
-const sun = new THREE.DirectionalLight(0xffffff,2.2);
-sun.position.set(-5,12,5); sun.castShadow=true; scene.add(sun);
+  <!-- 床基準のリグ：カメラとコントローラー（高さ補正はこのyを動かす） -->
+  <a-entity id="rig" position="0 0 0" drive-input>
+    <a-entity id="cam" camera="near: 0.1; far: 500" look-controls="pointerLockEnabled: false" position="0 1.2 0"></a-entity>
+    <a-entity id="leftHand" laser-controls="hand: left" raycaster="objects: .clickable; far: 15; lineColor: #ffd54a">
+      <a-entity geometry="primitive: sphere; radius: 0.025" material="color: #f97316; shader: flat"></a-entity>
+    </a-entity>
+    <a-entity id="rightHand" laser-controls="hand: right" raycaster="objects: .clickable; far: 15; lineColor: #ffd54a">
+      <a-entity geometry="primitive: sphere; radius: 0.025" material="color: #f97316; shader: flat"></a-entity>
+    </a-entity>
+  </a-entity>
+  <!-- PC確認用のマウス -->
+  <a-entity id="mouse" cursor="rayOrigin: mouse" raycaster="objects: .clickable; far: 30"></a-entity>
 
-const mat=(color,roughness=0.8)=>new THREE.MeshStandardMaterial({color,roughness});
-const roadMat=mat(0x3e4650), lineMat=mat(0xffffff), grassMat=mat(0x69c66c);
-const grass = new THREE.Mesh(new THREE.PlaneGeometry(220,220),grassMat);
-grass.rotation.x=-Math.PI/2; grass.position.set(0,-0.09,-75); scene.add(grass);
-// Segmented road with gentle bends, in a bright low-poly arcade style
-const roadParts=[], edgeParts=[], laneMarks=[];
-const roadCurve=z=>Math.sin((z+12)*0.018)*4.2+Math.sin((z+55)*0.009)*2.2;
-for(let i=0;i<38;i++){
- const z=-i*5-2.5, x=roadCurve(z);
- const r=new THREE.Mesh(new THREE.BoxGeometry(12,.12,5.08),roadMat);
- r.position.set(x,-.015,z); r.receiveShadow=true; scene.add(r); roadParts.push(r);
- for(const side of [-1,1]){
-  const e=new THREE.Mesh(new THREE.BoxGeometry(.2,.1,5.08),mat(0xffdf78));
-  e.position.set(x+side*6.05,.06,z); scene.add(e); edgeParts.push({mesh:e,side});
- }
- if(i%2===0){
-  const d=new THREE.Mesh(new THREE.BoxGeometry(.16,.035,2.1),lineMat);
-  d.position.set(x,.07,z); scene.add(d); laneMarks.push(d);
- }
-}
-// Distant soft green hills
-for(let i=0;i<18;i++){
- const side=i%2?1:-1, z=-25-i*9;
- const hill=new THREE.Mesh(new THREE.IcosahedronGeometry(8+(i%4)*2,1),mat([0x77bd78,0x91c982,0x6eae76][i%3]));
- hill.scale.set(1.5,.55,1); hill.position.set(side*(24+(i%3)*7),2,z); scene.add(hill);
-}
-// Colorful low-poly trees
-for(let i=0;i<48;i++){
- const side=i%2?1:-1, z=-10-Math.random()*175;
- const h=3+Math.random()*3, w=2+Math.random()*2;
- const tree=new THREE.Group();
- const trunk=new THREE.Mesh(new THREE.CylinderGeometry(.18,.25,h*.35,5),mat(0x87552f));
- trunk.position.y=h*.175; tree.add(trunk);
- const crown=new THREE.Mesh(new THREE.ConeGeometry(w*.45,h*.7,6),mat([0x23834b,0x319b55,0x4eae5b][i%3]));
- crown.position.y=h*.68; tree.add(crown);
- tree.position.set(roadCurve(z)+side*(10+Math.random()*14),0,z); scene.add(tree);
-}
+  <!-- ライト：ambient + directional 1つ（影なし） -->
+  <a-entity light="type: ambient; color: #ffffff; intensity: 0.75"></a-entity>
+  <a-entity id="sun" light="type: directional; color: #ffffff; intensity: 0.7" position="-3 8 4"></a-entity>
 
-// Cockpit attached to camera so it stays around the player
-const cockpit=new THREE.Group(); camera.add(cockpit);
-const leather=mat(0x171b20,.42), softTouch=mat(0x252b31,.62), chrome=mat(0x9da8b0,.25), glass=new THREE.MeshStandardMaterial({color:0x9dcfe0,roughness:.12,metalness:.05,transparent:true,opacity:.13,side:THREE.DoubleSide});
-// Deep dashboard, soft-touch upper pad and a blue hood visible beyond the windshield.
-const dash=new THREE.Mesh(new THREE.BoxGeometry(1.9,.34,.62),softTouch);
-dash.position.set(0,-.61,-.83); cockpit.add(dash);
-const dashTop=new THREE.Mesh(new THREE.BoxGeometry(1.92,.09,.62),leather);
-dashTop.position.set(0,-.425,-.83); cockpit.add(dashTop);
-const hood=new THREE.Mesh(new THREE.BoxGeometry(1.48,.13,.9),mat(0x1c4260,.36));
-hood.position.set(0,-.56,-1.42); cockpit.add(hood);
-// Windshield, roof header, A-pillars and door tops create a convincing seated-in-car view.
-const wind=new THREE.Mesh(new THREE.PlaneGeometry(2.55,1.35),glass); wind.position.set(0,.08,-1.48); cockpit.add(wind);
-const frameMat=mat(0x11171d,.48);
-function bar(parent, size, pos, material=frameMat, rot=[0,0,0]){const m=new THREE.Mesh(new THREE.BoxGeometry(...size),material);m.position.set(...pos);m.rotation.set(...rot);parent.add(m);return m;}
-bar(cockpit,[2.55,.13,.14],[0,.79,-1.48]);
-bar(cockpit,[.12,1.55,.16],[-1.22,.12,-1.43],frameMat,[0,0,-.16]);
-bar(cockpit,[.12,1.55,.16],[1.22,.12,-1.43],frameMat,[0,0,.16]);
-bar(cockpit,[.22,.22,1.45],[-1.02,-.55,-.58],softTouch);
-bar(cockpit,[.22,.22,1.45],[1.02,-.55,-.58],softTouch);
-// Instrument binnacle and realistic analog-style dials.
-const cluster=new THREE.Mesh(new THREE.BoxGeometry(.78,.28,.18),leather);cluster.position.set(0,-.37,-.91);cockpit.add(cluster);
-for(let x of [-.23,.23]){
- const dial=new THREE.Mesh(new THREE.CircleGeometry(.115,32),mat(0x071019,.25));dial.position.set(x,-.365,-.805);cockpit.add(dial);
- const ring=new THREE.Mesh(new THREE.TorusGeometry(.116,.009,8,32),chrome);ring.position.copy(dial.position);cockpit.add(ring);
- const needle=new THREE.Mesh(new THREE.BoxGeometry(.008,.075,.008),mat(0xff5b42,.3));needle.position.set(x,-.35,-.792);needle.rotation.z=-.65;cockpit.add(needle);
-}
-// Center stack, vents, screen, gear selector and console.
-bar(cockpit,[.48,.42,.22],[0,-.77,-.63],softTouch);
-bar(cockpit,[.32,.19,.025],[0,-.69,-.505],mat(0x101b25,.22));
-bar(cockpit,[.38,.045,.025],[0,-.54,-.505],chrome);
-for(let x of [-.14,.14])bar(cockpit,[.11,.035,.025],[x,-.52,-.505],frameMat);
-bar(cockpit,[.5,.12,.72],[0,-1.02,-.12],leather);
-const shifter=new THREE.Mesh(new THREE.CylinderGeometry(.045,.055,.23,12),chrome);shifter.position.set(.23,-.83,-.16);cockpit.add(shifter);
-const knob=new THREE.Mesh(new THREE.SphereGeometry(.075,16,12),leather);knob.position.set(.23,-.71,-.16);cockpit.add(knob);
-// Side mirrors, mirror housings and door trim.
-for(const side of [-1,1]){
- const mirror=new THREE.Mesh(new THREE.BoxGeometry(.22,.13,.055),frameMat);mirror.position.set(side*1.25,.13,-1.18);mirror.rotation.y=side*.18;cockpit.add(mirror);
- const mirrorGlass=new THREE.Mesh(new THREE.BoxGeometry(.18,.095,.012),mat(0x9ab8c8,.18));mirrorGlass.position.set(side*1.25,.13,-1.145);cockpit.add(mirrorGlass);
- bar(cockpit,[.08,.22,.85],[side*.91,-.72,-.35],leather,[0,0,side*.08]);
-}
-// Steering wheel with leather rim, metallic spokes, center horn pad and thumb grips.
-const column=new THREE.Mesh(new THREE.CylinderGeometry(.075,.11,.32,16),softTouch);column.rotation.x=Math.PI/2;column.position.set(0,-.39,-.64);cockpit.add(column);
-const wheel=new THREE.Group(); wheel.position.set(0,-.39,-.43); cockpit.add(wheel);
-const rim=new THREE.Mesh(new THREE.TorusGeometry(.34,.043,14,48),leather); wheel.add(rim);
-const innerRing=new THREE.Mesh(new THREE.TorusGeometry(.295,.009,8,48),chrome);wheel.add(innerRing);
-const hub=new THREE.Mesh(new THREE.CylinderGeometry(.105,.105,.075,24),softTouch);hub.rotation.x=Math.PI/2;wheel.add(hub);
-const badge=new THREE.Mesh(new THREE.CircleGeometry(.055,24),chrome);badge.position.z=.043;wheel.add(badge);
-for(let a=0;a<3;a++){
- const spoke=bar(wheel,[.052,.31,.045],[0,-.02,.005],chrome,[0,0,a*Math.PI*2/3]);
-}
-for(const side of [-1,1]){
- const grip=new THREE.Mesh(new THREE.SphereGeometry(.055,12,10),leather);grip.scale.set(1,1.45,.8);grip.position.set(side*.29,-.02,0);wheel.add(grip);
-}
+  <!-- 世界：車の位置に合わせて動く（プレイヤーとコックピットは動かない） -->
+  <a-entity id="world" course>
+    <a-entity geometry="primitive: plane; width: 3000; height: 3000" rotation="-90 0 0" material="color: #5fa04e; shader: flat"></a-entity>
+  </a-entity>
 
-// Visible Quest-style controller grips. Their tracked poses are used to grab the wheel.
-const xrGrips=[];
-for(let i=0;i<2;i++){
- const grip=renderer.xr.getControllerGrip(i);
- const model=new THREE.Group();
- const handle=new THREE.Mesh(new THREE.BoxGeometry(.085,.19,.11),mat(0x202a35));
- handle.position.y=-.045; model.add(handle);
- const ring=new THREE.Mesh(new THREE.TorusGeometry(.065,.012,8,16),mat(0x62d8c0));
- ring.position.y=.055; model.add(ring);
- grip.add(model); scene.add(grip); xrGrips.push(grip);
-}
-let wheelGrabbed=false, wheelGrabStartAngle=0, wheelGrabStartSteer=0;
-const gauge=new THREE.Mesh(new THREE.CircleGeometry(.13,24),mat(0x071018));
-gauge.position.set(.45,-.56,-.435); cockpit.add(gauge);
-const gauge2=gauge.clone(); gauge2.position.x=-.45; cockpit.add(gauge2);
+  <!-- コックピット（固定。目の高さ約1.2mの座り姿勢が基準） -->
+  <a-entity id="cockpit">
+    <a-entity geometry="primitive: box; width: 1.5; height: 0.08; depth: 1.0" material="color: #b91c1c" position="0 0.46 -1.65"></a-entity>
+    <a-entity geometry="primitive: box; width: 1.7; height: 0.18; depth: 0.45" material="color: #1f2937" position="0 0.76 -0.9"></a-entity>
+    <a-entity geometry="primitive: box; width: 1.8; height: 0.05; depth: 0.8" material="color: #111827" position="0 1.75 -0.35"></a-entity>
+    <a-entity geometry="primitive: box; width: 0.07; height: 0.92; depth: 0.07" material="color: #111827" position="0.85 1.35 -0.725" rotation="29 0 0"></a-entity>
+    <a-entity geometry="primitive: box; width: 0.07; height: 0.92; depth: 0.07" material="color: #111827" position="-0.85 1.35 -0.725" rotation="29 0 0"></a-entity>
+    <a-entity geometry="primitive: box; width: 0.06; height: 0.5; depth: 1.4" material="color: #374151" position="0.93 0.75 -0.2"></a-entity>
+    <a-entity geometry="primitive: box; width: 0.06; height: 0.5; depth: 1.4" material="color: #374151" position="-0.93 0.75 -0.2"></a-entity>
+    <a-entity geometry="primitive: box; width: 1.7; height: 0.04; depth: 1.6" material="color: #111827" position="0 0.45 -0.1"></a-entity>
+    <!-- ハンドル（両手の角度で回る） -->
+    <a-entity id="wheelGroup" position="0 1.0 -0.62" rotation="-25 0 0">
+      <a-entity id="wheel">
+        <a-entity geometry="primitive: torus; radius: 0.17; radiusTubular: 0.022; segmentsRadial: 10; segmentsTubular: 24" material="color: #0f172a"></a-entity>
+        <a-entity geometry="primitive: box; width: 0.32; height: 0.03; depth: 0.02" material="color: #0f172a"></a-entity>
+        <a-entity geometry="primitive: box; width: 0.04; height: 0.05; depth: 0.03" material="color: #ef4444; shader: flat" position="0 0.17 0"></a-entity>
+      </a-entity>
+    </a-entity>
+  </a-entity>
 
-// obstacles
-const obstacles=[];
-function spawnObstacle(z=-95){
- const g=new THREE.Group();
- const colors=[0xf04438,0xffc928,0x9b65d8,0xeeeeee];
- const body=new THREE.Mesh(new THREE.BoxGeometry(1.25,.65,2),mat(colors[Math.floor(Math.random()*colors.length)]));
- body.position.y=.55; body.castShadow=true; g.add(body);
- const top=new THREE.Mesh(new THREE.BoxGeometry(.85,.42,.9),mat(0x9ed9ed));
- top.position.set(0,1.05,-.1); g.add(top);
- for(let x of [-.43,.43]) for(let zz of [-.62,.62]){
-  const tire=new THREE.Mesh(new THREE.CylinderGeometry(.19,.19,.14,12),mat(0x151515));
-  tire.rotation.z=Math.PI/2; tire.position.set(x,.28,zz); g.add(tire);
- }
- g.position.set([-3.7,0,3.7][Math.floor(Math.random()*3)],0,z);
- scene.add(g); obstacles.push(g);
-}
-for(let i=0;i<5;i++)spawnObstacle(-35-i*25);
+  <!-- HUD（走行中のみ。フロントガラスの上方に短い文字だけ） -->
+  <a-entity id="hud" visible="false">
+    <a-entity id="hTime" jp-text="text: ; w: 0.62; h: 0.12; size: 0.07; bg: rgba(0,0,0,0.5)" position="-0.32 1.66 -1.8"></a-entity>
+    <a-entity id="hRemain" jp-text="text: ; w: 0.62; h: 0.12; size: 0.07; bg: rgba(0,0,0,0.5)" position="0.32 1.66 -1.8"></a-entity>
+    <a-entity id="hSpeed" jp-text="text: ; w: 0.62; h: 0.12; size: 0.07; bg: rgba(0,0,0,0.5)" position="-0.32 1.52 -1.8"></a-entity>
+    <a-entity id="hOut" jp-text="text: ; w: 0.62; h: 0.12; size: 0.07; bg: rgba(0,0,0,0.5)" position="0.32 1.52 -1.8"></a-entity>
+    <a-entity id="hHint" jp-text="text: ; w: 1.3; h: 0.1; size: 0.06; bg: rgba(0,0,0,0.4)" position="0 1.4 -1.8"></a-entity>
+  </a-entity>
+  <a-entity id="msg" jp-text="text: ; w: 1.8; h: 0.7; size: 0.2; stroke: #000000" position="0 1.25 -2.2" visible="false"></a-entity>
 
-let speed=0, score=0, steer=0, started=false, crashed=false;
-const speedEl=document.getElementById('speed'), scoreEl=document.getElementById('score');
-const msg=document.getElementById('message');
-const startBtn=document.getElementById('start');
-const keys={};
-addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();});
-addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
-function startGame(){speed=0;score=0;steer=0;crashed=false;started=true;msg.style.display='none';startBtn.textContent='リスタート';}
-startBtn.addEventListener('click',startGame);
-
-function controllerInput(){
- let accel=keys['w']||keys['arrowup']?1:0;
- let brake=keys['s']||keys['arrowdown']?1:0;
- let turn=(keys['a']||keys['arrowleft']?-1:0)+(keys['d']||keys['arrowright']?1:0);
- for(const gp of navigator.getGamepads?.()||[]){
-  if(!gp)continue;
-  if(gp.axes?.length){turn=Math.abs(gp.axes[0])>.15?gp.axes[0]:turn;}
-  if(gp.buttons?.length){if(gp.buttons[7]?.value>0.1)accel=gp.buttons[7].value;if(gp.buttons[6]?.value>0.1)brake=gp.buttons[6].value;}
- }
- // Standard WebXR mapping: button 1 is the squeeze/grip button; button 0 is trigger.
- const session=renderer.xr.getSession();
- let left=null,right=null;
- if(session){
-  session.inputSources.forEach((src,index)=>{
-   const gp=src.gamepad;if(!gp)return;
-   const gripValue=gp.buttons?.[1]?.value ?? (gp.buttons?.[1]?.pressed?1:0);
-   const triggerValue=gp.buttons?.[0]?.value ?? 0;
-   if(src.handedness==='right'){
-    right={grip:gripValue,trigger:triggerValue,obj:xrGrips[index]};
-    accel=Math.max(accel,triggerValue);
-   }
-   if(src.handedness==='left'){
-    left={grip:gripValue,trigger:triggerValue,obj:xrGrips[index]};
-    brake=Math.max(brake,triggerValue*.45);
-   }
-  });
- }
- let handSteer=null;
- if(left?.obj&&right?.obj){
-  // Convert tracked controller positions into the cockpit/camera coordinate system.
-  const lp=camera.worldToLocal(left.obj.getWorldPosition(new THREE.Vector3()).clone());
-  const rp=camera.worldToLocal(right.obj.getWorldPosition(new THREE.Vector3()).clone());
-  const center=new THREE.Vector3(0,-.39,-.43);
-  const mid=lp.clone().add(rp).multiplyScalar(.5);
-  const handSpan=lp.distanceTo(rp);
-  const nearWheel=mid.distanceTo(center)<.72 && handSpan>.22 && handSpan<1.25;
-  const bothGripping=left.grip>.55&&right.grip>.55;
-  if(bothGripping&&nearWheel){
-   const angle=Math.atan2(rp.y-lp.y,rp.x-lp.x);
-   if(!wheelGrabbed){wheelGrabbed=true;wheelGrabStartAngle=angle;wheelGrabStartSteer=steer;}
-   let delta=angle-wheelGrabStartAngle;
-   while(delta>Math.PI)delta-=Math.PI*2;
-   while(delta< -Math.PI)delta+=Math.PI*2;
-   handSteer=THREE.MathUtils.clamp(wheelGrabStartSteer+delta*1.35,-1,1);
-  }else{
-   wheelGrabbed=false;
-  }
- }else{
-  wheelGrabbed=false;
- }
- if(handSteer!==null)turn=handSteer;
- return {accel,brake,turn:THREE.MathUtils.clamp(turn,-1,1),handSteer};
-}
-
-function update(dt){
- if(!started||crashed)return;
- const input=controllerInput();
- speed+=input.accel*13*dt;
- speed-=input.brake*22*dt;
- speed-=1.8*dt;
- speed=THREE.MathUtils.clamp(speed,0,32);
- steer=THREE.MathUtils.damp(steer,input.turn,input.handSteer===null?8:18,dt);
- // player position is camera rig offset; steering wheel follows
- camera.position.x=THREE.MathUtils.clamp(camera.position.x+steer*speed*.035*dt,-4.4,4.4);
- wheel.rotation.z=-steer*.9;
- wheel.scale.setScalar(wheelGrabbed?1.025:1);
- for(const part of roadParts){part.position.z+=speed*dt;if(part.position.z>5)part.position.z-=190;part.position.x=roadCurve(part.position.z);}
- for(const edge of edgeParts){edge.mesh.position.z+=speed*dt;if(edge.mesh.position.z>5)edge.mesh.position.z-=190;edge.mesh.position.x=roadCurve(edge.mesh.position.z)+edge.side*6.05;}
- for(const mark of laneMarks){mark.position.z+=speed*dt;if(mark.position.z>5)mark.position.z-=190;mark.position.x=roadCurve(mark.position.z);}
- for(const ob of obstacles){
-  ob.position.z+=speed*dt;
-  if(ob.position.z>3){ob.position.z=-105-Math.random()*20;ob.position.x=[-3.7,0,3.7][Math.floor(Math.random()*3)];score+=10;}
-  if(ob.position.z> -1.6 && ob.position.z<1.5 && Math.abs(ob.position.x-camera.position.x)<1.15 && speed>2){
-   crashed=true;speed=0;started=false;
-   msg.innerHTML='<div><h2>ぶつかった！</h2><p>スコア：'+score+'</p><p class="small">「リスタート」を押してもう一度遊ぼう</p></div>';
-   msg.style.display='flex';startBtn.textContent='リスタート';
-  }
- }
- score+=Math.floor(speed*dt*.2);
- speedEl.textContent=Math.round(speed*5);
- scoreEl.textContent=score;
-}
-
-let prev=performance.now();
-renderer.setAnimationLoop(()=>{
- const now=performance.now(),dt=Math.min((now-prev)/1000,.05);prev=now;
- update(dt);
- renderer.render(scene,camera);
-});
-addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
-
-document.getElementById('vr').addEventListener('click',async()=>{
- try{
-  if(!navigator.xr){alert('このブラウザはWebXRに対応していません。Meta Quest BrowserでHTTPSのページを開いてください。');return;}
-  const supported=await navigator.xr.isSessionSupported('immersive-vr');
-  if(!supported){alert('VRセッションに対応していません。Meta Quest BrowserでHTTPSのページを開いてください。');return;}
-  const session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});
-  await renderer.xr.setSession(session);
-  if(!started)startGame();
- }catch(e){alert('VRを開始できませんでした：'+e.message);}
-});
-</script>
+  <!-- メニュー（すべて3Dボタン） -->
+  <a-entity id="ui"></a-entity>
+</a-scene>
 </body>
 </html>
