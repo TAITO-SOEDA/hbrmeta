@@ -3,168 +3,80 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>VR Flight Yoke Demo</title>
+<title>Quest 3 VR表示テスト</title>
 <style>
-html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#071522;color:#fff;font-family:system-ui,sans-serif}
-canvas{position:fixed;inset:0;z-index:0;display:block;touch-action:none}
-#hud,#help,#notice,#actions{pointer-events:auto}
-#actions{z-index:30}
-#actions button{position:relative;z-index:31;touch-action:manipulation;cursor:pointer}
-#hud{position:fixed;left:12px;top:12px;z-index:5;background:#071522cc;padding:10px 13px;border:1px solid #6da6c7;border-radius:10px;line-height:1.55;font-size:13px;min-width:180px}
-#help{position:fixed;left:12px;bottom:12px;z-index:5;background:#071522cc;padding:10px 13px;border-radius:10px;font-size:12px;max-width:min(500px,calc(100% - 48px));line-height:1.5}
-#actions{position:fixed;right:12px;top:12px;z-index:6;display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-button{background:#1479aa;color:white;border:1px solid #8bd5ff;border-radius:9px;padding:11px 14px;font-weight:700;font-size:14px}
-button:active{background:#0a4e70}
-#board{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:8;padding:18px 26px;font-size:20px;display:none;background:#0879aa;border:2px solid #b5e7ff;box-shadow:0 4px 25px #0009}
-#notice{position:fixed;inset:auto 12px 90px 12px;text-align:center;z-index:5;color:#fff;text-shadow:0 2px 4px #000;font-size:14px;pointer-events:none}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#168bd0;color:white;font-family:system-ui,sans-serif}
+canvas{display:block;position:fixed;inset:0;touch-action:none}
+#panel{position:fixed;z-index:10;top:12px;left:12px;right:12px;padding:12px;background:#071522dd;border-radius:12px}
+button{font-size:18px;font-weight:bold;padding:12px 18px;background:#087fc2;color:white;border:2px solid white;border-radius:10px}
+#status{margin-top:8px;font-size:14px;white-space:pre-wrap}
 </style>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
 </head>
 <body>
-<div id="hud">
-  <b>FLIGHT STATUS</b><br>
-  速度: <span id="spd">0</span> kt<br>
-  高度: <span id="alt">1200</span> ft<br>
-  機首: <span id="pitch">0</span>°<br>
-  バンク: <span id="bank">0</span>°<br>
-  エンジン: <span id="eng">OFF</span>
-</div>
-<div id="actions">
-  <button id="engine">エンジン始動</button>
-  <button id="reset">リセット</button>
-  <button id="vr">VRモード</button>
-  <button id="board">搭乗する</button>
-</div>
-<div id="notice">操縦桿をドラッグして動かせます</div>
-<div id="help">
-<b>PC:</b> 操縦桿をマウス/タッチでドラッグ。W/Sで機首上下、A/Dで左右旋回、↑/↓でスロットル。<br>
-<b>Quest 3:</b> HTTPSで「VRモード」→外ではトリガーで搭乗。搭乗後はグリップを握って操縦桿を動かす／右スティックで旋回・機首上下／左スティック上下でスロットル／A・Xでエンジン始動。
+<div id="panel">
+  <b>Meta Quest 3 VR表示テスト</b><br>
+  まず通常画面に青空と色付きの立方体が見えるか確認してください。<br><br>
+  <button id="vr">VR表示テスト開始</button>
+  <div id="status">Three.jsを読み込み中…</div>
 </div>
 <script type="module">
-import * as THREE from 'three';
+const status=document.getElementById('status');
+function report(s){status.textContent=s;}
+try {
+  const THREE=await import('three');
+  const scene=new THREE.Scene();
+  scene.background=new THREE.Color(0x55bbff);
+  const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.05,200);
+  camera.position.set(0,1.6,0);
+  const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false});
+  renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+  renderer.setSize(innerWidth,innerHeight);
+  renderer.xr.enabled=true;
+  renderer.xr.setReferenceSpaceType('local');
+  renderer.setClearColor(0x55bbff,1);
+  document.body.appendChild(renderer.domElement);
 
-const scene=new THREE.Scene(); scene.background=new THREE.Color(0x83c9ee); scene.fog=new THREE.Fog(0x83c9ee,90,360);
-const camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,1000);
-camera.position.set(0,1.65,5.0); camera.rotation.x=-.04;
-const playerRig=new THREE.Group();playerRig.position.set(0,0,0);scene.add(playerRig);playerRig.add(camera);
-const renderer=new THREE.WebGLRenderer({antialias:true}); renderer.setSize(innerWidth,innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio,1.5)); renderer.outputColorSpace=THREE.SRGBColorSpace; renderer.toneMapping=THREE.NoToneMapping; renderer.setClearColor(0x83c9ee,1); renderer.xr.enabled=true; renderer.shadowMap.enabled=false; document.body.appendChild(renderer.domElement);
-scene.add(new THREE.HemisphereLight(0xe8f7ff,0x78836b,2.8));
-scene.add(new THREE.AmbientLight(0xffffff,0.55));
-const sun=new THREE.DirectionalLight(0xffffff,2.6); sun.position.set(-20,40,10); sun.castShadow=true; scene.add(sun);
-const mat=(c,rough=.7,metal=0)=>new THREE.MeshStandardMaterial({color:c,roughness:rough,metalness:metal});
-const dark=mat(0x17232c), panelMat=mat(0x101b24), metal=mat(0x788994,.35,.75), glass= new THREE.MeshStandardMaterial({color:0x68b8d9,transparent:true,opacity:.16,roughness:.15,metalness:.2});
-function box(parent,w,h,d,x,y,z,m){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;parent.add(o);return o}
-function cyl(parent,r1,r2,len,x,y,z,m,seg=24){const o=new THREE.Mesh(new THREE.CylinderGeometry(r1,r2,len,seg),m);o.position.set(x,y,z);o.castShadow=true;parent.add(o);return o}
-// distant terrain and moving ground
-const ground= new THREE.Mesh(new THREE.PlaneGeometry(1200,1200),mat(0x547c43));ground.rotation.x=-Math.PI/2;ground.position.y=-.2;scene.add(ground);
-for(let i=0;i<55;i++){let x=(Math.random()-.5)*260,z=-Math.random()*420;let hill=new THREE.Mesh(new THREE.ConeGeometry(5+Math.random()*13,12+Math.random()*25,6),mat(0x557e55));hill.position.set(x,3,z);scene.add(hill)}
-// clouds
-for(let i=0;i<35;i++){const g=new THREE.Group();for(let j=0;j<4;j++){let c=new THREE.Mesh(new THREE.SphereGeometry(3+Math.random()*2,12,10),mat(0xffffff));c.position.set(j*3,Math.random()*1.2,Math.random()*2);g.add(c)}g.position.set((Math.random()-.5)*150,12+Math.random()*30,-40-Math.random()*260);scene.add(g)}
-// cockpit group follows pilot view
-const exterior=new THREE.Group();scene.add(exterior);
-const fuselage=cyl(exterior,.48,.62,7,0,0,0,mat(0xd9e2e8),32);fuselage.rotation.x=Math.PI/2;
-box(exterior,12,.16,1.45,0,-.08,0,mat(0xb9c8d1));
-box(exterior,3.0,.12,1.0,0,.12,2.8,mat(0xb9c8d1));
-box(exterior,1.6,.12,.7,0,.12,-3.0,mat(0xb9c8d1));
-const cockpit=new THREE.Group();scene.add(cockpit);
-box(cockpit,3.5,.24,1.5,0,1.05,-.05,dark);
-box(cockpit,3.6,.12,.22,0,1.68,-.85,dark);
-box(cockpit,3.8,.13,.16,0,2.7,-1.35,dark);
-for(const x of [-1.8,1.8]){let p=box(cockpit,.12,1.7,.14,x,2.0,-1.2,dark);p.rotation.z=x*.06}
-let windshield=new THREE.Mesh(new THREE.PlaneGeometry(3.4,1.0),glass);windshield.position.set(0,2.2,-1.32);cockpit.add(windshield);
-// instrument panel
-box(cockpit,3.3,.72,.35,0,1.55,-.55,panelMat);
-function instrument(x,y,label,needleColor=0x43e2ff){
- const face=new THREE.Mesh(new THREE.CircleGeometry(.19,32),mat(0x07131c));face.position.set(x,y,-.355);cockpit.add(face);
- const ring=new THREE.Mesh(new THREE.RingGeometry(.19,.215,32),metal);ring.position.set(x,y,-.35);cockpit.add(ring);
- for(let a=0;a<12;a++){let ang=a*Math.PI/6;let tick=box(cockpit,.018,.045,.012,x+Math.sin(ang)*.15,y+Math.cos(ang)*.15,-.33,mat(0xd5e8ef));tick.rotation.z=-ang}
- let needle=box(cockpit,.012,.14,.015,x,y,-.31,mat(needleColor));needle.position.y=y;needle.rotation.z=.2;
- const canvas=document.createElement('canvas');canvas.width=128;canvas.height=32;let ctx=canvas.getContext('2d');ctx.fillStyle='white';ctx.font='bold 22px sans-serif';ctx.textAlign='center';ctx.fillText(label,64,23);
- const tex=new THREE.CanvasTexture(canvas);let sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,transparent:true}));sprite.scale.set(.48,.12,1);sprite.position.set(x,y-.27,-.3);cockpit.add(sprite);return needle;
+  const hemi=new THREE.HemisphereLight(0xffffff,0x668844,2.5);
+  scene.add(hemi);
+  const sun=new THREE.DirectionalLight(0xffffff,2);
+  sun.position.set(2,8,4); scene.add(sun);
+
+  const floor=new THREE.Mesh(new THREE.PlaneGeometry(40,40),new THREE.MeshBasicMaterial({color:0x397b36}));
+  floor.rotation.x=-Math.PI/2; floor.position.y=-1.6; scene.add(floor);
+
+  const colors=[0xff3333,0x22dd66,0xffdd22,0xcc44ff];
+  colors.forEach((c,i)=>{
+    const cube=new THREE.Mesh(new THREE.BoxGeometry(.7,.7,.7),new THREE.MeshBasicMaterial({color:c}));
+    cube.position.set((i-1.5)*1.25,1.5,-3);
+    scene.add(cube);
+  });
+  const marker=new THREE.Mesh(new THREE.SphereGeometry(.35,24,16),new THREE.MeshBasicMaterial({color:0xffffff}));
+  marker.position.set(0,1.5,-2); scene.add(marker);
+
+  renderer.setAnimationLoop(()=>renderer.render(scene,camera));
+  report('通常画面の3D描画 OK。青空・緑の床・赤/緑/黄/紫の箱が見えます。');
+  document.getElementById('vr').addEventListener('click',async()=>{
+    try{
+      if(!window.isSecureContext) throw new Error('HTTPSではありません。HTTPSのURLで開いてください。');
+      if(!navigator.xr) throw new Error('このブラウザでWebXRが使えません。Quest 3のMeta Quest Browserで開いてください。');
+      const supported=await navigator.xr.isSessionSupported('immersive-vr');
+      if(!supported) throw new Error('immersive-vrが利用できません。');
+      const session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
+      await renderer.xr.setSession(session);
+      report('VRセッション開始成功。ヘッドセット内に青空・緑の床・4色の箱が見えるか確認してください。');
+      session.addEventListener('end',()=>report('VRセッション終了。'));
+    }catch(e){report('VR開始エラー: '+(e.message||String(e)));}
+  });
+  addEventListener('resize',()=>{
+    camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth,innerHeight);
+  });
+}catch(e){
+  report('3D読み込みエラー: '+(e.message||String(e)));
 }
-const needles=[instrument(-1.25,1.58,'SPD'),instrument(-.65,1.58,'ALT'),instrument(0,1.58,'ATT'),instrument(.65,1.58,'HDG'),instrument(1.25,1.58,'RPM')];
-// yoke base, column and wheel
-const yoke=new THREE.Group();yoke.position.set(0,1.25,-.15);cockpit.add(yoke);
-cyl(yoke,.09,.12,.52,0,-.18,.2,metal); 
-const wheel=new THREE.Group();wheel.position.set(0,.08,.46);yoke.add(wheel);
-const torus=new THREE.Mesh(new THREE.TorusGeometry(.42,.055,12,40),dark);wheel.add(torus);
-box(wheel,.12,.62,.09,0,0,0,dark);
-box(wheel,.82,.11,.1,0,0,0,dark);
-for(const x of [-.42,.42]){let grip=cyl(wheel,.065,.065,.24,x,0,0,mat(0x222d35));grip.rotation.z=Math.PI/2}
-const throttle=new THREE.Group();throttle.position.set(1.25,1.2,-.12);cockpit.add(throttle);
-box(throttle,.18,.75,.18,0,0,0,dark);let lever=box(throttle,.13,.28,.2,0,-.12,.15,mat(0x178dc4));lever.rotation.z=-.25;
-const el=id=>document.getElementById(id);
-let state={speed:0,alt:1200,pitch:0,bank:0,throttle:0,engine:false,yokeX:0,yokeY:0,heading:0,mode:'outside'};
-const boardButton=el('board');
-let target={x:0,y:0}; let dragging=false,lastX=0,lastY=0;
-function board(){if(state.mode!=='outside')return;state.mode='cockpit';exterior.visible=false; if(renderer.xr.isPresenting){playerRig.position.set(0,0,0);camera.position.set(0,0,.35);}else{playerRig.position.set(0,0,0);camera.position.set(0,1.65,.35);}camera.rotation.set(-.04,0,0);boardButton.style.display='none';el('notice').textContent='搭乗完了！操縦士視点です。グリップで操縦桿を握ってください';}
-boardButton.onclick=board;
-boardButton.style.display='block';
-boardButton.style.pointerEvents='auto';
-el('engine').onclick=()=>{state.engine=true;el('eng').textContent='ON';el('notice').textContent='エンジン始動！操縦桿を動かして飛行しよう';};
-el('reset').onclick=()=>{Object.assign(state,{speed:0,alt:1200,pitch:0,bank:0,throttle:0,engine:false,yokeX:0,yokeY:0,heading:0,mode:'outside'});target={x:0,y:0};el('eng').textContent='OFF';playerRig.position.set(0,0,0);camera.position.set(0,renderer.xr.isPresenting?0:1.65,5);camera.rotation.set(-.04,0,0);exterior.visible=true;boardButton.style.display='block';
-boardButton.style.pointerEvents='auto';};
-renderer.domElement.addEventListener('pointerdown',e=>{dragging=true;lastX=e.clientX;lastY=e.clientY;renderer.domElement.setPointerCapture(e.pointerId)});
-renderer.domElement.addEventListener('pointermove',e=>{if(!dragging)return;target.x=THREE.MathUtils.clamp(target.x+(e.clientX-lastX)/180,-1,1);target.y=THREE.MathUtils.clamp(target.y+(e.clientY-lastY)/180,-1,1);lastX=e.clientX;lastY=e.clientY});
-renderer.domElement.addEventListener('pointerup',()=>dragging=false);
-addEventListener('keydown',e=>{if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();if(e.key==='w'||e.key==='ArrowUp')target.y=-.8;if(e.key==='s'||e.key==='ArrowDown')target.y=.8;if(e.key==='a'||e.key==='ArrowLeft')target.x=-.8;if(e.key==='d'||e.key==='ArrowRight')target.x=.8;if(e.key==='ArrowUp')state.throttle=Math.min(1,state.throttle+.05);if(e.key==='ArrowDown')state.throttle=Math.max(0,state.throttle-.05);if(e.key===' ')state.engine=true});
-addEventListener('keyup',e=>{if(['w','s','a','d','ArrowLeft','ArrowRight'].includes(e.key))target={x:0,y:0}});
-const controllers=[renderer.xr.getController(0),renderer.xr.getController(1)];controllers.forEach(c=>scene.add(c));
-const grips=[renderer.xr.getControllerGrip(0),renderer.xr.getControllerGrip(1)];grips.forEach(g=>scene.add(g));
-let held=null,grabOrigin=null;
-controllers.forEach((c,i)=>{
- c.addEventListener('selectstart',()=>{if(state.mode==='outside'){board();return;}});
- c.addEventListener('squeezestart',()=>{if(state.mode==='cockpit'){held=i;grabOrigin=c.position.clone();}});
- c.addEventListener('squeezeend',()=>{if(held===i)held=null;});
-});
-function animateFrame(){
- const dt=Math.min(renderer.getDelta(),.04);
- if(held!==null && state.mode==='cockpit'){const c=controllers[held];const pos=new THREE.Vector3();c.getWorldPosition(pos);target.x=THREE.MathUtils.clamp((pos.x-grabOrigin.x)*1.8,-1,1);target.y=THREE.MathUtils.clamp(-(pos.y-grabOrigin.y)*1.8,-1,1);}
- // Map Quest thumbsticks and A/X button to actual flight controls
- const session=renderer.xr.getSession();
- if(session && state.mode==='cockpit'){for(const src of session.inputSources){const gp=src.gamepad;if(!gp)continue;const ax=gp.axes||[];if(src.handedness==='right'&&ax.length>=2){target.x=THREE.MathUtils.clamp(ax[2]||ax[0],-1,1);target.y=THREE.MathUtils.clamp(ax[3]||ax[1],-1,1);}if(src.handedness==='left'&&ax.length>=2){state.throttle=THREE.MathUtils.clamp(.5-(ax[3]??ax[1])*.5,0,1);}if(gp.buttons&&gp.buttons[3]&&gp.buttons[3].pressed&&!state.engine){state.engine=true;el('eng').textContent='ON';}}}
- if(state.mode==='outside'){cockpit.visible=false;exterior.visible=true;}else{cockpit.visible=true;exterior.visible=false;}
- if(state.engine)state.throttle=Math.max(state.throttle,.28);
- state.yokeX=THREE.MathUtils.lerp(state.yokeX,target.x,dt*5);state.yokeY=THREE.MathUtils.lerp(state.yokeY,target.y,dt*5);
- state.bank=THREE.MathUtils.lerp(state.bank,-state.yokeX*38,dt*1.8);state.pitch=THREE.MathUtils.lerp(state.pitch,-state.yokeY*22,dt*1.4);
- state.speed=THREE.MathUtils.lerp(state.speed,state.engine?state.throttle*220:0,dt*.4);
- state.heading=(state.heading+state.bank*.018*dt*60+360)%360;
- state.alt=Math.max(0,state.alt+state.pitch*.8*dt+(state.speed-90)*.012*dt);
- cockpit.rotation.z=THREE.MathUtils.degToRad(-state.bank*.08);cockpit.rotation.x=THREE.MathUtils.degToRad(state.pitch*.08);
- yoke.rotation.z=-state.yokeX*.55;yoke.rotation.x=state.yokeY*.35;wheel.rotation.z=-state.yokeX*.7;
- lever.position.y=-.32+state.throttle*.45;
- // flight movement through world
- ground.position.z=(ground.position.z+state.speed*dt*.18)%80;
- scene.children.forEach(o=>{if(o.userData.cloud){o.position.z+=state.speed*dt*.15;if(o.position.z>15)o.position.z=-300}});
- el('spd').textContent=Math.round(state.speed);el('alt').textContent=Math.round(state.alt);el('pitch').textContent=Math.round(state.pitch);el('bank').textContent=Math.round(state.bank);el('eng').textContent=state.engine?'ON':'OFF';
- needles.forEach((n,i)=>n.rotation.z=[state.speed/220*4,state.alt/6000*4,state.pitch/25*1.8,state.heading/360*6.28,state.throttle*4][i]);
- renderer.render(scene,camera);
-}
-let firstFrame=false;
-function animate(){animateFrame();if(!firstFrame){firstFrame=true;const status=el('loadStatus');if(status)status.style.display='none';}}
-renderer.setAnimationLoop(animate);
-el('vr').addEventListener('click',async()=>{
- if(!window.isSecureContext){el('notice').textContent='VRにはHTTPSで開く必要があります';return;}
- if(!navigator.xr){el('notice').textContent='WebXR非対応です。Quest 3のMeta Quest Browserで開いてください';return;}
- el('vr').disabled=true;
- try{
-  const ok=await navigator.xr.isSessionSupported('immersive-vr');
-  if(!ok){el('notice').textContent='この端末/ブラウザではimmersive-vrが利用できません';return;}
-  const session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});
-  await renderer.xr.setSession(session);
-  // XR camera height comes from headset tracking; keep the base camera at eye-origin.
-  camera.position.set(0,0,0); playerRig.position.set(0,0,5);
-  el('notice').textContent='VRモード中：機体の近くでコントローラーのトリガーを押して搭乗';
- }catch(e){
-  el('notice').textContent='VR開始失敗: '+(e.message||e.name);
- }finally{el('vr').disabled=false;}
-});
-renderer.xr.addEventListener('sessionend',()=>{playerRig.position.set(0,0,0);camera.position.set(0,1.65,state.mode==='cockpit'?.35:5);});
-addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script>
-<div id="loadStatus" style="position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:100;background:#102b3ddd;color:white;padding:14px 18px;border:1px solid #9bdcff;border-radius:12px;font-size:14px;pointer-events:none;text-align:center;max-width:85vw">3D画面を読み込み中…<br>表示されない場合はHTTPSのページから開いてください</div>
-<script>
-window.addEventListener('error',function(e){var n=document.getElementById('loadStatus');if(n){n.textContent='読み込みエラー: '+(e.message||'不明なエラー');n.style.pointerEvents='auto';}});
-window.addEventListener('unhandledrejection',function(e){var n=document.getElementById('loadStatus');if(n){n.textContent='読み込みエラー: '+(e.reason&&e.reason.message?e.reason.message:String(e.reason));n.style.pointerEvents='auto';}});
-</script>
-</body></html>
+</body>
+</html>

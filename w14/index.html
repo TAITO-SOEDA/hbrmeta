@@ -260,7 +260,7 @@ if (typeof module !== 'undefined') module.exports = BD;
     mode: 'title',        // 'title' | 'playing' | 'result'
     phase: 'idle',        // playing中: 'tutorial' | 'serve_ready' | 'serve_held' | 'rally' | 'point'
     paused: false,
-    diff: 'normal', hand: 'right', moveOn: false, heightOff: 0, tilt: -32,
+    diff: 'normal', hand: 'right', moveOn: true, heightOff: 0, tilt: -32,
     pScore: 0, aScore: 0, server: 'player', longest: 0,
     t: 0, tutorialDone: false, hi: { easy: 0, normal: 0, hard: 0 }
   };
@@ -705,8 +705,11 @@ if (typeof module !== 'undefined') module.exports = BD;
       el.addEventListener('triggerdown', () => { this.trig = true; G.onTrigger(side, true); });
       el.addEventListener('triggerup', () => { this.trig = false; G.onTrigger(side, false); });
       el.addEventListener('thumbstickmoved', (e) => { G.stick[side].x = e.detail.x; G.stick[side].y = e.detail.y; });
-      ['abuttondown', 'xbuttondown'].forEach(n => el.addEventListener(n, () => G.onPrimary(side)));
-      ['bbuttondown', 'ybuttondown'].forEach(n => el.addEventListener(n, () => G.onSecondary(side)));
+      ['abuttondown', 'xbuttondown'].forEach(n => el.addEventListener(n, () => { this.bhHold(n, true); G.onPrimary(side); }));
+      ['bbuttondown', 'ybuttondown'].forEach(n => el.addEventListener(n, () => { this.bhHold(n, true); G.onSecondary(side); }));
+      ['abuttonup', 'xbuttonup', 'bbuttonup', 'ybuttonup'].forEach(n => el.addEventListener(n, () => this.bhHold(n, false)));
+      el.addEventListener('gripdown', () => this.bhHold('grip', true)); el.addEventListener('gripup', () => this.bhHold('grip', false));
+      this.bhSet = {}; this.roll = 0; this.backhand = false;
       this.build();
     },
     build() {
@@ -732,10 +735,18 @@ if (typeof module !== 'undefined') module.exports = BD;
       this.el.object3D.add(g); this.el.object3D.add(gl);
       this.setRole(false);
     },
+    bhHold(k, on) {                         // バックハンド: ラケットを持つ手のボタン(A/B・X/Y)かグリップを押している間、面を90°ひねる
+      k = k.replace('down', '').replace('up', ''); if (on) this.bhSet[k] = 1; else delete this.bhSet[k];
+      this.backhand = Object.keys(this.bhSet).length > 0 && this.isRacket === true;
+    },
+    applyRot() {
+      const rot = state.tilt * Math.PI / 180, r = this.roll;
+      this.racket.rotation.set(rot, 0, r); this.glove.rotation.set(rot, 0, 0);
+    },
     setRole(isRacket) {
       this.isRacket = isRacket; this.racket.visible = isRacket; this.glove.visible = !isRacket;
       const rot = state.tilt * Math.PI / 180;
-      this.racket.rotation.set(rot, 0, 0); this.glove.rotation.set(rot, 0, 0);
+      this.racket.position.z = 0.07; this.bhSet = {}; this.backhand = false; this.roll = 0; this.applyRot();
       if (!this.ray) this.ray = this.el.querySelector('.ray');
       if (this.ray) this.ray.object3D.rotation.set(rot, 0, 0);
       this.haveInv = false; this.hist.n = 0; this.hhist.n = 0;
@@ -760,6 +771,10 @@ if (typeof module !== 'undefined') module.exports = BD;
     tick(time) {
       const t = time / 1000, o = this.el.object3D;
       if (!this.ray) { this.ray = this.el.querySelector('.ray'); if (this.ray) this.ray.object3D.rotation.set(state.tilt * Math.PI / 180, 0, 0); }
+      if (this.isRacket) {      // バックハンドのひねりをなめらかに(約0.08秒)
+        const want = this.backhand ? (this.el.id === 'handL' ? -1 : 1) * Math.PI / 2 : 0;
+        if (Math.abs(want - this.roll) > 1e-3) { this.roll += (want - this.roll) * 0.35; this.applyRot(); } else if (this.roll !== want) { this.roll = want; this.applyRot(); }
+      }
       o.updateWorldMatrix(true, true);
       o.getWorldPosition(this.pos); this.sample(this.pos, this.hist, this.vel, t);
       if (this.isRacket) {
@@ -794,7 +809,7 @@ if (typeof module !== 'undefined') module.exports = BD;
   /* ---------- 移動(任意のスティック移動+ビネット)とスナップターン ---------- */
   AFRAME.registerComponent('locomotion', {
     init() {
-      G.loco = this; this.latch = false; this.vig = 0; this.pulse = 0;
+      G.loco = this; this.latch = false; this.vig = 0; this.pulse = 0; this.planT = 0; this.tx = 0; this.tz = 4.2;
       const tex = canvasTex(256, 256, (x, w, h) => {
         const g = x.createRadialGradient(w / 2, h / 2, w * 0.16, w / 2, h / 2, w * 0.5);
         g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.5, 'rgba(0,0,0,0.8)'); g.addColorStop(1, 'rgba(0,0,0,1)');
@@ -809,25 +824,42 @@ if (typeof module !== 'undefined') module.exports = BD;
       const dt = Math.min(dtms / 1000, 0.05), rig = G.rig.object3D, cam = G.cam.object3D;
       if (!this.attached && G.cam.object3D) { cam.add(this.mesh); this.attached = true; }
       let moving = 0;
-      const canMove = state.moveOn && state.mode === 'playing' && !state.paused && state.phase !== 'tutorial';
+      const S = G.S;
+      const canMove = state.mode === 'playing' && !state.paused && state.phase !== 'tutorial';
       const st = G.stick[offSide()];
-      if (canMove && Math.hypot(st.x, st.y) > 0.18) {
+      if (canMove && Math.hypot(st.x, st.y) > 0.18) {      // スティック移動(利き手と反対の手)。自動移動より優先
         (G.cam.getObject3D('camera') || cam).getWorldDirection(this.fwd); this.fwd.y = 0; if (this.fwd.lengthSq() < 1e-4) this.fwd.set(0, 0, -1); this.fwd.normalize();
         const rx = -this.fwd.z, rz = this.fwd.x, sp = 1.8 * Math.min(1, Math.hypot(st.x, st.y));
         let mx = (this.fwd.x * -st.y + rx * st.x), mz = (this.fwd.z * -st.y + rz * st.x);
         const l = Math.hypot(mx, mz) || 1; mx = mx / l * sp * dt; mz = mz / l * sp * dt;
         cam.getWorldPosition(this.hp);
         const nx = clamp(this.hp.x + mx, -3.3, 3.3), nz = clamp(this.hp.z + mz, 0.9, 7.6);
-        rig.position.x += nx - this.hp.x; rig.position.z += nz - this.hp.z; moving = 1;
-      }
-      // スナップターン(利き手側スティックを左右に倒す。45度ずつ)
-      const sd = G.stick[state.hand];
-      if (!this.latch && Math.abs(sd.x) > 0.85 && state.mode !== 'title') {
-        this.latch = true; this.snap(sd.x > 0 ? -45 : 45); this.pulse = 0.5;
-      } else if (this.latch && Math.abs(sd.x) < 0.4) this.latch = false;
+        rig.position.x += nx - this.hp.x; rig.position.z += nz - this.hp.z; moving = 1; this.planT = 0;
+      } else if (state.moveOn && canMove && state.phase !== 'point') {
+        // 自動移動: 相手が打った羽の落下点の少し後ろへ、なめらかに歩いて移動する。それ以外はコート中央へ戻る
+        if (state.phase === 'rally' && S.active && !S.landed && S.lastHitter === 'ai') {
+          this.planT -= dt;
+          if (this.planT <= 0) {
+            this.planT = 0.1;
+            const r = BD.simulate(S.x, S.y, S.z, S.vx, S.vy, S.vz, { hitH: 1.45 });
+            if (r.hit) { this.tx = clamp(r.hit.x, -3.1, 3.1); this.tz = clamp(r.hit.z + 0.5, 1.2, 7.4); }
+            else if (BD.inCourt(r.landX, r.landZ) && r.landZ > 0) { this.tx = clamp(r.landX, -3.1, 3.1); this.tz = clamp(r.landZ + 0.5, 1.2, 7.4); }
+          }
+        } else if (state.phase === 'rally' && S.lastHitter === 'player') { this.tx = 0; this.tz = 4.2; this.planT = 0; }
+        else if (state.phase !== 'rally') { this.tx = 0; this.tz = 4.2; this.planT = 0; }
+        cam.getWorldPosition(this.hp);
+        const dx = this.tx - this.hp.x, dz = this.tz - this.hp.z, d = Math.hypot(dx, dz);
+        if (d > 0.04) {
+          const sp = Math.min(3.4, d * 4 + 0.3), st = Math.min(d, sp * dt);
+          rig.position.x += dx / d * st; rig.position.z += dz / d * st; moving = sp > 0.8 ? 1 : 0;
+        }
+      } else { this.planT = 0; this.tx = 0; this.tz = 4.2; }
+      const sd = G.stick[state.hand];      // スナップターン(利き手側スティック・45度ずつ)
+      if (!this.latch && Math.abs(sd.x) > 0.85 && state.mode !== 'title') { this.latch = true; this.snap(sd.x > 0 ? -45 : 45); this.pulse = 0.5; }
+      else if (this.latch && Math.abs(sd.x) < 0.4) this.latch = false;
       this.pulse = Math.max(0, this.pulse - dt * 3);
-      const target = Math.max(moving * 0.85, this.pulse), cur = this.mesh.material.opacity;
-      const next = cur + (target - cur) * Math.min(1, dt * 8);
+      const target = Math.max(moving * 0.4, this.pulse), cur = this.mesh.material.opacity;
+      const next = cur + (target - cur) * Math.min(1, dt * 6);
       this.mesh.material.opacity = next; this.mesh.visible = next > 0.01;
     },
     snap(deg) {
@@ -839,9 +871,9 @@ if (typeof module !== 'undefined') module.exports = BD;
 
   /* ---------- メニュー・HUD・得点板(すべて3D空間内。ボタンは .clickable + click) ---------- */
   const TUTORIAL = [
-    { t: 'あそびかた (1/3)', b: 'ラケットを ふって\nシャトル(羽)を うちかえそう\n相手のコートに おとせば 得点!' },
+    { t: 'あそびかた (1/3)', b: 'ラケットを ふって シャトル(羽)を うちかえそう\nバックは 利き手のボタン(A/B・X/Y)か\nグリップを おすと ラケットの面が 90°かたむく' },
     { t: 'あそびかた (2/3)', b: 'サーブは 利き手じゃない手で\nトリガーを おして 羽を もち\nはなして おちる羽を ラケットで うつ' },
-    { t: 'あそびかた (3/3)', b: '先に 7点 とったら 勝ち!\nBボタン(左手はY)で ポーズ\nスティック移動は せっていで ON' }
+    { t: 'あそびかた (3/3)', b: '先に 7点 とったら 勝ち!\n利き手と反対の B(左手はY)で ポーズ・おわる\n移動は じどう(スティックでも OK)' }
   ];
   const fmt = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
@@ -858,7 +890,7 @@ if (typeof module !== 'undefined') module.exports = BD;
       const panel = (name) => { const p = E(root, 'a-entity', { visible: 'false' }); UI.screens[name] = p; return p; };
       const val = (p, x, y, w, fn) => { const e = label(p, x, y, w, 0.16, '', 0.075, '#ffe066'); UI.refreshers.push(() => e.setAttribute('ctext', 'text', fn())); return e; };
       const opts = (p, y0) => {        // スティック移動 / 高さ補正 / ラケット角度(タイトルとポーズで共通)
-        label(p, -0.72, y0, 0.9, 0.16, 'スティック移動', 0.075, '#ffffff', 'left');
+        label(p, -0.72, y0, 0.9, 0.16, 'じどう移動(スティックも可)', 0.075, '#ffffff', 'left');
         const mv = btn(p, 0.55, y0, 0.7, 0.16, '', 'move', 0.07);
         UI.refreshers.push(() => mv.setAttribute('ctext', { text: state.moveOn ? 'オン' : 'オフ', sel: state.moveOn }));
         label(p, -0.72, y0 - 0.2, 0.9, 0.16, '高さ補正', 0.075, '#ffffff', 'left');
@@ -900,7 +932,7 @@ if (typeof module !== 'undefined') module.exports = BD;
       btn(pa, 0, 0.62, 1.3, 0.24, 'さいかい', 'resume', 0.09, '#2a9d8f');
       opts(pa, 0.25);
       btn(pa, 0, -0.42, 1.5, 0.24, 'やめて タイトルへ', 'quit', 0.08, '#7b2d3b');
-      label(pa, 0, -0.85, 1.9, 0.16, 'B/Yボタンでも ポーズできるよ', 0.06, '#cfe8ff');
+      label(pa, 0, -0.85, 1.9, 0.16, '反対の手の B/Yボタンで ポーズ・さいかい', 0.06, '#cfe8ff');
 
       const cf = panel('confirm'); plate(cf, 2.0, 1.1);
       label(cf, 0, 0.22, 1.9, 0.42, 'ゲームを おわって\nタイトルに もどりますか?', 0.085, '#ffffff');
@@ -940,7 +972,7 @@ if (typeof module !== 'undefined') module.exports = BD;
         UI.refreshRay();
       };
       UI.showHud = function (on) {
-        UI.hud.setAttribute('visible', on);
+        UI.hud.setAttribute('visible', false); on = false;
         UI.hud.querySelectorAll('.vb').forEach(b => { b.classList.toggle('clickable', on); if (!on) b.components.vbtn.reset(); });
         UI.refreshRay();
       };
@@ -978,7 +1010,7 @@ if (typeof module !== 'undefined') module.exports = BD;
       G.launch = (by, v, power) => this.launch(by, v, power);
       G.onTrigger = (side, down) => this.onTrigger(side, down);
       G.onPrimary = () => { if (state.mode === 'playing' && state.phase === 'tutorial') G.onButton('tnext'); };
-      G.onSecondary = () => { if (state.mode === 'playing' && state.phase !== 'tutorial' && UI().current !== 'confirm') this.setPaused(!state.paused); };
+      G.onSecondary = (side) => { if (side === state.hand) return; if (state.mode === 'playing' && state.phase !== 'tutorial' && UI().current !== 'confirm') this.setPaused(!state.paused); };
       G.onButton = (a) => this.onButton(a);
       G.recenter = () => this.recenter();
       const unlock = () => SFX.init();
@@ -1002,12 +1034,12 @@ if (typeof module !== 'undefined') module.exports = BD;
       const s = store.get('bd_settings_v1', {});
       if (BD.DIFFS.indexOf(s.diff) >= 0) state.diff = s.diff;
       if (s.hand === 'left' || s.hand === 'right') state.hand = s.hand;
-      state.moveOn = !!s.moveOn;
+      state.moveOn = s.autoMove !== false;
       if (typeof s.heightOff === 'number') state.heightOff = clamp(s.heightOff, -0.6, 0.6);
       if (typeof s.tilt === 'number') state.tilt = clamp(s.tilt, -60, 20);
       const h = store.get('bd_hi_v1', null); if (h && typeof h === 'object') BD.DIFFS.forEach(d => { if (typeof h[d] === 'number') state.hi[d] = h[d]; });
     },
-    saveSettings() { store.set('bd_settings_v1', { diff: state.diff, hand: state.hand, moveOn: state.moveOn, heightOff: state.heightOff, tilt: state.tilt }); },
+    saveSettings() { store.set('bd_settings_v1', { diff: state.diff, hand: state.hand, autoMove: state.moveOn, heightOff: state.heightOff, tilt: state.tilt }); },
     applySettings() {
       G.rig.object3D.position.y = state.heightOff;
       if (G.hands.right && G.hands.left) { G.hands[state.hand].setRole(true); G.hands[offSide()].setRole(false); }
