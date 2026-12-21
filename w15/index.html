@@ -1,0 +1,1190 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ドッチボール VR</title>
+<!-- A-Frame 1.8.0 (バージョン固定 / @latest は使わない) -->
+<script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+<style>html,body{margin:0;background:#8fd0ff}</style>
+</head>
+<body>
+
+<!-- ============ 純関数ロジック(単体テスト対象) ============ -->
+<script id="logic">
+var Logic = (function () {
+  var DIFF = {
+    easy:   { name: 'やさしい',   ballSpeed: 6,  err: 1.1,  interval: 3.6, fire: false },
+    normal: { name: 'ふつう',     ballSpeed: 10, err: 0.6,  interval: 2.6, fire: false },
+    hard:   { name: 'むずかしい', ballSpeed: 21, err: 0.25, interval: 2.0, fire: true }
+  };
+  var MATCH_TIME = 180;
+  var BOSS_WINS = 3;
+  var ACH = [
+    { id: 'first_win',  name: 'はじめての勝利',   desc: '1回勝つ' },
+    { id: 'catch1',     name: 'ナイスキャッチ',   desc: '1試合で1回キャッチ' },
+    { id: 'catch3',     name: 'キャッチの達人',   desc: '1試合で3回キャッチ' },
+    { id: 'perfect',    name: 'ノーダメージ',     desc: '当たらずに勝つ' },
+    { id: 'comeback',   name: '外野から復帰',     desc: '外野から敵に当てて復帰' },
+    { id: 'hard_win',   name: '火の玉に勝つ',     desc: 'むずかしいで勝つ' },
+    { id: 'fire_catch', name: '炎をつかめ',       desc: 'ファイアボールをキャッチ' },
+    { id: 'wins3',      name: 'ボス出現',         desc: '通算3勝する' },
+    { id: 'boss_win',   name: 'ボス撃破',         desc: 'ボスに勝つ' }
+  ];
+  function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
+  function judge(pAlive, eAlive, timeLeft) {
+    if (pAlive <= 0 && eAlive <= 0) return 'draw';
+    if (eAlive <= 0) return 'win';
+    if (pAlive <= 0) return 'lose';
+    if (timeLeft <= 0) return pAlive > eAlive ? 'win' : (pAlive < eAlive ? 'lose' : 'draw');
+    return null;
+  }
+  function calcScore(m) {
+    var mult = ({ easy: 1, normal: 1.5, hard: 2.2 })[m.diff] || 1;
+    var s = (m.hits || 0) * 100 + (m.catches || 0) * 200 + (m.pAlive || 0) * 150 - (m.hitsTaken || 0) * 50;
+    if (m.result === 'win') { s += 500 + Math.floor(m.timeLeft || 0) * 5; if (m.boss) s += 1000; }
+    return Math.max(0, Math.round(s * mult));
+  }
+  function fmtTime(sec) {
+    var s = Math.max(0, Math.ceil(sec));
+    var r = s % 60;
+    return Math.floor(s / 60) + ':' + (r < 10 ? '0' : '') + r;
+  }
+  function segDist(p0, p1, c) {
+    var dx = p1.x - p0.x, dy = p1.y - p0.y, dz = p1.z - p0.z;
+    var l2 = dx * dx + dy * dy + dz * dz, t = 0;
+    if (l2 > 1e-12) t = clamp(((c.x - p0.x) * dx + (c.y - p0.y) * dy + (c.z - p0.z) * dz) / l2, 0, 1);
+    return Math.hypot(p0.x + dx * t - c.x, p0.y + dy * t - c.y, p0.z + dz * t - c.z);
+  }
+  // 重力を見込んで目標へ向かう初速。err は着弾のばらつき(m)
+  function aimVelocity(from, to, speed, g, err, rnd) {
+    var tx = to.x + (rnd() - 0.5) * 2 * err, ty = to.y + (rnd() - 0.5) * 2 * err * 0.6, tz = to.z + (rnd() - 0.5) * 2 * err;
+    var dx = tx - from.x, dy = ty - from.y, dz = tz - from.z;
+    var hd = Math.hypot(dx, dz) || 1e-6;
+    var d = Math.hypot(dx, dy, dz) || 1e-6;
+    var t = Math.max(0.05, d / speed);
+    return { x: dx / hd * (hd / t), y: (dy + 0.5 * g * t * t) / t, z: dz / hd * (hd / t) };
+  }
+  function throwVelocity(v, mult, min, max) {
+    var l = Math.hypot(v.x, v.y, v.z);
+    if (l < 1e-6) return { x: 0, y: 0, z: 0 };
+    var s = clamp(l * mult, min, max);
+    return { x: v.x / l * s, y: v.y / l * s, z: v.z / l * s };
+  }
+  function assistDir(dir, from, targets, strength, maxDeg) {
+    var dl = Math.hypot(dir.x, dir.y, dir.z) || 1e-6;
+    var d = { x: dir.x / dl, y: dir.y / dl, z: dir.z / dl };
+    var best = null, bestCos = Math.cos(maxDeg * Math.PI / 180);
+    for (var i = 0; i < targets.length; i++) {
+      var t = targets[i];
+      var tx = t.x - from.x, ty = t.y - from.y, tz = t.z - from.z;
+      var tl = Math.hypot(tx, ty, tz) || 1e-6;
+      var c = (tx * d.x + ty * d.y + tz * d.z) / tl;
+      if (c > bestCos) { bestCos = c; best = { x: tx / tl, y: ty / tl, z: tz / tl }; }
+    }
+    if (!best) return d;
+    var ox = d.x * (1 - strength) + best.x * strength, oy = d.y * (1 - strength) + best.y * strength, oz = d.z * (1 - strength) + best.z * strength;
+    var ol = Math.hypot(ox, oy, oz) || 1e-6;
+    return { x: ox / ol, y: oy / ol, z: oz / ol };
+  }
+  // 投げ補正: 近い向きの標的があれば放物線で狙い、なければ重力ぶんだけ少し持ち上げる
+  function assistThrow(v, from, targets, g, strength, maxDeg) {
+    var sp = Math.hypot(v.x, v.y, v.z) || 1e-6;
+    var hit = null, bestCos = Math.cos(maxDeg * Math.PI / 180);
+    for (var i = 0; i < targets.length; i++) {
+      var t = targets[i], tx = t.x - from.x, ty = t.y - from.y, tz = t.z - from.z, tl = Math.hypot(tx, ty, tz) || 1e-6;
+      var c = (tx * v.x + ty * v.y + tz * v.z) / (tl * sp);
+      if (c > bestCos) { bestCos = c; hit = t; }
+    }
+    if (!hit) {
+      var h = Math.hypot(v.x, v.z) || 1e-6;
+      return { x: v.x, y: v.y + clamp(0.5 * g * 6 / h, 0, 2.5), z: v.z };
+    }
+    var va = aimVelocity(from, hit, sp, g, 0, function () { return 0.5; });
+    // 左右の向きは投げた向きと標的の向きを混ぜ、高さは放物線の解を使う(地面に落ちにくくする)
+    var vh = Math.hypot(v.x, v.z) || 1e-6, ah = Math.hypot(va.x, va.z) || 1e-6;
+    var hx = v.x / vh * (1 - strength) + va.x / ah * strength, hz = v.z / vh * (1 - strength) + va.z / ah * strength;
+    var hl = Math.hypot(hx, hz) || 1e-6;
+    return { x: hx / hl * ah, y: va.y, z: hz / hl * ah };
+  }
+  // 両手(リグ座標)が頭の前方で近くに構えられているか
+  function isCatchPose(l, r, head, yaw) {
+    if (Math.hypot(l.x - r.x, l.y - r.y, l.z - r.z) > 0.6) return false;
+    var mx = (l.x + r.x) / 2 - head.x, my = (l.y + r.y) / 2 - head.y, mz = (l.z + r.z) / 2 - head.z;
+    var fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    var fwd = mx * fx + mz * fz, lat = mx * fz * -1 + mz * fx;
+    return fwd >= 0.2 && fwd <= 0.95 && Math.abs(lat) <= 0.5 && my >= -0.85 && my <= 0.25;
+  }
+  function nextMode(mode, ev) {
+    var T = {
+      title:   { start: 'playing' },
+      playing: { finish: 'result', quit: 'title' },
+      result:  { retry: 'playing', toTitle: 'title' }
+    };
+    return (T[mode] && T[mode][ev]) || mode;
+  }
+  function defaultSave() {
+    return {
+      stats: { played: 0, wins: 0, losses: 0, bossProgress: 0, bossDefeated: 0, best: { easy: 0, normal: 0, hard: 0 }, tutorialDone: false },
+      ach: {},
+      opts: { move: true, vignette: true, snap: 30, hOff: 0, diff: 'normal' }
+    };
+  }
+  function mergeSave(s) {
+    var d = defaultSave();
+    if (!s || typeof s !== 'object') return d;
+    var st = s.stats || {}, op = s.opts || {};
+    ['played', 'wins', 'losses', 'bossProgress', 'bossDefeated'].forEach(function (k) { if (typeof st[k] === 'number') d.stats[k] = st[k]; });
+    ['easy', 'normal', 'hard'].forEach(function (k) { if (st.best && typeof st.best[k] === 'number') d.stats.best[k] = st.best[k]; });
+    d.stats.tutorialDone = !!st.tutorialDone;
+    if (s.ach && typeof s.ach === 'object') d.ach = s.ach;
+    if (typeof op.move === 'boolean') d.opts.move = op.move;
+    if (typeof op.vignette === 'boolean') d.opts.vignette = op.vignette;
+    if (op.snap === 30 || op.snap === 45) d.opts.snap = op.snap;
+    if (typeof op.hOff === 'number') d.opts.hOff = clamp(op.hOff, -0.5, 0.5);
+    if (DIFF[op.diff]) d.opts.diff = op.diff;
+    return d;
+  }
+  function applyResult(stats, m) {
+    var s = JSON.parse(JSON.stringify(stats));
+    s.played++;
+    if (m.result === 'win') {
+      s.wins++;
+      if (m.boss) { s.bossProgress = 0; s.bossDefeated++; } else { s.bossProgress = Math.min(BOSS_WINS, s.bossProgress + 1); }
+    } else if (m.result === 'lose') { s.losses++; }
+    if (m.score > (s.best[m.diff] || 0)) s.best[m.diff] = m.score;
+    return s;
+  }
+  function bossReady(stats) { return stats.bossProgress >= BOSS_WINS; }
+  function bossRemain(stats) { return Math.max(0, BOSS_WINS - stats.bossProgress); }
+  function evalAchievements(stats, m, unlocked) {
+    var win = m.result === 'win';
+    var ok = {
+      first_win: stats.wins >= 1,
+      catch1: m.catches >= 1,
+      catch3: m.catches >= 3,
+      perfect: win && m.hitsTaken === 0,
+      comeback: m.revivals >= 1,
+      hard_win: win && m.diff === 'hard',
+      fire_catch: m.fireCatches >= 1,
+      wins3: stats.wins >= 3,
+      boss_win: win && !!m.boss
+    };
+    return ACH.filter(function (a) { return ok[a.id] && !unlocked[a.id]; }).map(function (a) { return a.id; });
+  }
+  return { DIFF: DIFF, MATCH_TIME: MATCH_TIME, BOSS_WINS: BOSS_WINS, ACH: ACH, clamp: clamp, judge: judge, calcScore: calcScore, fmtTime: fmtTime,
+    segDist: segDist, aimVelocity: aimVelocity, assistThrow: assistThrow, throwVelocity: throwVelocity, assistDir: assistDir, isCatchPose: isCatchPose,
+    nextMode: nextMode, defaultSave: defaultSave, mergeSave: mergeSave, applyResult: applyResult, bossReady: bossReady,
+    bossRemain: bossRemain, evalAchievements: evalAchievements };
+})();
+</script>
+
+<!-- ============ シーン ============ -->
+<a-scene id="scene" game
+  webxr="optionalFeatures: local-floor, bounded-floor"
+  renderer="antialias: false; foveationLevel: 1; highRefreshRate: true"
+  xr-mode-ui="enabled: true"
+  cursor="rayOrigin: mouse" raycaster="objects: .clickable"
+  background="color: #8fd0ff"
+  fog="type: linear; color: #cfeaff; near: 35; far: 110">
+
+  <a-entity light="type: ambient; color: #ffffff; intensity: 0.75"></a-entity>
+  <a-entity light="type: directional; color: #fff3d6; intensity: 0.8" position="6 12 4"></a-entity>
+
+  <a-entity id="world"></a-entity>
+  <a-entity id="actors"></a-entity>
+  <a-entity id="ui"></a-entity>
+  <a-entity id="msgLayer"></a-entity>
+
+  <!-- 床基準のリグ -->
+  <a-entity id="rig" position="0 0 2" locomotion>
+    <a-entity id="cam" camera="near: 0.05" look-controls="pointerLockEnabled: false" position="0 1.6 0"></a-entity>
+    <a-entity id="lhand" hand="side: left" laser-controls="hand: left; model: false" raycaster="objects: .clickable; far: 6"></a-entity>
+    <a-entity id="rhand" hand="side: right" laser-controls="hand: right; model: false" raycaster="objects: .clickable; far: 6"></a-entity>
+    <a-entity id="board" position="0 2.9 -3.4"></a-entity>
+  </a-entity>
+</a-scene>
+
+<script>
+(function () {
+'use strict';
+var THREE = AFRAME.THREE;
+var L = Logic;
+var GRAV = 5.5, BR = 0.12;
+var KEY = 'dodgeball_vr_v1';
+var SIDE = { pxMin: -3.7, pxMax: 3.7, pzMin: -3.3, pzMax: 3.8 };
+var G = null; // game component instance
+
+/* ---------------- 効果音(WebAudio合成) ---------------- */
+var SFX = (function () {
+  var ctx = null, master = null, nbuf = null;
+  function init() {
+    try {
+      if (ctx) { if (ctx.state === 'suspended') ctx.resume(); return; }
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      ctx = new AC(); master = ctx.createGain(); master.gain.value = 0.3; master.connect(ctx.destination);
+    } catch (e) { ctx = null; }
+  }
+  function tone(f, d, type, v, slide, delay) {
+    if (!ctx) return;
+    var t = ctx.currentTime + (delay || 0), o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(f, t);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, f + slide), t + d);
+    g.gain.setValueAtTime(v || 0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t + d);
+    o.connect(g); g.connect(master); o.start(t); o.stop(t + d + 0.03);
+  }
+  function noise(d, v, freq, delay) {
+    if (!ctx) return;
+    if (!nbuf) { nbuf = ctx.createBuffer(1, ctx.sampleRate * 0.5, ctx.sampleRate); var a = nbuf.getChannelData(0); for (var i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1; }
+    var t = ctx.currentTime + (delay || 0), s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    s.buffer = nbuf; f.type = 'bandpass'; f.frequency.value = freq || 1000;
+    g.gain.setValueAtTime(v || 0.3, t); g.gain.exponentialRampToValueAtTime(0.001, t + d);
+    s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t + d + 0.03);
+  }
+  return {
+    init: init,
+    click: function () { tone(660, 0.08, 'square', 0.1); },
+    throwBall: function () { noise(0.22, 0.25, 1600); },
+    hit: function () { tone(140, 0.25, 'sine', 0.5, -80); noise(0.12, 0.25, 450); },
+    catchBall: function () { tone(500, 0.1, 'triangle', 0.35, 300); tone(820, 0.14, 'triangle', 0.3, 0, 0.08); },
+    bounce: function () { tone(190, 0.09, 'sine', 0.22, -90); },
+    fire: function () { noise(0.35, 0.12, 320); },
+    pick: function () { tone(440, 0.07, 'triangle', 0.2, 200); },
+    count: function () { tone(880, 0.12, 'square', 0.12); },
+    go: function () { tone(1320, 0.3, 'square', 0.12); },
+    whistle: function () { tone(1900, 0.25, 'sine', 0.2, 100); },
+    win: function () { [523, 659, 784, 1046].forEach(function (f, i) { tone(f, 0.28, 'triangle', 0.28, 0, i * 0.15); }); },
+    lose: function () { [392, 330, 262].forEach(function (f, i) { tone(f, 0.35, 'triangle', 0.25, 0, i * 0.2); }); },
+    ach: function () { tone(1046, 0.15, 'sine', 0.25); tone(1568, 0.3, 'sine', 0.22, 0, 0.12); }
+  };
+})();
+
+/* ---------------- 日本語テキスト(Canvas) ----------------
+   A-Frame標準フォントは日本語が出ないため、Canvasで描いて貼る(外部フォント不使用) */
+AFRAME.registerComponent('jtext', {
+  schema: {
+    text: { default: '' }, w: { default: 1 }, h: { default: 0.3 }, size: { default: 0.1 },
+    color: { default: '#ffffff' }, bg: { default: '' }, border: { default: '' },
+    align: { default: 'center' }, lh: { default: 1.3 }, order: { default: 1 }
+  },
+  init: function () {
+    this.cv = document.createElement('canvas');
+    this.tex = new THREE.CanvasTexture(this.cv);
+    this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.generateMipmaps = false; this.tex.minFilter = THREE.LinearFilter;
+    this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, depthWrite: false, fog: false }));
+    this.mat = this.mesh.material;
+    this.el.setObject3D('mesh', this.mesh);
+  },
+  update: function () {
+    var d = this.data, ppm = Math.min(420, 1024 / Math.max(d.w, d.h));
+    var cw = Math.max(8, Math.round(d.w * ppm)), ch = Math.max(8, Math.round(d.h * ppm));
+    var cv = this.cv; cv.width = cw; cv.height = ch;
+    var c = cv.getContext('2d');
+    c.clearRect(0, 0, cw, ch);
+    if (d.bg) {
+      var r = Math.min(ch * 0.25, 28);
+      c.fillStyle = d.bg; c.beginPath();
+      c.moveTo(r, 0); c.arcTo(cw, 0, cw, ch, r); c.arcTo(cw, ch, 0, ch, r); c.arcTo(0, ch, 0, 0, r); c.arcTo(0, 0, cw, 0, r); c.closePath(); c.fill();
+      if (d.border) { c.lineWidth = Math.max(3, ppm * 0.012); c.strokeStyle = d.border; c.stroke(); }
+    }
+    var px = d.size * ppm;
+    c.font = 'bold ' + px + 'px "Hiragino Sans","Noto Sans CJK JP","Noto Sans JP","Yu Gothic","Meiryo",sans-serif';
+    c.fillStyle = d.color; c.textBaseline = 'middle';
+    var pad = px * 0.5, maxW = cw - pad * 2, lines = [];
+    String(d.text).split('\n').forEach(function (para) {
+      var cur = '';
+      for (var i = 0; i < para.length; i++) {
+        var t = cur + para[i];
+        if (c.measureText(t).width > maxW && cur) { lines.push(cur); cur = para[i]; } else cur = t;
+      }
+      lines.push(cur);
+    });
+    var lhPx = px * d.lh, y0 = ch / 2 - (lines.length - 1) * lhPx / 2;
+    c.textAlign = d.align === 'left' ? 'left' : 'center';
+    var x = d.align === 'left' ? pad : cw / 2;
+    c.shadowColor = 'rgba(0,0,0,0.6)'; c.shadowBlur = px * 0.08;
+    for (var k = 0; k < lines.length; k++) c.fillText(lines[k], x, y0 + k * lhPx);
+    this.mesh.scale.set(d.w, d.h, 1); this.mesh.renderOrder = d.order; this.mat.depthWrite = d.order === 0; // パネルの背景板は奥の物を隠す
+    this.tex.needsUpdate = true;
+  },
+  remove: function () { this.el.removeObject3D('mesh'); }
+});
+
+/* ---------------- 手: 入力と速度 ---------------- */
+AFRAME.registerComponent('hand', {
+  schema: { side: { default: 'right' } },
+  init: function () {
+    var self = this;
+    this.trig = false; this.armed = false; this.ball = null; this.stick = { x: 0, y: 0 };
+    this.buf = []; this.vel = new THREE.Vector3(); this.speed = 0;
+    this.wpos = new THREE.Vector3();
+    var glove = document.createElement('a-sphere');
+    glove.setAttribute('radius', 0.055); glove.setAttribute('color', this.data.side === 'left' ? '#2979ff' : '#ff5252');
+    glove.setAttribute('material', 'shader: flat; color: ' + (this.data.side === 'left' ? '#3d8bff' : '#ff6b6b'));
+    this.el.appendChild(glove); this.glove = glove;
+    this.el.addEventListener('triggerdown', function () { SFX.init(); self.trig = true; self.armed = true; });
+    this.el.addEventListener('triggerup', function () { self.trig = false; if (G) G.onTriggerUp(self); });
+    this.el.addEventListener('gripdown', function () { SFX.init(); if (G) G.onGrip(self); });
+    this.el.addEventListener('thumbstickmoved', function (e) { self.stick.x = e.detail.x; self.stick.y = e.detail.y; });
+    this.el.addEventListener('ybuttondown', function () { if (G) G.togglePause(); });
+    this.el.addEventListener('bbuttondown', function () { if (G) G.togglePause(); });
+  },
+  tick: function (time, dt) {
+    var p = this.el.object3D.position, b = this.buf;
+    b.push({ t: time, x: p.x, y: p.y, z: p.z });
+    if (b.length > 8) b.shift();
+    var n = b.length - 1, o = b[0];
+    for (var i = 0; i < n; i++) { if (time - b[i].t <= 120) { o = b[i]; break; } }
+    var span = (time - o.t) / 1000;
+    if (span > 0.02) this.vel.set((p.x - o.x) / span, (p.y - o.y) / span, (p.z - o.z) / span); else this.vel.set(0, 0, 0);
+    // リグの回転(スナップターン)を反映してワールド向きにする
+    var rig = document.getElementById('rig');
+    if (rig) this.vel.applyQuaternion(rig.object3D.quaternion);
+    this.speed = this.vel.length();
+    this.el.object3D.getWorldPosition(this.wpos);
+  }
+});
+
+/* ---------------- 移動・スナップターン・ビネット ---------------- */
+AFRAME.registerComponent('locomotion', {
+  init: function () {
+    this.turnReady = true; this.fade = 0; this.fadeDir = 0; this.fadeCb = null; this.vig = 0;
+    this.tmp = new THREE.Vector3(); this.tq = new THREE.Quaternion(); this.te = new THREE.Euler();
+    var camObj = document.getElementById('cam').object3D;
+    function overlay(op, z) {
+      var m = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.2), new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, opacity: 0, fog: false }));
+      m.position.set(0, 0, z); m.renderOrder = op; m.visible = false; camObj.add(m); return m;
+    }
+    // ビネット: 周辺だけ暗くする放射グラデ
+    var cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    var c = cv.getContext('2d'), g = c.createRadialGradient(128, 128, 40, 128, 128, 128);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.55, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
+    c.fillStyle = g; c.fillRect(0, 0, 256, 256);
+    this.vigMesh = overlay(998, -0.2); this.vigMesh.material.map = new THREE.CanvasTexture(cv); this.vigMesh.material.map.colorSpace = THREE.SRGBColorSpace; this.vigMesh.material.color.set(0xffffff);
+    this.fadeMesh = overlay(999, -0.15); this.fadeMesh.material.color.set(0x000000);
+    this.camObj = camObj;
+  },
+  // 黒フェード → cb(位置の切替など) → 戻す。メニュー操作に伴う場面転換だけで使う
+  fadeThen: function (cb) { this.fadeDir = 1; this.fadeCb = cb; this.fadeMesh.visible = true; },
+  headYaw: function () {
+    this.camObj.getWorldQuaternion(this.tq); this.te.setFromQuaternion(this.tq, 'YXZ'); return this.te.y;
+  },
+  tick: function (time, dt) {
+    dt = Math.min(dt, 50) / 1000;
+    var rig = this.el.object3D, o = G ? G.save.opts : L.defaultSave().opts;
+    var lh = document.getElementById('lhand').components.hand, rh = document.getElementById('rhand').components.hand;
+    if (!lh || !rh) return;
+    // フェード
+    if (this.fadeDir !== 0) {
+      this.fade += this.fadeDir * dt / (this.fadeDir > 0 ? 0.2 : 0.35);
+      if (this.fade >= 1) { this.fade = 1; this.fadeDir = -1; if (this.fadeCb) { this.fadeCb(); this.fadeCb = null; } }
+      if (this.fade <= 0) { this.fade = 0; this.fadeDir = 0; this.fadeMesh.visible = false; }
+      this.fadeMesh.material.opacity = this.fade;
+    }
+    // 移動(任意)
+    var sx = lh.stick.x, sy = lh.stick.y, moving = false;
+    if (o.move && Math.hypot(sx, sy) > 0.18 && !(G && G.paused)) {
+      var yaw = this.headYaw(), sp = 2.0 * dt;
+      var fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw);
+      rig.position.x = L.clamp(rig.position.x + (fx * -sy + rx * sx) * sp, SIDE.pxMin, SIDE.pxMax);
+      rig.position.z = L.clamp(rig.position.z + (fz * -sy + rz * sx) * sp, SIDE.pzMin, SIDE.pzMax);
+      moving = true;
+    }
+    rig.position.y = o.hOff;
+    // スナップターン(右スティック)
+    var tx = rh.stick.x;
+    if (Math.abs(tx) < 0.35) this.turnReady = true;
+    else if (this.turnReady && Math.abs(tx) > 0.75) {
+      this.turnReady = false;
+      this.camObj.getWorldPosition(this.tmp); var bx = this.tmp.x, bz = this.tmp.z;
+      rig.rotation.y += (tx > 0 ? -1 : 1) * o.snap * Math.PI / 180;
+      rig.updateMatrixWorld(true);
+      this.camObj.getWorldPosition(this.tmp);
+      rig.position.x += bx - this.tmp.x; rig.position.z += bz - this.tmp.z;
+    }
+    // ビネット
+    var target = (moving && o.vignette) ? 0.75 : 0;
+    this.vig += (target - this.vig) * Math.min(1, dt * 6);
+    this.vigMesh.visible = this.vig > 0.02; this.vigMesh.material.opacity = this.vig;
+  }
+});
+
+/* ---------------- ゲーム本体 ---------------- */
+AFRAME.registerComponent('game', {
+  init: function () {
+    G = this;
+    this.scene = this.el;
+    this.state = { mode: 'title', diff: 'normal', boss: false, panel: 'title', tutPage: 0, tutFromTitle: true };
+    this.paused = false; this.time = L.MATCH_TIME; this.countdown = 0; this.hudT = 0;
+    this.save = this.loadSave(); this.state.diff = this.save.opts.diff;
+    this.tmpA = new THREE.Vector3(); this.tmpB = new THREE.Vector3(); this.tmpQ = new THREE.Quaternion(); this.tmpE = new THREE.Euler();
+    this.msgT = 0; this.toastT = 0; this.toastQ = [];
+    this.P = { inCourt: true };
+    this.M = null;
+    this.buildWorld(); this.buildActors(); this.buildUI(); this.buildHUD();
+    this.resetMatch(false);
+    var self = this;
+    this.scene.addEventListener('enter-vr', function () { SFX.init(); setTimeout(function () { if (self.state.panel) self.showPanel(self.state.panel); }, 700); });
+    window.addEventListener('click', SFX.init); window.addEventListener('keydown', function (e) {
+      SFX.init();
+      if (e.key === 'Enter' && self.state.mode === 'title' && !self.state.panel) self.startMatch();
+      if (e.key === 'p') self.togglePause();
+    });
+    this.showPanel(this.save.stats.tutorialDone ? 'title' : 'tutorial');
+  },
+
+  /* ---- 保存 ---- */
+  loadSave: function () {
+    try { return L.mergeSave(JSON.parse(localStorage.getItem(KEY))); } catch (e) { return L.defaultSave(); }
+  },
+  writeSave: function () { try { localStorage.setItem(KEY, JSON.stringify(this.save)); } catch (e) { /* 保存できない環境は無視 */ } },
+
+  /* ---- 小道具 ---- */
+  mk: function (tag, attrs, parent) {
+    var e = document.createElement(tag);
+    for (var k in attrs) e.setAttribute(k, attrs[k]);
+    (parent || this.scene).appendChild(e); return e;
+  },
+  rnd: function () { return Math.random(); },
+
+  /* ---- 自然・屋外の背景(プリミティブのみ) ---- */
+  buildWorld: function () {
+    var w = document.getElementById('world'), self = this;
+    function m(tag, a) { return self.mk(tag, a, w); }
+    m('a-circle', { rotation: '-90 0 0', radius: 70, color: '#4f9a45', position: '0 0 -4' });
+    m('a-plane', { rotation: '-90 0 0', position: '0 0.01 -4', width: 8, height: 16, color: '#86c773' });
+    function line(x, z, sx, sz) { m('a-box', { position: x + ' 0.02 ' + z, width: sx, height: 0.02, depth: sz, color: '#ffffff', shader: 'flat' }); }
+    line(0, -4, 8, 0.1); line(-4, -4, 0.1, 16); line(4, -4, 0.1, 16); line(0, 4, 8, 0.1); line(0, -12, 8, 0.1);
+    m('a-sphere', { radius: 5, position: '-35 45 -70', material: 'shader: flat; color: #fff4b0; fog: false' });
+    for (var i = 0; i < 5; i++) m('a-sphere', { position: (-50 + i * 26) + ' ' + (32 + (i % 2) * 6) + ' -75', scale: '9 2.2 4', material: 'shader: flat; color: #ffffff; opacity: 0.92; fog: false' });
+    [[-45, -80, 22, 30], [-10, -90, 30, 38], [30, -85, 26, 34], [60, -70, 20, 26]].forEach(function (p) {
+      m('a-cone', { position: p[0] + ' ' + (p[3] / 2) + ' ' + p[1], 'radius-bottom': p[2], 'radius-top': 0, height: p[3], color: '#6b8f7a', 'segments-radial': 6 });
+    });
+    var s = 7;
+    function r() { s = (s * 16807) % 2147483647; return s / 2147483647; }
+    for (var t = 0; t < 14; t++) {
+      var a = (t / 14) * Math.PI * 2 + r() * 0.3, d = 16 + r() * 10, x = Math.cos(a) * d, z = -4 + Math.sin(a) * d, sc = 0.9 + r() * 0.7;
+      m('a-cylinder', { position: x + ' ' + (0.8 * sc) + ' ' + z, radius: 0.18 * sc, height: 1.6 * sc, color: '#7a4e2d', 'segments-radial': 6 });
+      m('a-cone', { position: x + ' ' + (3.0 * sc) + ' ' + z, 'radius-bottom': 1.4 * sc, 'radius-top': 0.05, height: 3.6 * sc, color: (t % 3 === 0 ? '#3a8f3f' : '#2e7d32'), 'segments-radial': 7 });
+    }
+    for (var b = 0; b < 6; b++) { var ba = b * 1.05 + 0.4; m('a-sphere', { position: Math.cos(ba) * 9 + ' 0.35 ' + (-4 + Math.sin(ba) * 13), radius: 0.5, scale: '1.3 0.8 1', color: '#3f9a46' }); }
+  },
+
+  /* ---- 選手・ボール ---- */
+  buildActors: function () {
+    var A = document.getElementById('actors'), self = this;
+    this.chars = [];
+    function makeChar(team, boss, i) {
+      var g = self.mk('a-entity', {}, A), sc = boss ? 1.7 : 1;
+      var col = team === 'p' ? '#2f6fe0' : (boss ? '#7b1fa2' : '#e0402f');
+      var body = self.mk('a-cylinder', { radius: 0.21, height: 0.8, position: '0 0.6 0', color: col, 'segments-radial': 10 }, g);
+      var head = self.mk('a-sphere', { radius: 0.15, position: '0 1.17 0', color: '#ffd9b0', 'segments-width': 10, 'segments-height': 8 }, g);
+      var extra = [];
+      if (boss) {
+        extra.push(self.mk('a-cone', { position: '-0.1 1.4 0', 'radius-bottom': 0.05, 'radius-top': 0, height: 0.2, color: '#ffeb3b' }, g));
+        extra.push(self.mk('a-cone', { position: '0.1 1.4 0', 'radius-bottom': 0.05, 'radius-top': 0, height: 0.2, color: '#ffeb3b' }, g));
+      }
+      g.object3D.scale.set(sc, sc, sc);
+      return { team: team, boss: boss, el: g, body: body, head: head, col: col, scale: sc, alive: true, ball: null, cd: 1, hp: 1, x: 0, z: 0, tx: 0, tz: 0, wander: 0, id: team + i };
+    }
+    for (var i = 0; i < 3; i++) this.chars.push(makeChar('p', false, i));
+    for (var j = 0; j < 4; j++) this.chars.push(makeChar('e', j === 0, j)); // e0 はボス戦のみボス
+    this.bossEl = this.chars[3];
+    // ボール(プール)
+    this.balls = [];
+    for (var k = 0; k < 4; k++) {
+      var be = this.mk('a-entity', {}, A);
+      this.mk('a-sphere', { radius: BR, color: '#ffb300', 'segments-width': 12, 'segments-height': 8 }, be);
+      var fa = this.mk('a-sphere', { radius: BR * 1.7, color: '#ff6d00', shader: 'flat', opacity: 0.55 }, be);
+      var fb = this.mk('a-sphere', { radius: BR * 1.2, color: '#ffeb3b', shader: 'flat', opacity: 0.7, position: '0 0 0' }, be);
+      fa.object3D.visible = false; fb.object3D.visible = false;
+      this.balls.push({ el: be, fa: fa, fb: fb, pos: new THREE.Vector3(), prev: new THREE.Vector3(), vel: new THREE.Vector3(),
+        state: 'idle', live: false, team: null, holder: null, hand: null, fire: false, thrower: null, pull: null, ph: k * 1.3 });
+    }
+    // キャッチ範囲の目印
+    this.zone = this.mk('a-ring', { radius: 0.3, 'radius-inner': 0.26, color: '#69f0ae', shader: 'flat', opacity: 0.8 }, A);
+    this.zone.object3D.visible = false;
+  },
+
+  resetMatch: function (boss) {
+    var d = L.DIFF[this.state.diff];
+    this.state.boss = boss;
+    this.time = L.MATCH_TIME; this.paused = false;
+    this.P.inCourt = true;
+    this.M = { hits: 0, catches: 0, hitsTaken: 0, revivals: 0, fireCatches: 0 };
+    var allyX = [-2.4, 0, 2.4], enemyX = [0, -2.7, 2.7, 0];
+    var self = this;
+    this.chars.forEach(function (c, idx) {
+      c.alive = true; c.ball = null; c.hp = 1; c.cd = 1.5 + Math.random();
+      if (c.team === 'p') { c.x = allyX[idx]; c.z = -1.5; c.el.object3D.scale.set(1, 1, 1); }
+      else {
+        var j = idx - 3; c.boss = (j === 0 && boss);
+        c.x = enemyX[j]; c.z = c.boss ? -9 : -7.5 - (j === 3 ? 1.5 : 0);
+        c.hp = c.boss ? 3 : 1;
+        var sc = c.boss ? 1.7 : 1; c.scale = sc; c.el.object3D.scale.set(sc, sc, sc);
+        c.col = c.boss ? '#7b1fa2' : '#e0402f';
+      }
+      c.tx = c.x; c.tz = c.z;
+      self.paintChar(c, false);
+      c.el.object3D.position.set(c.x, 0, c.z);
+      c.el.object3D.visible = true;
+      c.el.querySelectorAll('a-cone').forEach(function (e) { e.object3D.visible = c.boss; });
+    });
+    var bp = [[-1, -6], [1, -5.5], [-1.2, 0.5], [1.2, 0.8]];
+    this.balls.forEach(function (b, i) {
+      b.state = 'idle'; b.live = false; b.holder = null; b.hand = null; b.fire = false; b.team = null; b.pull = null;
+      b.pos.set(bp[i][0], BR, bp[i][1]); b.prev.copy(b.pos); b.vel.set(0, 0, 0);
+      b.el.object3D.position.copy(b.pos); b.fa.object3D.visible = false; b.fb.object3D.visible = false;
+    });
+    ['lhand', 'rhand'].forEach(function (id) { var h = document.getElementById(id).components.hand; if (h) { h.ball = null; } });
+  },
+
+  paintChar: function (c, out) {
+    c.body.setAttribute('color', out ? '#8e9aa6' : c.col);
+    c.head.setAttribute('color', out ? '#c9c2b8' : '#ffd9b0');
+  },
+
+  /* ---- 3D UI ---- */
+  buildUI: function () {
+    var self = this, ui = document.getElementById('ui');
+    this.panels = {}; this.items = {};
+    function panel(id, w, h, items) {
+      var root = self.mk('a-entity', {}, ui);
+      root.object3D.visible = false;
+      var bg = self.mk('a-entity', { jtext: { text: '', w: w, h: h, bg: 'rgba(10,25,55,0.94)', border: '#7fd0ff', order: 0 } }, root);
+      bg.setAttribute('position', '0 0 -0.01');
+      var list = [];
+      items.forEach(function (it) {
+        var e = self.mk('a-entity', {}, root);
+        e.setAttribute('position', it.x + ' ' + it.y + ' 0');
+        var cfg = { text: it.t, w: it.w, h: it.h, size: it.s || 0.1, color: it.c || '#ffffff', align: it.a || 'center' };
+        if (it.btn) { cfg.bg = it.bg || '#1565c0'; cfg.border = '#ffffff'; }
+        e.setAttribute('jtext', cfg);
+        if (it.btn) {
+          e.dataset.act = it.btn; e.dataset.panel = id; list.push(e);
+          e.addEventListener('click', function () { SFX.init(); SFX.click(); self.onAction(it.btn); });
+          e.addEventListener('mouseenter', function () { e.object3D.scale.set(1.06, 1.06, 1); });
+          e.addEventListener('mouseleave', function () { e.object3D.scale.set(1, 1, 1); });
+        }
+        if (it.id) self.items[id + '.' + it.id] = e;
+      });
+      self.panels[id] = { root: root, btns: list };
+    }
+    var B = '#1565c0', GR = '#1b7a34', RD = '#b71c1c', OR = '#b45309';
+    panel('title', 2.7, 2.1, [
+      { id: 'name', t: 'ドッチボール', x: 0, y: 0.82, w: 2.4, h: 0.4, s: 0.24, c: '#ffe082' },
+      { t: '3分間で残り人数が多いチームの勝ち！', x: 0, y: 0.52, w: 2.5, h: 0.2, s: 0.09 },
+      { t: '周りを確認して、ガーディアン(境界)を設定してね', x: 0, y: 0.3, w: 2.6, h: 0.2, s: 0.085, c: '#ffd54f' },
+      { id: 'dEasy', t: 'やさしい', x: -0.85, y: 0.0, w: 0.8, h: 0.3, s: 0.1, btn: 'diff:easy' },
+      { id: 'dNormal', t: 'ふつう', x: 0, y: 0.0, w: 0.8, h: 0.3, s: 0.1, btn: 'diff:normal' },
+      { id: 'dHard', t: 'むずかしい', x: 0.85, y: 0.0, w: 0.8, h: 0.3, s: 0.1, btn: 'diff:hard' },
+      { id: 'info', t: '', x: 0, y: -0.28, w: 2.5, h: 0.24, s: 0.09, c: '#b3e5fc' },
+      { t: 'スタート', x: 0, y: -0.62, w: 1.3, h: 0.34, s: 0.14, btn: 'start', bg: GR },
+      { t: '遊び方', x: -0.9, y: -0.98, w: 0.8, h: 0.26, s: 0.09, btn: 'tutorial' },
+      { t: '実績', x: 0, y: -0.98, w: 0.8, h: 0.26, s: 0.09, btn: 'ach' },
+      { t: 'せってい', x: 0.9, y: -0.98, w: 0.8, h: 0.26, s: 0.09, btn: 'settings' }
+    ]);
+    panel('settings', 2.7, 2.0, [
+      { t: 'せってい', x: 0, y: 0.78, w: 2, h: 0.3, s: 0.16, c: '#ffe082' },
+      { id: 'move', t: '', x: 0, y: 0.42, w: 2.2, h: 0.28, s: 0.1, btn: 'opt:move' },
+      { id: 'vig', t: '', x: 0, y: 0.06, w: 2.2, h: 0.28, s: 0.1, btn: 'opt:vig' },
+      { id: 'snap', t: '', x: 0, y: -0.3, w: 2.2, h: 0.28, s: 0.1, btn: 'opt:snap' },
+      { id: 'hup', t: '高さ ひくく', x: -0.8, y: -0.66, w: 0.9, h: 0.28, s: 0.09, btn: 'opt:hdown' },
+      { id: 'hval', t: '', x: 0, y: -0.66, w: 0.7, h: 0.28, s: 0.09, bg: 'rgba(0,0,0,0)' },
+      { t: '高さ たかく', x: 0.8, y: -0.66, w: 0.9, h: 0.28, s: 0.09, btn: 'opt:hup' },
+      { t: 'もどる', x: 0, y: -0.94, w: 0.9, h: 0.26, s: 0.1, btn: 'back', bg: OR }
+    ]);
+    panel('tutorial', 2.7, 2.1, [
+      { id: 'ttl', t: '', x: 0, y: 0.82, w: 2.2, h: 0.3, s: 0.15, c: '#ffe082' },
+      { id: 'body', t: '', x: 0, y: 0.1, w: 2.5, h: 1.2, s: 0.095, a: 'left' },
+      { id: 'pg', t: '', x: 0, y: -0.62, w: 1, h: 0.2, s: 0.08, c: '#b3e5fc' },
+      { t: 'まえへ', x: -0.95, y: -0.95, w: 0.7, h: 0.26, s: 0.09, btn: 'tprev' },
+      { id: 'tnext', t: 'つぎへ', x: 0, y: -0.95, w: 0.8, h: 0.26, s: 0.1, btn: 'tnext', bg: GR },
+      { t: 'スキップ', x: 0.95, y: -0.95, w: 0.7, h: 0.26, s: 0.09, btn: 'tskip', bg: OR }
+    ]);
+    panel('ach', 2.7, 2.2, [
+      { t: '実績', x: 0, y: 0.92, w: 2, h: 0.26, s: 0.15, c: '#ffe082' },
+      { id: 'a0', t: '', x: -0.66, y: 0.5, w: 1.28, h: 0.3, s: 0.065 }, { id: 'a1', t: '', x: 0.66, y: 0.5, w: 1.28, h: 0.3, s: 0.065 },
+      { id: 'a2', t: '', x: -0.66, y: 0.14, w: 1.28, h: 0.3, s: 0.065 }, { id: 'a3', t: '', x: 0.66, y: 0.14, w: 1.28, h: 0.3, s: 0.065 },
+      { id: 'a4', t: '', x: -0.66, y: -0.22, w: 1.28, h: 0.3, s: 0.065 }, { id: 'a5', t: '', x: 0.66, y: -0.22, w: 1.28, h: 0.3, s: 0.065 },
+      { id: 'a6', t: '', x: -0.66, y: -0.58, w: 1.28, h: 0.3, s: 0.065 }, { id: 'a7', t: '', x: 0.66, y: -0.58, w: 1.28, h: 0.3, s: 0.065 },
+      { id: 'a8', t: '', x: -0.66, y: -0.94, w: 1.28, h: 0.3, s: 0.065 }
+    ]);
+    // 実績パネルには戻るボタンを別途追加(下端)
+    (function () {
+      var e = self.mk('a-entity', {}, self.panels.ach.root);
+      e.setAttribute('position', '0.95 -0.94 0');
+      e.setAttribute('jtext', { text: 'もどる', w: 0.8, h: 0.28, size: 0.1, bg: OR, border: '#ffffff' });
+      e.dataset.act = 'back';
+      e.addEventListener('click', function () { SFX.click(); self.onAction('back'); });
+      self.panels.ach.btns.push(e);
+    })();
+    panel('pause', 2.2, 1.7, [
+      { t: 'ポーズ中', x: 0, y: 0.6, w: 1.8, h: 0.3, s: 0.16, c: '#ffe082' },
+      { t: 'さいかい', x: 0, y: 0.18, w: 1.4, h: 0.3, s: 0.12, btn: 'resume', bg: GR },
+      { t: 'タイトルへもどる', x: 0, y: -0.2, w: 1.4, h: 0.3, s: 0.1, btn: 'toTitle', bg: B },
+      { t: 'ゲームをおわる', x: 0, y: -0.58, w: 1.4, h: 0.3, s: 0.1, btn: 'exit', bg: RD }
+    ]);
+    panel('result', 2.7, 2.1, [
+      { id: 'head', t: '', x: 0, y: 0.78, w: 2.4, h: 0.4, s: 0.22 },
+      { id: 'count', t: '', x: 0, y: 0.38, w: 2.4, h: 0.26, s: 0.12 },
+      { id: 'score', t: '', x: 0, y: 0.06, w: 2.4, h: 0.3, s: 0.12, c: '#ffe082' },
+      { id: 'extra', t: '', x: 0, y: -0.24, w: 2.5, h: 0.26, s: 0.085, c: '#b3e5fc' },
+      { t: 'もういちど', x: -0.72, y: -0.65, w: 1.1, h: 0.3, s: 0.1, btn: 'retry', bg: GR },
+      { t: 'タイトルへ', x: 0.55, y: -0.65, w: 1.1, h: 0.3, s: 0.1, btn: 'toTitle', bg: B },
+      { t: 'ゲームをおわる', x: 0, y: -0.98, w: 1.2, h: 0.26, s: 0.09, btn: 'exit', bg: RD }
+    ]);
+    this.setItem('settings.hval', '');
+  },
+
+  setItem: function (key, text, extra) {
+    var e = this.items[key]; if (!e) return;
+    var o = { text: text }; if (extra) for (var k in extra) o[k] = extra[k];
+    e.setAttribute('jtext', o);
+  },
+
+  // 目の前に1回だけ置く(追従はしない = 酔い対策)
+  placeFront: function (obj, dist, dy) {
+    var cam = document.getElementById('cam').object3D;
+    cam.getWorldPosition(this.tmpA); cam.getWorldQuaternion(this.tmpQ);
+    this.tmpE.setFromQuaternion(this.tmpQ, 'YXZ');
+    var yaw = this.tmpE.y;
+    obj.position.set(this.tmpA.x - Math.sin(yaw) * dist, Math.max(1.0, this.tmpA.y + dy), this.tmpA.z - Math.cos(yaw) * dist);
+    obj.rotation.set(0, yaw, 0);
+  },
+
+  showPanel: function (name) {
+    var self = this;
+    this.state.panel = name;
+    Object.keys(this.panels).forEach(function (k) {
+      var p = self.panels[k], on = k === name;
+      p.root.object3D.visible = on;
+      p.btns.forEach(function (b) { if (on) b.classList.add('clickable'); else b.classList.remove('clickable'); });
+    });
+    if (name) {
+      this.refreshPanel(name);
+      this.placeFront(document.getElementById('ui').object3D, 2.1, -0.1);
+    }
+    this.refreshRay();
+  },
+  refreshRay: function () {
+    var showLine = !!this.state.panel || this.paused;
+    ['lhand', 'rhand'].forEach(function (id) {
+      var e = document.getElementById(id);
+      if (e.components.raycaster) { e.components.raycaster.refreshObjects(); }
+      e.setAttribute('raycaster', 'showLine', showLine);
+    });
+    if (this.scene.components.raycaster) this.scene.components.raycaster.refreshObjects();
+  },
+
+  refreshPanel: function (name) {
+    var S = this.save, self = this;
+    if (name === 'title') {
+      ['easy', 'normal', 'hard'].forEach(function (k) {
+        var sel = self.state.diff === k, key = 'title.d' + k[0].toUpperCase() + k.slice(1);
+        self.setItem(key, L.DIFF[k].name, { bg: sel ? '#ef6c00' : '#37474f', border: sel ? '#ffe082' : '#90a4ae' });
+      });
+      var st = S.stats, boss = L.bossReady(st);
+      this.setItem('title.info', (boss ? '★ ボスが出現！ つぎはボス戦 ★  ' : 'ボスまであと ' + L.bossRemain(st) + '勝  ') +
+        'ハイスコア ' + st.best[this.state.diff], { color: boss ? '#ff8a80' : '#b3e5fc' });
+    } else if (name === 'settings') {
+      this.setItem('settings.move', 'スティック移動: ' + (S.opts.move ? 'ON' : 'OFF'), { bg: S.opts.move ? '#1b7a34' : '#455a64' });
+      this.setItem('settings.vig', 'ビネット(移動中に周辺を暗く): ' + (S.opts.vignette ? 'ON' : 'OFF'), { bg: S.opts.vignette ? '#1b7a34' : '#455a64' });
+      this.setItem('settings.snap', 'スナップターン角度: ' + S.opts.snap + '°', { bg: '#1565c0' });
+      this.setItem('settings.hval', (S.opts.hOff >= 0 ? '+' : '') + Math.round(S.opts.hOff * 100) + 'cm');
+    } else if (name === 'tutorial') {
+      this.refreshTutorial();
+    } else if (name === 'ach') {
+      L.ACH.forEach(function (a, i) {
+        var got = !!S.ach[a.id];
+        self.setItem('ach.a' + i, (got ? '★ ' : '☆ ') + a.name + '\n' + a.desc, { bg: got ? 'rgba(120,90,0,0.95)' : 'rgba(40,50,70,0.95)', border: got ? '#ffe082' : '#78909c', color: got ? '#fff8e1' : '#cfd8dc' });
+      });
+    }
+  },
+
+  tutorialPages: [
+    { t: '1/4 はじめに', b: '周りを確認して、ガーディアン(境界)を設定してね。\n立っても、座っても遊べるよ。\nコントローラーだけで遊べるよ。' },
+    { t: '2/4 キャッチ', b: 'トリガーを押しながら、両手を体の前にそろえて構えよう。\n緑の輪が出たら準備OK。飛んでくるボールが輪に入るとキャッチ！\nキャッチすると、投げた相手がアウトになるよ。' },
+    { t: '3/4 ボールを投げる', b: 'グリップでボールを手元に呼べるよ(手でさわってトリガーでもOK)。\nトリガーを押したまま、腕をふると投げられる！\n敵に当てるとアウト。' },
+    { t: '4/4 いどう・ルール', b: '左スティックで移動、右スティックで向きを変える(設定でOFFにもできる)。\nボールに当たると外野に。外野から敵に当てると復帰できるよ。\n3分で残り人数が少ないチームの負け。Yボタン(Bボタン)でポーズ。' }
+  ],
+  refreshTutorial: function () {
+    var p = this.tutorialPages[this.state.tutPage];
+    this.setItem('tutorial.ttl', p.t); this.setItem('tutorial.body', p.b);
+    this.setItem('tutorial.pg', '');
+    this.setItem('tutorial.tnext', this.state.tutPage === 3 ? 'おわり' : 'つぎへ');
+  },
+
+  onAction: function (act) {
+    var S = this.state, o = this.save.opts, self = this;
+    if (act.indexOf('diff:') === 0) { S.diff = act.slice(5); o.diff = S.diff; this.writeSave(); this.refreshPanel('title'); return; }
+    switch (act) {
+      case 'start': this.startMatch(); break;
+      case 'retry': this.startMatch(); break;
+      case 'tutorial': S.tutPage = 0; S.tutFromTitle = true; this.showPanel('tutorial'); break;
+      case 'tnext':
+        if (S.tutPage < 3) { S.tutPage++; this.refreshTutorial(); }
+        else this.finishTutorial();
+        break;
+      case 'tprev': if (S.tutPage > 0) { S.tutPage--; this.refreshTutorial(); } break;
+      case 'tskip': this.finishTutorial(); break;
+      case 'ach': this.showPanel('ach'); break;
+      case 'settings': this.showPanel('settings'); break;
+      case 'back': this.showPanel('title'); break;
+      case 'opt:move': o.move = !o.move; this.writeSave(); this.refreshPanel('settings'); break;
+      case 'opt:vig': o.vignette = !o.vignette; this.writeSave(); this.refreshPanel('settings'); break;
+      case 'opt:snap': o.snap = o.snap === 30 ? 45 : 30; this.writeSave(); this.refreshPanel('settings'); break;
+      case 'opt:hup': o.hOff = Math.min(0.5, Math.round((o.hOff + 0.1) * 100) / 100); this.writeSave(); this.refreshPanel('settings'); break;
+      case 'opt:hdown': o.hOff = Math.max(-0.5, Math.round((o.hOff - 0.1) * 100) / 100); this.writeSave(); this.refreshPanel('settings'); break;
+      case 'resume': this.togglePause(); break;
+      case 'toTitle': this.toTitle(); break;
+      case 'exit': this.exitGame(); break;
+    }
+  },
+  finishTutorial: function () {
+    this.save.stats.tutorialDone = true; this.writeSave(); this.showPanel('title');
+  },
+  exitGame: function () {
+    try { if (this.scene.is('vr-mode') || this.scene.is('ar-mode')) this.scene.exitVR(); } catch (e) { /* 何もしない */ }
+    this.toTitle();
+  },
+  toTitle: function () {
+    this.paused = false;
+    this.state.mode = L.nextMode(this.state.mode, 'quit');
+    if (this.state.mode !== 'title') this.state.mode = 'title'; // result からは toTitle
+    this.resetMatch(false);
+    this.showPanel('title');
+    this.setHud();
+  },
+
+  /* ---- ゲーム進行 ---- */
+  startMatch: function () {
+    var self = this;
+    var boss = L.bossReady(this.save.stats);
+    this.state.mode = L.nextMode(this.state.mode, this.state.mode === 'result' ? 'retry' : 'start');
+    this.showPanel(null);
+    var loco = document.getElementById('rig').components.locomotion;
+    loco.fadeThen(function () {
+      var rig = document.getElementById('rig').object3D;
+      rig.position.set(0, self.save.opts.hOff, 2); // 試合開始時だけ(黒フェード中に)定位置へ
+      self.resetMatch(boss);
+    });
+    this.countdown = 3.4; this.cdLast = 4; this.paused = false;
+    this.note(boss ? 'ボス戦！' : '', '#ff8a80');
+  },
+
+  togglePause: function () {
+    if (this.state.mode !== 'playing') return;
+    this.paused = !this.paused;
+    if (this.paused) { this.showPanel('pause'); } else { this.showPanel(null); }
+  },
+
+  // 目の前に短い文字を出す(長文は置かない)
+  note: function (text, color) {
+    var e = this.msgEl; if (!e) return;
+    if (!text) { e.object3D.visible = false; return; }
+    e.setAttribute('jtext', { text: text, color: color || '#ffffff' });
+    this.placeFront(e.object3D, 2.2, 0.3);
+    e.object3D.visible = true; this.msgT = 1.4;
+  },
+  toast: function (text) {
+    var e = this.toastEl;
+    e.setAttribute('jtext', { text: text });
+    this.placeFront(e.object3D, 2.1, this.state.mode === 'playing' ? -0.35 : 1.35);
+    e.object3D.visible = true; this.toastT = 3.5;
+  },
+
+  buildHUD: function () {
+    var self = this, layer = document.getElementById('msgLayer');
+    this.msgEl = this.mk('a-entity', { jtext: { text: '', w: 1.9, h: 0.42, size: 0.2, bg: 'rgba(0,0,0,0.55)' } }, layer);
+    this.toastEl = this.mk('a-entity', { jtext: { text: '', w: 2.3, h: 0.3, size: 0.1, bg: 'rgba(90,60,0,0.95)', border: '#ffe082', color: '#fff8e1' } }, layer);
+    this.msgEl.object3D.visible = false; this.toastEl.object3D.visible = false;
+    // 大きな得点板(リグに固定。頭には追従しない)
+    this.boardEl = this.mk('a-entity', { jtext: { text: '', w: 2.4, h: 0.5, size: 0.17, bg: 'rgba(10,25,55,0.85)', border: '#7fd0ff' } }, document.getElementById('board'));
+    // 左手首パネル(時間と人数) + ポーズ/終了
+    var lh = document.getElementById('lhand');
+    var wr = this.mk('a-entity', { position: '0.0 0.06 0.1', rotation: '-65 0 0' }, lh);
+    this.wristEl = this.mk('a-entity', { jtext: { text: '', w: 0.3, h: 0.14, size: 0.036, bg: 'rgba(10,25,55,0.9)', border: '#7fd0ff' } }, wr);
+    function wbtn(t, x, act, bg) {
+      var e = self.mk('a-entity', { position: x + ' -0.1 0', jtext: { text: t, w: 0.14, h: 0.065, size: 0.032, bg: bg, border: '#ffffff' }, class: 'clickable' }, wr);
+      e.addEventListener('click', function () { SFX.init(); SFX.click(); if (act === 'pause') self.togglePause(); else self.onAction(act); });
+      return e;
+    }
+    // 手首パネルのボタンは常時クリック可能(いつでも終了できる)
+    wbtn('ポーズ', -0.08, 'pause', '#1565c0');
+    wbtn('終了', 0.08, 'exit', '#b71c1c');
+    this.refreshRay();
+  },
+  setHud: function () {
+    var m = this.state.mode, pA = this.countAlive('p'), eA = this.countAlive('e');
+    this.boardEl.object3D.visible = m === 'playing';
+    var t = m === 'playing' ? L.fmtTime(this.time) : '3:00';
+    this.boardEl.setAttribute('jtext', 'text', 'のこり ' + t + '   味方 ' + pA + ' 対 敵 ' + eA);
+    this.wristEl.setAttribute('jtext', 'text', t + '\n味方' + pA + ' 敵' + eA + (this.P.inCourt ? '' : '\n外野'));
+  },
+  countAlive: function (team) {
+    var n = team === 'p' && this.P.inCourt ? 1 : 0;
+    for (var i = 0; i < this.chars.length; i++) { var c = this.chars[i]; if (c.team === team && c.alive) n++; }
+    return n;
+  },
+
+  /* ---- 入力: 握る・投げる・呼ぶ ---- */
+  onTriggerUp: function (h) {
+    if (this.state.mode !== 'playing' || this.paused) { if (h.ball) this.dropBall(h.ball); return; }
+    if (h.ball && h.armed) {
+      if (h.speed > 1.4) this.throwFrom(h); else this.dropBall(h.ball);
+    }
+  },
+  onGrip: function (h) {
+    if (this.state.mode !== 'playing' || this.paused || h.ball || this.countdown > 0) return;
+    var best = null, bd = 1e9, pz = this.tmpB;
+    document.getElementById('cam').object3D.getWorldPosition(pz);
+    for (var i = 0; i < this.balls.length; i++) {
+      var b = this.balls[i];
+      if (b.state === 'held' || b.live || b.pull) continue;
+      if (this.P.inCourt && b.pos.z < -3.8) continue; // 外野でなければ自陣のボールだけ
+      var d = b.pos.distanceTo(pz);
+      if (d < bd && d < 12) { bd = d; best = b; }
+    }
+    if (best) { best.pull = h; best.state = 'pulled'; SFX.pick(); }
+  },
+  grab: function (b, h) {
+    b.state = 'held'; b.holder = null; b.hand = h; b.pull = null; b.live = false; b.vel.set(0, 0, 0); b.team = null;
+    h.ball = b; h.armed = h.trig; SFX.pick();
+  },
+  dropBall: function (b) {
+    if (b.hand) { b.hand.ball = null; b.hand = null; }
+    b.state = 'idle'; b.live = false; b.vel.set(0, 0.5, 0);
+  },
+  throwFrom: function (h) {
+    var b = h.ball; if (!b) return;
+    var v = L.throwVelocity(h.vel, 1.35, 5.5, 18);
+    var targets = [];
+    for (var i = 0; i < this.chars.length; i++) { var c = this.chars[i]; if (c.team === 'e' && c.alive) targets.push({ x: c.x, y: 1.0, z: c.z }); }
+    var fr = { x: b.pos.x, y: b.pos.y, z: b.pos.z };
+    var a = L.assistThrow(v, fr, targets, GRAV, 0.6, 25);
+    h.ball = null; b.hand = null;
+    b.vel.set(a.x, a.y, a.z);
+    b.state = 'flying'; b.live = true; b.team = 'p'; b.thrower = null; b.fire = false; b.dodged = null; b.dodgeRoll = null;
+    SFX.throwBall();
+  },
+
+  /* ---- 結果処理 ---- */
+  charOut: function (c, why) {
+    if (!c.alive) return;
+    if (c.boss && c.hp > 1) { c.hp--; this.note('ボスにダメージ！ のこり' + c.hp, '#ffcc80'); SFX.hit(); return; }
+    c.hp = 0; c.alive = false;
+    if (c.ball) { var b = c.ball; c.ball = null; b.holder = null; b.state = 'idle'; b.live = false; b.vel.set(0, 1, 0); }
+    this.paintChar(c, true);
+    // 外野へ(敵は自陣の後ろ、味方は相手陣の後ろ)
+    var idx = this.chars.indexOf(c);
+    c.x = (idx % 3 - 1) * 2.2; c.z = c.team === 'e' ? 5.6 : -13.2;
+    c.el.object3D.position.set(c.x, 0, c.z);
+    c.el.object3D.scale.set(0.85 * c.scale, 0.85 * c.scale, 0.85 * c.scale);
+    this.setHud();
+  },
+
+  onPlayerHit: function (b) {
+    this.P.inCourt = false; this.M.hitsTaken++;
+    b.live = false; b.vel.multiplyScalar(-0.2); b.vel.y = 2; b.fire = false;
+    SFX.hit(); this.note('当たった！ 外野へ', '#ff8a80');
+    this.setHud();
+  },
+
+  tryCatch: function (b, center) {
+    this.M.catches++;
+    if (b.fire) this.M.fireCatches++;
+    var th = b.thrower; b.fire = false;
+    var h = this.nearestHand(center);
+    this.grab(b, h);
+    SFX.catchBall(); this.note('キャッチ！', '#69f0ae');
+    if (th) this.charOut(th, 'catch');
+    this.checkEnd();
+  },
+  nearestHand: function (p) {
+    var l = document.getElementById('lhand').components.hand, r = document.getElementById('rhand').components.hand;
+    var cand = [l, r].filter(function (h) { return !h.ball; });
+    if (!cand.length) return r;
+    return cand.sort(function (a, c) { return a.wpos.distanceTo(p) - c.wpos.distanceTo(p); })[0];
+  },
+
+  checkEnd: function () {
+    if (this.state.mode !== 'playing') return;
+    var r = L.judge(this.countAlive('p'), this.countAlive('e'), this.time);
+    if (r) this.finish(r);
+  },
+
+  finish: function (result) {
+    var S = this.save, st = S.stats, diff = this.state.diff, boss = this.state.boss;
+    var m = { result: result, diff: diff, boss: boss, pAlive: this.countAlive('p'), eAlive: this.countAlive('e'), timeLeft: Math.max(0, this.time),
+      hits: this.M.hits, catches: this.M.catches, hitsTaken: this.M.hitsTaken, revivals: this.M.revivals, fireCatches: this.M.fireCatches };
+    m.score = L.calcScore(m);
+    var oldBest = st.best[diff];
+    S.stats = L.applyResult(st, m);
+    var got = L.evalAchievements(S.stats, m, S.ach);
+    got.forEach(function (id) { S.ach[id] = true; });
+    this.writeSave();
+    this.state.mode = L.nextMode(this.state.mode, 'finish');
+    // 持っているボールは手放す
+    var self = this;
+    this.balls.forEach(function (b) { if (b.hand) self.dropBall(b); });
+    this.paused = false;
+    var head = result === 'win' ? 'しょうり！' : (result === 'lose' ? 'まけ…' : 'ひきわけ');
+    this.setItem('result.head', head, { color: result === 'win' ? '#ffe082' : (result === 'lose' ? '#ff8a80' : '#ffffff') });
+    this.setItem('result.count', '味方 ' + m.pAlive + '人  対  敵 ' + m.eAlive + '人' + (boss ? '(ボス戦)' : ''));
+    this.setItem('result.score', 'スコア ' + m.score + (m.score > oldBest ? '  NEW!' : '') + '   ハイスコア ' + S.stats.best[diff]);
+    var ex = 'キャッチ ' + m.catches + '回 / 命中 ' + m.hits + '回';
+    if (result === 'win' && !boss && L.bossReady(S.stats)) ex += '\n★ ボスが出現する！';
+    if (boss && result === 'win') ex += '\n★ ボスを倒した！';
+    this.setItem('result.extra', ex);
+    if (result === 'win') SFX.win(); else if (result === 'lose') SFX.lose(); else SFX.whistle();
+    this.showPanel('result');
+    this.setHud();
+    got.forEach(function (id, i) {
+      var a = L.ACH.filter(function (x) { return x.id === id; })[0];
+      self.toastQ.push('実績解除: ' + a.name);
+    });
+  },
+
+  /* ---- 毎フレーム ---- */
+  tick: function (time, delta) {
+    var dt = Math.min(delta, 50) / 1000;
+    // メッセージの消去・実績通知
+    if (this.msgT > 0) { this.msgT -= dt; if (this.msgT <= 0) this.msgEl.object3D.visible = false; }
+    if (this.toastT > 0) { this.toastT -= dt; if (this.toastT <= 0) this.toastEl.object3D.visible = false; }
+    else if (this.toastQ.length && !this.paused) { this.toast(this.toastQ.shift()); SFX.ach(); }
+    // ボール(タイトルやリザルト中も見た目はフリーズ)
+    if (this.state.mode !== 'playing' || this.paused) return;
+    // カウントダウン
+    if (this.countdown > 0) {
+      this.countdown -= dt;
+      var n = Math.ceil(this.countdown);
+      if (n < this.cdLast && n >= 1 && n <= 3) { this.cdLast = n; this.note(String(n), '#ffffff'); SFX.count(); }
+      if (this.countdown <= 0) { this.note('スタート！', '#ffe082'); SFX.go(); }
+      this.syncStatic(dt);
+      return;
+    }
+    this.time -= dt;
+    this.updatePlayer(dt);
+    for (var i = 0; i < this.chars.length; i++) this.updateChar(this.chars[i], dt);
+    this.updateBalls(dt, time);
+    this.hudT -= dt;
+    if (this.hudT <= 0) { this.hudT = 0.5; this.setHudLazy(); }
+    if (this.time <= 0) { this.time = 0; this.checkEnd(); }
+  },
+  setHudLazy: function () {
+    var sec = Math.ceil(this.time), pA = this.countAlive('p'), eA = this.countAlive('e');
+    var key = sec + ':' + pA + ':' + eA + ':' + this.P.inCourt;
+    if (key === this._hk) return; this._hk = key; this.setHud();
+  },
+  syncStatic: function (dt) { this.updateBalls(0.0001, 0); },
+
+  updatePlayer: function (dt) {
+    var l = document.getElementById('lhand').components.hand, r = document.getElementById('rhand').components.hand;
+    var cam = document.getElementById('cam').object3D;
+    var rigO = document.getElementById('rig').object3D;
+    // 構え判定(リグ座標)
+    var yaw = this.headYaw();
+    var rigYaw = rigO.rotation.y;
+    var pose = false, cen = this.tmpA;
+    if (l.trig && r.trig) {
+      var lp = l.el.object3D.position, rp = r.el.object3D.position, hp = cam.position;
+      pose = L.isCatchPose(lp, rp, hp, yaw - rigYaw);
+    }
+    this.pose = pose;
+    if (pose) { cen.copy(l.wpos).add(r.wpos).multiplyScalar(0.5); this.catchC = this.catchC || new THREE.Vector3(); this.catchC.copy(cen); this.zone.object3D.position.copy(cen); this.zone.object3D.rotation.set(0, yaw, 0); }
+    this.zone.object3D.visible = pose;
+    // 手に持ったボール
+    var hs = [l, r];
+    for (var i = 0; i < 2; i++) {
+      var h = hs[i];
+      if (h.ball) {
+        h.ball.pos.copy(h.wpos); h.ball.el.object3D.position.copy(h.wpos);
+        // トリガーを押したまま腕を振ると投げる
+        if (h.armed && h.trig && h.speed > 3.2) {
+          var fwd = this.tmpB.set(-Math.sin(yaw), 0, -Math.cos(yaw));
+          if (h.vel.dot(fwd) > 0.3 * h.speed) this.throwFrom(h);
+        }
+      } else if (h.trig) {
+        // 地面や近くのボールを拾う
+        for (var k = 0; k < this.balls.length; k++) {
+          var b = this.balls[k];
+          if (b.state !== 'held' && !b.live && !b.pull && b.pos.distanceTo(h.wpos) < 0.32) { this.grab(b, h); break; }
+        }
+      }
+    }
+    h = null;
+  },
+  headYaw: function () {
+    var cam = document.getElementById('cam').object3D;
+    cam.getWorldQuaternion(this.tmpQ); this.tmpE.setFromQuaternion(this.tmpQ, 'YXZ'); return this.tmpE.y;
+  },
+
+  /* ---- AI ---- */
+  updateChar: function (c, dt) {
+    if (!c.alive) return;
+    var d = L.DIFF[this.state.diff];
+    var isE = c.team === 'e';
+    var zMin = isE ? -11.4 : -3.0, zMax = isE ? -4.8 : 0.6;
+    var spd = 1.0;
+    if (c.ball) {
+      c.cd -= dt;
+      // ボールを頭の上で構える(投げる前の予告)
+      var hold = c.cd < 0.7 ? 1.7 : 1.15;
+      c.ball.pos.set(c.x + 0.28, hold * (c.boss ? 1.4 : 1), c.z);
+      var tell = c.cd < 0.7;
+      if (tell && c.ball.fire && !c.ball.windSound) { c.ball.windSound = true; SFX.fire(); }
+      if (c.cd <= 0) this.aiThrow(c, d);
+    } else {
+      // 自陣のボールを取りに行く
+      var tb = null, bd = 1e9;
+      for (var i = 0; i < this.balls.length; i++) {
+        var b = this.balls[i];
+        if (b.state === 'held' || b.live || b.pull) continue;
+        var inSide = isE ? (b.pos.z < -4.4 && b.pos.z > -14) : (b.pos.z > -3.8 && b.pos.z < 5.5);
+        if (!inSide) continue;
+        if (!isE) { var pd = Math.hypot(b.pos.x - this.camX(), b.pos.z - this.camZ()); if (pd < 2.2) continue; }
+        var dd = Math.hypot(b.pos.x - c.x, b.pos.z - c.z);
+        if (dd < bd) { bd = dd; tb = b; }
+      }
+      if (tb) {
+        c.tx = tb.pos.x; c.tz = tb.pos.z; spd = isE ? 2.6 : 2.3;
+        if (bd < 0.5) {
+          tb.state = 'held'; tb.holder = c; tb.hand = null; tb.pull = null; tb.live = false; tb.windSound = false;
+          tb.fire = isE && (d.fire || c.boss);
+          c.ball = tb;
+          var base = isE ? d.interval : 2.8;
+          c.cd = base * (c.boss ? 0.65 : 1) * (0.7 + Math.random() * 0.6);
+        }
+      } else {
+        c.wander -= dt;
+        if (c.wander <= 0) { c.wander = 1.5 + Math.random() * 2; c.tx = L.clamp(c.x + (Math.random() - 0.5) * 3, -3.4, 3.4); c.tz = L.clamp(c.z + (Math.random() - 0.5) * 2.5, zMin, zMax); }
+      }
+    }
+    var dx = c.tx - c.x, dz = c.tz - c.z, dl = Math.hypot(dx, dz);
+    if (dl > 0.12) {
+      var st = Math.min(dl, spd * dt);
+      c.x = L.clamp(c.x + dx / dl * st, -3.6, 3.6);
+      c.z = L.clamp(c.z + dz / dl * st, isE ? -11.6 : -3.4, isE ? -4.5 : 3.6);
+    }
+    c.el.object3D.position.set(c.x, 0, c.z);
+  },
+  camX: function () { document.getElementById('cam').object3D.getWorldPosition(this.tmpB); return this.tmpB.x; },
+  camZ: function () { return this.tmpB.z; },
+
+  aiThrow: function (c, d) {
+    var b = c.ball, isE = c.team === 'e';
+    var target = null, cam = document.getElementById('cam').object3D, tp = this.tmpA;
+    var cands = [];
+    for (var i = 0; i < this.chars.length; i++) { var o = this.chars[i]; if (o.team !== c.team && o.alive) cands.push(o); }
+    var wantPlayer = isE && this.P.inCourt && (cands.length === 0 || Math.random() < 0.55);
+    var to = { x: 0, y: 1.0, z: 0 };
+    if (wantPlayer) {
+      cam.getWorldPosition(tp); to.x = tp.x; to.z = tp.z; to.y = Math.max(0.7, tp.y - 0.35);
+    } else if (cands.length) {
+      var t = cands[Math.floor(Math.random() * cands.length)]; to.x = t.x; to.z = t.z; to.y = 1.0;
+    } else { c.cd = 1; return; }
+    var sp = d.ballSpeed * (c.boss ? 1.15 : 1), err = d.err * (c.boss ? 0.7 : 1);
+    if (!isE) { sp = 9; err = 0.9; }
+    var from = { x: c.x, y: 1.4 * (c.boss ? 1.3 : 1), z: c.z };
+    var v = L.aimVelocity(from, to, sp, GRAV, err, Math.random);
+    b.pos.set(from.x, from.y, from.z); b.prev.copy(b.pos);
+    b.vel.set(v.x, v.y, v.z); b.state = 'flying'; b.live = true; b.team = c.team; b.thrower = c; b.holder = null; b.dodged = null; b.dodgeRoll = null;
+    c.ball = null; c.cd = 1;
+    SFX.throwBall();
+  },
+
+  /* ---- ボール物理と当たり判定 ---- */
+  updateBalls: function (dt, time) {
+    var P = this.P, camO = document.getElementById('cam').object3D;
+    camO.getWorldPosition(this.tmpA);
+    var hx = this.tmpA.x, hy = this.tmpA.y, hz = this.tmpA.z;
+    for (var i = 0; i < this.balls.length; i++) {
+      var b = this.balls[i], o = b.el.object3D;
+      // 炎の揺らぎ(ゆっくりした拡縮のみ。点滅はしない)
+      var fireOn = b.fire && b.state !== 'idle';
+      b.fa.object3D.visible = fireOn; b.fb.object3D.visible = fireOn;
+      if (fireOn) { var s = 1 + 0.12 * Math.sin(time * 0.008 + b.ph); b.fa.object3D.scale.set(s, s, s); b.fb.object3D.scale.set(1.1 - (s - 1), 1.1 - (s - 1), 1.1 - (s - 1)); }
+      if (b.state === 'held') {
+        if (b.holder) { /* 敵・味方が持っている */ }
+        o.position.copy(b.pos); continue;
+      }
+      if (b.state === 'pulled') {
+        var h = b.pull, tgt = h.wpos, dx = tgt.x - b.pos.x, dy = tgt.y - b.pos.y, dz = tgt.z - b.pos.z, dl = Math.hypot(dx, dy, dz);
+        if (dl < 0.18) { this.grab(b, h); } else { var st = Math.min(dl, 9 * dt); b.pos.x += dx / dl * st; b.pos.y += dy / dl * st; b.pos.z += dz / dl * st; }
+        o.position.copy(b.pos); continue;
+      }
+      if (dt <= 0.001) { o.position.copy(b.pos); continue; }
+      b.prev.copy(b.pos);
+      b.vel.y -= GRAV * dt;
+      b.pos.x += b.vel.x * dt; b.pos.y += b.vel.y * dt; b.pos.z += b.vel.z * dt;
+      // 地面
+      if (b.pos.y < BR) {
+        b.pos.y = BR;
+        if (b.vel.y < -1.2) { b.vel.y *= -0.5; b.vel.x *= 0.75; b.vel.z *= 0.75; if (b.live) { SFX.bounce(); } b.live = false; b.fire = false; b.state = 'idle'; }
+        else { b.vel.y = 0; var f = Math.max(0, 1 - 1.6 * dt); b.vel.x *= f; b.vel.z *= f; if (Math.abs(b.vel.x) + Math.abs(b.vel.z) < 0.08) { b.vel.x = 0; b.vel.z = 0; } b.live = false; b.state = 'idle'; }
+      }
+      // 壁(見えない柵)
+      if (b.pos.x < -6.5 || b.pos.x > 6.5) { b.pos.x = L.clamp(b.pos.x, -6.5, 6.5); b.vel.x *= -0.5; }
+      if (b.pos.z < -14.5 || b.pos.z > 6.5) { b.pos.z = L.clamp(b.pos.z, -14.5, 6.5); b.vel.z *= -0.5; }
+      if (b.live) {
+        if (b.team === 'e') {
+          // キャッチ(構え中のみ): 軌跡と範囲の距離で判定
+          if (this.pose && this.catchC && L.segDist(b.prev, b.pos, this.catchC) < 0.36) { this.tryCatch(b, this.catchC); o.position.copy(b.pos); continue; }
+          // 自分に当たる
+          if (P.inCourt) {
+            var hit = false;
+            for (var k = 1; k <= 3; k++) {
+              var px = b.prev.x + (b.pos.x - b.prev.x) * k / 3, py = b.prev.y + (b.pos.y - b.prev.y) * k / 3, pz = b.prev.z + (b.pos.z - b.prev.z) * k / 3;
+              if (Math.hypot(px - hx, pz - hz) < 0.3 + BR && py > 0.2 && py < hy + 0.15) { hit = true; break; }
+            }
+            if (hit) { this.onPlayerHit(b); this.checkEnd(); }
+          }
+          // 味方に当たる
+          if (b.live) this.hitChars(b, 'p');
+        } else if (b.team === 'p') {
+          this.hitChars(b, 'e');
+        } else if (b.team === 'a') {
+          this.hitChars(b, 'e');
+        }
+      }
+      o.position.copy(b.pos);
+    }
+  },
+
+  hitChars: function (b, victimTeam) {
+    for (var i = 0; i < this.chars.length; i++) {
+      var c = this.chars[i];
+      if (c.team !== victimTeam || !c.alive) continue;
+      var r = (c.boss ? 0.5 : 0.3) + BR, hmax = 1.5 * c.scale;
+      for (var k = 1; k <= 3; k++) {
+        var px = b.prev.x + (b.pos.x - b.prev.x) * k / 3, py = b.prev.y + (b.pos.y - b.prev.y) * k / 3, pz = b.prev.z + (b.pos.z - b.prev.z) * k / 3;
+        if (Math.hypot(px - c.x, pz - c.z) < r && py > 0.1 && py < hmax) {
+          if (b.dodged === c) break; // かわされたボールは通過
+          if (b.dodged !== c && b.dodgeRoll !== c) {
+            b.dodgeRoll = c;
+            var dc = c.team === 'p' ? ({ easy: 0.55, normal: 0.4, hard: 0.2 })[this.state.diff] : ({ easy: 0.3, normal: 0.2, hard: 0.1 })[this.state.diff];
+            if (Math.random() < dc * (c.boss ? 1.5 : 1)) { b.dodged = c; break; }
+          }
+          b.live = false; b.fire = false; b.vel.multiplyScalar(-0.25); b.vel.y = 2;
+          SFX.hit();
+          if (b.team === 'p') {
+            this.M.hits++;
+            if (!this.P.inCourt) { this.P.inCourt = true; this.M.revivals++; this.note('復帰！', '#69f0ae'); }
+          }
+          this.charOut(c, 'hit');
+          if (victimTeam === 'e' && c.alive === false && !(this.P.inCourt === false)) { /* noop */ }
+          this.checkEnd();
+          return;
+        }
+      }
+    }
+  }
+});
+
+})();
+</script>
+</body>
+</html>
