@@ -1,0 +1,1239 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ネオン・ボクシング (WebXR)</title>
+<!-- A-Frame 1.8.0 (バージョン固定)。404になったら https://aframe.io/ で最新の安定版URLを確認して直してください -->
+<script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+<style>
+  html, body { margin: 0; background: #05020f; }
+</style>
+</head>
+<body>
+
+<a-scene id="scene"
+         renderer="antialias: false; foveationLevel: 1; highRefreshRate: true"
+         webxr="optionalFeatures: local-floor, bounded-floor"
+         xr-mode-ui="enabled: true"
+         cursor="rayOrigin: mouse"
+         raycaster="objects: .clickable"
+         background="color: #05020f"
+         game-manager>
+
+  <!-- 床基準のリグ。高さ補正はこの y を上下する -->
+  <a-entity id="rig" position="0 0 0">
+    <a-entity id="head" camera="near: 0.05; far: 60" look-controls position="0 1.6 0"></a-entity>
+    <a-entity id="handL" laser-controls="hand: left" raycaster="objects: .clickable; far: 6" glove="hand: left"></a-entity>
+    <a-entity id="handR" laser-controls="hand: right" raycaster="objects: .clickable; far: 6" glove="hand: right"></a-entity>
+  </a-entity>
+
+</a-scene>
+
+<!-- ============================================================
+     純関数(スコア計算・状態遷移など)。node でも単体テストできるように分けてある
+     ============================================================ -->
+<script id="pure">
+var NB = (function () {
+  'use strict';
+
+  var MIN_PUNCH_SPEED = 1.2;   // m/s これ未満は殴り判定にならない
+  var MAX_PUNCH_SPEED = 6.0;
+  var DODGE_DIST = 0.28;       // m 体を横にずらしてかわせる距離
+  var RIG_MIN = -0.4, RIG_MAX = 0.8;
+
+  var DIFF = {
+    easy:   { label: 'やさしい',   enemyHp: 100, enemyDmg: 6,  atkMin: 2.6, atkMax: 3.6, windup: 0.80, recover: 0.9, combo: 1, guardChance: 0.0,  cancel: 0.8, scoreMul: 1,   color: 0x2dff9a },
+    normal: { label: 'ふつう',     enemyHp: 150, enemyDmg: 9,  atkMin: 1.8, atkMax: 2.6, windup: 0.58, recover: 0.7, combo: 2, guardChance: 0.25, cancel: 0.5, scoreMul: 1.5, color: 0xff2bd6 },
+    hard:   { label: 'むずかしい', enemyHp: 200, enemyDmg: 13, atkMin: 1.1, atkMax: 1.8, windup: 0.40, recover: 0.5, combo: 3, guardChance: 0.4,  cancel: 0.2, scoreMul: 2,   color: 0xff3b3b }
+  };
+
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+
+  // パンチのダメージ。speed は相手方向への手の速さ(m/s)
+  function calcPunchDamage(speed, zone, ctx) {
+    ctx = ctx || {};
+    if (!(speed >= MIN_PUNCH_SPEED)) return 0;
+    if (zone !== 'head' && zone !== 'body') return 0;
+    var s = Math.min(speed, MAX_PUNCH_SPEED);
+    var base = Math.min(3 + s * 1.8, 14);
+    if (zone === 'head') base *= 1.35;
+    if (ctx.enemyGuard) base *= 0.15;
+    else if (ctx.counter) base *= 1.3;
+    return Math.round(base * 10) / 10;
+  }
+
+  // 1ヒットで入るスコア
+  function calcHitPoints(zone, combo, diff) {
+    var d = DIFF[diff] || DIFF.normal;
+    var base = zone === 'head' ? 120 : 80;
+    var mult = 1 + Math.min(Math.max(combo, 0), 10) * 0.1;
+    return Math.round(base * mult * d.scoreMul);
+  }
+
+  // 終了時のボーナス
+  function calcFinalBonus(r) {
+    var d = DIFF[r.diff] || DIFF.normal;
+    if (r.outcome === 'win')  return Math.round((1000 + Math.max(r.playerHp, 0) * 10 + Math.max(r.timeLeft, 0) * 5) * d.scoreMul);
+    if (r.outcome === 'draw') return Math.round(200 * d.scoreMul);
+    return 0;
+  }
+
+  // 時間切れの判定(体力の割合を比べる)
+  function judgeTimeUp(pHp, pMax, eHp, eMax) {
+    var rp = pHp / pMax, re = eHp / eMax;
+    if (Math.abs(rp - re) < 0.02) return 'draw';
+    return rp > re ? 'win' : 'lose';
+  }
+
+  // 相手のパンチの結果
+  function resolveEnemyAttack(guarding, guardStamina, headDx) {
+    if (guarding && guardStamina > 0) return 'blocked';
+    if (Math.abs(headDx) >= DODGE_DIST) return 'dodged';
+    return 'hit';
+  }
+
+  // ガードゲージ。g = {stamina, broken}。active はこのフレームでガード有効か
+  function updateGuard(g, want, dt) {
+    var st = g.stamina, br = g.broken, active = false;
+    if (br > 0) {
+      br = Math.max(0, br - dt);
+      if (br === 0) st = 40;
+    } else if (want && st > 0) {
+      active = true;
+      st -= 12 * dt;
+      if (st <= 0) { st = 0; br = 1.2; active = false; }
+    } else {
+      st = Math.min(100, st + 20 * dt);
+    }
+    return { stamina: st, broken: br, active: active };
+  }
+
+  // ガードで攻撃を受けたときのゲージ消費
+  function blockCost(g, cost) {
+    var st = g.stamina - cost, br = g.broken;
+    if (st <= 0) { st = 0; br = 1.2; }
+    return { stamina: st, broken: br, active: false };
+  }
+
+  // 画面(モード)の遷移
+  var TABLE = {
+    title:   { start: 'playing' },
+    playing: { ko: 'result', timeup: 'result', quit: 'title' },
+    result:  { retry: 'playing', title: 'title' }
+  };
+  function transition(mode, ev) {
+    var t = TABLE[mode];
+    return (t && t[ev]) ? t[ev] : mode;
+  }
+
+  // 床の高さ補正
+  function adjustRig(cur, delta) {
+    return Math.round(clamp(cur + delta, RIG_MIN, RIG_MAX) * 100) / 100;
+  }
+  function formatRig(v) {
+    return (v >= 0 ? '+' : '-') + Math.abs(v).toFixed(2) + 'm';
+  }
+
+  function parseHi(raw) {
+    var out = { easy: 0, normal: 0, hard: 0 };
+    try {
+      var o = JSON.parse(raw);
+      ['easy', 'normal', 'hard'].forEach(function (k) {
+        var n = Number(o && o[k]);
+        if (isFinite(n) && n > 0) out[k] = Math.floor(n);
+      });
+    } catch (e) { /* 壊れていたら0から */ }
+    return out;
+  }
+
+  return {
+    MIN_PUNCH_SPEED: MIN_PUNCH_SPEED, DODGE_DIST: DODGE_DIST, DIFF: DIFF,
+    clamp: clamp, calcPunchDamage: calcPunchDamage, calcHitPoints: calcHitPoints,
+    calcFinalBonus: calcFinalBonus, judgeTimeUp: judgeTimeUp,
+    resolveEnemyAttack: resolveEnemyAttack, updateGuard: updateGuard, blockCost: blockCost,
+    transition: transition, adjustRig: adjustRig, formatRig: formatRig, parseHi: parseHi
+  };
+})();
+if (typeof module !== 'undefined' && module.exports) { module.exports = NB; }
+</script>
+
+<!-- ============================================================
+     ゲーム本体
+     ============================================================ -->
+<script id="game">
+(function () {
+  'use strict';
+  var THREE = AFRAME.THREE;
+
+  // ---------- 状態(ここ1か所) ----------
+  var state = {
+    mode: 'title',        // title / playing / result
+    view: 'title',        // 表示中のパネル: title / tutorial / pause / result / none
+    phase: 'none',        // playing中: countdown / fight / paused / ko
+    prevPhase: 'fight',
+    diff: 'normal',
+    playerHp: 100, playerMax: 100,
+    enemyHp: 100, enemyMax: 100,
+    guard: { stamina: 100, broken: 0, active: false },
+    trig: { l: false, r: false },
+    score: 0, combo: 0, maxCombo: 0, comboT: 0,
+    timeLeft: 120, cdT: 3, koT: 0, outcome: 'win',
+    tutPage: 0, tutThen: 'title', seenTutorial: false,
+    rigY: 0,
+    hi: { easy: 0, normal: 0, hard: 0 },
+    newRecord: false
+  };
+  var TIME_LIMIT = 120;
+  var HEAD_R = 0.27, BODY_R = 0.36;
+
+  var Game = { state: state, fighter: null, fx: null, scene: null, rig: null, head: null, handL: null, handR: null };
+  window.NBGame = { state: state, Game: Game, NB: NB };  // 検証用に公開
+
+  // ---------- 保存(localStorage は必ず try/catch) ----------
+  var HI_KEY = 'neonBoxing.hi.v1', RIG_KEY = 'neonBoxing.rigY.v1', TUT_KEY = 'neonBoxing.tutorial.v1';
+  var store = {
+    get: function (k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { window.localStorage.setItem(k, v); } catch (e) { /* 保存できなくても遊べる */ } }
+  };
+
+  // ---------- 効果音(WebAudioで合成。外部音源なし) ----------
+  var Sfx = {
+    ctx: null, master: null, noise: null, last: {},
+    init: function () {
+      try {
+        if (!this.ctx) {
+          var AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          this.ctx = new AC();
+          this.master = this.ctx.createGain();
+          this.master.gain.value = 0.35;
+          this.master.connect(this.ctx.destination);
+          var len = this.ctx.sampleRate, buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate), d = buf.getChannelData(0);
+          for (var i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+          this.noise = buf;
+        }
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+      } catch (e) { /* 音が出なくても遊べる */ }
+    },
+    tone: function (f0, dur, type, vol, f1, delay) {
+      if (!this.ctx) return;
+      var c = this.ctx, t = c.currentTime + (delay || 0);
+      var o = c.createOscillator(), g = c.createGain();
+      o.type = type || 'sine';
+      o.frequency.setValueAtTime(f0, t);
+      if (f1) o.frequency.exponentialRampToValueAtTime(Math.max(f1, 20), t + dur);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g); g.connect(this.master);
+      o.start(t); o.stop(t + dur + 0.05);
+    },
+    hiss: function (dur, vol, freq, ftype, delay) {
+      if (!this.ctx) return;
+      var c = this.ctx, t = c.currentTime + (delay || 0);
+      var s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+      s.buffer = this.noise;
+      f.type = ftype || 'lowpass'; f.frequency.value = freq || 1000;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(vol, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      s.connect(f); f.connect(g); g.connect(this.master);
+      s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.05);
+    },
+    play: function (name) {
+      if (!this.ctx) return;
+      var now = performance.now();
+      if (this.last[name] && now - this.last[name] < 45) return;
+      this.last[name] = now;
+      switch (name) {
+        case 'click': this.tone(880, 0.06, 'square', 0.10); break;
+        case 'hover': this.tone(1200, 0.03, 'sine', 0.05); break;
+        case 'hit':   this.tone(150, 0.14, 'sine', 0.55, 50); this.hiss(0.08, 0.30, 1400); break;
+        case 'head':  this.tone(170, 0.16, 'sine', 0.55, 55); this.hiss(0.09, 0.35, 2200); this.tone(900, 0.06, 'triangle', 0.18, 500); break;
+        case 'block': this.tone(1300, 0.09, 'square', 0.12, 900); this.tone(1900, 0.16, 'sine', 0.14); break;
+        case 'guard': this.tone(500, 0.08, 'sine', 0.10, 800); break;
+        case 'windup': this.tone(220, 0.28, 'sawtooth', 0.06, 440); break;
+        case 'dodge': this.hiss(0.18, 0.18, 1800, 'bandpass'); break;
+        case 'ouch':  this.tone(110, 0.28, 'sawtooth', 0.35, 40); this.hiss(0.12, 0.30, 900); break;
+        case 'count': this.tone(660, 0.12, 'sine', 0.22); break;
+        case 'bell':  this.tone(1320, 0.8, 'sine', 0.20); this.tone(1760, 0.6, 'sine', 0.12); break;
+        case 'ko':    this.tone(420, 0.9, 'sawtooth', 0.22, 60); this.hiss(0.4, 0.25, 600); break;
+        case 'win':   [523, 659, 784, 1046].forEach(function (f, i) { Sfx.tone(f, 0.18, 'triangle', 0.22, 0, i * 0.12); }); break;
+        case 'lose':  [400, 330, 262].forEach(function (f, i) { Sfx.tone(f, 0.28, 'sine', 0.22, 0, i * 0.2); }); break;
+      }
+    }
+  };
+
+  // ---------- ヘルパー ----------
+  function mk(parent, attrs, tag) {
+    var e = document.createElement(tag || 'a-entity');
+    for (var k in attrs) { if (Object.prototype.hasOwnProperty.call(attrs, k)) e.setAttribute(k, attrs[k]); }
+    parent.appendChild(e);
+    return e;
+  }
+  function setLabel(el, text) {
+    var c = el.components && el.components['jp-label'];
+    if (c) c.setText(text); else el.setAttribute('jp-label', 'text', text);
+  }
+  function buzz(handEl, strength, ms) {
+    try {
+      var tc = handEl.components['tracked-controls-webxr'] || handEl.components['tracked-controls'];
+      var gp = tc && tc.controller && tc.controller.gamepad;
+      var act = gp && gp.hapticActuators && gp.hapticActuators[0];
+      if (act && act.pulse) act.pulse(strength, ms);
+    } catch (e) { /* 振動できなくてもOK */ }
+  }
+  function rand(a, b) { return a + Math.random() * (b - a); }
+
+  // ============================================================
+  // コンポーネント: 日本語ラベル(canvasに描いてテクスチャにする。外部フォント不要)
+  // ============================================================
+  AFRAME.registerComponent('jp-label', {
+    schema: {
+      text: { default: '' }, w: { default: 1 }, h: { default: 0.3 }, size: { default: 0.08 },
+      color: { default: '#ffffff' }, bg: { default: '' }, border: { default: '' },
+      bold: { default: true }, order: { default: 5 }
+    },
+    init: function () {
+      this.canvas = document.createElement('canvas');
+      this.ctx = this.canvas.getContext('2d');
+      this.tex = new THREE.CanvasTexture(this.canvas);
+      this.tex.colorSpace = THREE.SRGBColorSpace;
+      this.tex.generateMipmaps = false;
+      this.tex.minFilter = THREE.LinearFilter;
+      this.mat = new THREE.MeshBasicMaterial({ map: this.tex, transparent: true, depthWrite: false, toneMapped: false });
+      this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(this.data.w, this.data.h), this.mat);
+      this.mesh.renderOrder = this.data.order;
+      this.el.setObject3D('mesh', this.mesh);
+      this.ov = this.ov || {};
+      this.lastKey = '';
+      this.sw = this.data.w; this.sh = this.data.h;
+    },
+    update: function () {
+      var d = this.data;
+      if (d.w !== this.sw || d.h !== this.sh) {
+        this.mesh.geometry.dispose();
+        this.mesh.geometry = new THREE.PlaneGeometry(d.w, d.h);
+        this.sw = d.w; this.sh = d.h;
+      }
+      this.mesh.renderOrder = d.order;
+      this.draw();
+    },
+    setText: function (t) { if (t !== this.data.text) this.el.setAttribute('jp-label', 'text', t); },
+    setStyle: function (o) { this.ov = o; this.lastKey = ''; if (this.mesh) this.draw(); },
+    draw: function () {
+      if (!this.mesh) return;
+      var d = this.data, ov = this.ov;
+      var bg = ov.bg !== undefined ? ov.bg : d.bg;
+      var border = ov.border !== undefined ? ov.border : d.border;
+      var color = ov.color !== undefined ? ov.color : d.color;
+      var key = [d.text, d.w, d.h, d.size, color, bg, border].join('|');
+      if (key === this.lastKey) return;
+      this.lastKey = key;
+      var ppm = Math.min(600, 1024 / Math.max(d.w, 0.1));
+      var cw = Math.max(16, Math.min(1024, Math.round(d.w * ppm)));
+      var ch = Math.max(16, Math.min(1024, Math.round(d.h * ppm)));
+      var cv = this.canvas, g = this.ctx;
+      if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+      g.clearRect(0, 0, cw, ch);
+      if (bg || border) {
+        var lw = Math.max(3, Math.round(ch * 0.04)), r = Math.min(ch * 0.22, 28);
+        g.beginPath();
+        g.moveTo(lw + r, lw); g.lineTo(cw - lw - r, lw); g.quadraticCurveTo(cw - lw, lw, cw - lw, lw + r);
+        g.lineTo(cw - lw, ch - lw - r); g.quadraticCurveTo(cw - lw, ch - lw, cw - lw - r, ch - lw);
+        g.lineTo(lw + r, ch - lw); g.quadraticCurveTo(lw, ch - lw, lw, ch - lw - r);
+        g.lineTo(lw, lw + r); g.quadraticCurveTo(lw, lw, lw + r, lw);
+        g.closePath();
+        if (bg) { g.fillStyle = bg; g.fill(); }
+        if (border) { g.lineWidth = lw; g.strokeStyle = border; g.stroke(); }
+      }
+      var lines = String(d.text).split('\n');
+      var fs = d.size * ppm;
+      var fam = '"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Noto Sans CJK JP","Yu Gothic","Meiryo",sans-serif';
+      var weight = d.bold ? '700 ' : '400 ';
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = weight + fs + 'px ' + fam;
+      var maxW = 0, i;
+      for (i = 0; i < lines.length; i++) maxW = Math.max(maxW, g.measureText(lines[i]).width);
+      var fit = (cw * 0.92) / Math.max(maxW, 1);
+      var fitH = (ch * 0.92) / (lines.length * 1.3);
+      var scale = Math.min(1, fit, fitH / fs);
+      fs = fs * scale;
+      g.font = weight + fs + 'px ' + fam;
+      g.fillStyle = color;
+      g.shadowColor = color; g.shadowBlur = Math.round(fs * 0.12);
+      var lh = fs * 1.3, y0 = ch / 2 - lh * (lines.length - 1) / 2;
+      for (i = 0; i < lines.length; i++) g.fillText(lines[i], cw / 2, y0 + i * lh);
+      g.shadowBlur = 0;
+      this.tex.needsUpdate = true;
+    },
+    remove: function () {
+      this.el.removeObject3D('mesh');
+      this.tex.dispose(); this.mat.dispose(); this.mesh.geometry.dispose();
+    }
+  });
+
+  // ============================================================
+  // コンポーネント: パネルの背景(二重の枠)
+  // ============================================================
+  AFRAME.registerComponent('neon-panel', {
+    schema: { w: { default: 1 }, h: { default: 1 }, color: { default: '#00f0ff' }, bg: { default: '#070718' }, opacity: { default: 0.9 } },
+    init: function () {
+      var d = this.data;
+      var g = new THREE.Group();
+      var bm = new THREE.Mesh(new THREE.PlaneGeometry(d.w + 0.05, d.h + 0.05),
+        new THREE.MeshBasicMaterial({ color: d.color, transparent: true, opacity: 0.95, depthWrite: false }));
+      bm.renderOrder = 0; bm.position.z = -0.004;
+      var fm = new THREE.Mesh(new THREE.PlaneGeometry(d.w, d.h),
+        new THREE.MeshBasicMaterial({ color: d.bg, transparent: true, opacity: d.opacity, depthWrite: false }));
+      fm.renderOrder = 1;
+      g.add(bm); g.add(fm);
+      this.el.setObject3D('mesh', g);
+    },
+    remove: function () { this.el.removeObject3D('mesh'); }
+  });
+
+  // ============================================================
+  // コンポーネント: バー(体力・ガードゲージ。左端基準で伸び縮み)
+  // ============================================================
+  AFRAME.registerComponent('bar', {
+    schema: { w: { default: 0.5 }, h: { default: 0.04 }, color: { default: '#39ff88' }, bg: { default: '#1a1a33' }, order: { default: 3 } },
+    init: function () {
+      var d = this.data, g = new THREE.Group();
+      var bgm = new THREE.Mesh(new THREE.PlaneGeometry(d.w + 0.012, d.h + 0.012),
+        new THREE.MeshBasicMaterial({ color: d.bg, transparent: true, opacity: 0.9, depthWrite: false, depthTest: false }));
+      bgm.renderOrder = d.order;
+      var geo = new THREE.PlaneGeometry(d.w, d.h); geo.translate(d.w / 2, 0, 0);
+      this.fillMat = new THREE.MeshBasicMaterial({ color: d.color, transparent: true, depthWrite: false, depthTest: false });
+      this.fill = new THREE.Mesh(geo, this.fillMat);
+      this.fill.position.set(-d.w / 2, 0, 0.001);
+      this.fill.renderOrder = d.order + 1;
+      g.add(bgm); g.add(this.fill);
+      this.el.setObject3D('mesh', g);
+    },
+    set: function (ratio, color) {
+      var r = Math.max(0.0001, Math.min(1, ratio));
+      if (this.fill.scale.x !== r) this.fill.scale.x = r;
+      if (color && this.curColor !== color) { this.fillMat.color.set(color); this.curColor = color; }
+    },
+    remove: function () { this.el.removeObject3D('mesh'); }
+  });
+
+  // ============================================================
+  // コンポーネント: 3Dボタン(.clickable + click)
+  // ============================================================
+  AFRAME.registerComponent('neon-button', {
+    schema: { color: { default: '#00f0ff' } },
+    init: function () {
+      var self = this;
+      this.hover = false; this.selected = false; this.lastClick = 0;
+      this.onEnter = function () { self.hover = true; self.paint(); Sfx.play('hover'); };
+      this.onLeave = function () { self.hover = false; self.paint(); };
+      this.onClick = function () {
+        var now = performance.now();
+        if (now - self.lastClick < 350) return;   // 二重クリック防止
+        self.lastClick = now;
+        Sfx.init(); Sfx.play('click');
+        if (self.el._onPress) self.el._onPress();
+      };
+      this.el.addEventListener('mouseenter', this.onEnter);
+      this.el.addEventListener('mouseleave', this.onLeave);
+      this.el.addEventListener('click', this.onClick);
+      this.paint();
+    },
+    setSelected: function (v) { this.selected = v; this.paint(); },
+    paint: function () {
+      var lab = this.el.components['jp-label'];
+      var c = this.data.color;
+      if (lab) {
+        lab.setStyle({
+          bg: this.selected ? '#14507a' : (this.hover ? '#16305a' : '#0a0e2a'),
+          border: this.hover ? '#ffffff' : c,
+          color: this.selected ? '#ffffff' : '#f2fbff'
+        });
+      }
+      this.el.object3D.scale.setScalar(this.hover ? 1.06 : 1);
+    },
+    remove: function () {
+      this.el.removeEventListener('mouseenter', this.onEnter);
+      this.el.removeEventListener('mouseleave', this.onLeave);
+      this.el.removeEventListener('click', this.onClick);
+    }
+  });
+  // jp-label の後に初期描画できるよう、少し遅れて塗り直す
+  function btnReady(el) { setTimeout(function () { var b = el.components['neon-button']; if (b) b.paint(); }, 60); }
+
+  // ============================================================
+  // コンポーネント: 手のグローブ + パンチ検出
+  // ============================================================
+  AFRAME.registerComponent('glove', {
+    schema: { hand: { default: 'right' } },
+    init: function () {
+      var self = this;
+      var col = this.data.hand === 'left' ? 0x00f0ff : 0xff2bd6;
+      this.mesh = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 10),
+        new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.6 }));
+      this.mesh.position.set(0, 0, -0.06);
+      this.el.object3D.add(this.mesh);
+      this.pos = new THREE.Vector3(); this.prev = new THREE.Vector3();
+      this.vel = new THREE.Vector3(); this.dir = new THREE.Vector3();
+      this.have = false; this.spd = 0; this.cool = 0;
+      var key = this.data.hand === 'left' ? 'l' : 'r';
+      this.el.addEventListener('triggerdown', function () { state.trig[key] = true; Sfx.init(); });
+      this.el.addEventListener('triggerup', function () { state.trig[key] = false; });
+      this.el.addEventListener('gripdown', function () { Sfx.init(); });
+      // メニュー中は常にレーザーを見せ、戦闘中はボタンに向けたときだけ見せる
+      this.el.addEventListener('raycaster-intersection', function () { self.el.setAttribute('raycaster', 'showLine', true); });
+      this.el.addEventListener('raycaster-intersection-cleared', function () {
+        if (state.view === 'none') self.el.setAttribute('raycaster', 'showLine', false);
+      });
+      this.el.addEventListener('thumbstickmoved', function (e) { Game.onStick(e.detail); });
+      if (this.data.hand === 'right') {
+        this.el.addEventListener('abuttondown', function () { Game.onA(); });
+      } else {
+        this.el.addEventListener('ybuttondown', function () { Game.togglePause(); });
+        this.el.addEventListener('menudown', function () { Game.togglePause(); });
+      }
+    },
+    tick: function (time, dtMs) {
+      var f = Game.fighter;
+      if (state.phase !== 'fight' || !f) { this.have = false; this.spd = 0; return; }
+      this.mesh.getWorldPosition(this.pos);
+      if (!this.have) { this.prev.copy(this.pos); this.have = true; return; }
+      var s = dtMs / 1000;
+      if (s < 0.001 || s > 0.1) { this.prev.copy(this.pos); return; }
+      this.vel.subVectors(this.pos, this.prev).divideScalar(s);
+      this.dir.subVectors(f.torsoC, this.pos).normalize();
+      var fwd = this.vel.dot(this.dir);
+      this.spd = Math.max(fwd, this.spd - 8 * s);   // 直前のピーク速度を少し保持する
+      this.cool -= s;
+      if (this.cool <= 0 && !state.guard.active && this.spd >= NB.MIN_PUNCH_SPEED) {
+        if (Game.tryPunch(this.pos, this.spd, this.el)) { this.cool = 0.3; this.spd = 0; }
+      }
+      this.prev.copy(this.pos);
+    }
+  });
+
+  // ============================================================
+  // コンポーネント: 環境(リング・背景。静的なので生成は最初の1回だけ)
+  // ============================================================
+  AFRAME.registerComponent('neon-env', {
+    init: function () {
+      var g = new THREE.Group(), i;
+      var cyan = 0x00f0ff, mag = 0xff2bd6, yel = 0xffe44d;
+      // 床(グリッド)
+      var c = document.createElement('canvas'); c.width = c.height = 256;
+      var x = c.getContext('2d');
+      x.fillStyle = '#05051a'; x.fillRect(0, 0, 256, 256);
+      x.strokeStyle = '#0b8aa0'; x.lineWidth = 6; x.strokeRect(0, 0, 256, 256);
+      x.strokeStyle = '#143a66'; x.lineWidth = 2; x.beginPath(); x.moveTo(128, 0); x.lineTo(128, 256); x.moveTo(0, 128); x.lineTo(256, 128); x.stroke();
+      var tex = new THREE.CanvasTexture(c);
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(26, 26); tex.colorSpace = THREE.SRGBColorSpace;
+      var floor = new THREE.Mesh(new THREE.PlaneGeometry(26, 26), new THREE.MeshBasicMaterial({ map: tex }));
+      floor.rotation.x = -Math.PI / 2; floor.position.y = -0.005;
+      g.add(floor);
+      // リングの床
+      var plate = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.02, 4.0), new THREE.MeshBasicMaterial({ color: 0x0c0c30 }));
+      plate.position.set(0, 0.005, -1.0);
+      g.add(plate);
+      var edgeM = new THREE.MeshBasicMaterial({ color: cyan });
+      [[0, -3.0, 3.6, 0.05], [0, 1.0, 3.6, 0.05], [-1.8, -1.0, 0.05, 4.0], [1.8, -1.0, 0.05, 4.0]].forEach(function (e) {
+        var m = new THREE.Mesh(new THREE.BoxGeometry(e[2], 0.025, e[3]), edgeM);
+        m.position.set(e[0], 0.012, e[1]); g.add(m);
+      });
+      // ポストとロープ
+      var postM = new THREE.MeshBasicMaterial({ color: 0x222255 });
+      [[-1.8, -3.0], [1.8, -3.0], [-1.8, 1.0], [1.8, 1.0]].forEach(function (p) {
+        var m = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.3, 8), postM);
+        m.position.set(p[0], 0.65, p[1]); g.add(m);
+      });
+      var ropeCols = [cyan, mag, yel], ropeY = [0.5, 0.8, 1.1];
+      for (i = 0; i < 3; i++) {
+        var rm = new THREE.MeshBasicMaterial({ color: ropeCols[i] });
+        var gx = new THREE.CylinderGeometry(0.02, 0.02, 3.6, 6); gx.rotateZ(Math.PI / 2);
+        var gz = new THREE.CylinderGeometry(0.02, 0.02, 4.0, 6); gz.rotateX(Math.PI / 2);
+        [-3.0, 1.0].forEach(function (zz) { var m = new THREE.Mesh(gx, rm); m.position.set(0, ropeY[i], zz); g.add(m); });
+        [-1.8, 1.8].forEach(function (xx) { var m = new THREE.Mesh(gz, rm); m.position.set(xx, ropeY[i], -1.0); g.add(m); });
+      }
+      // 遠景のネオンの柱
+      var cm = new THREE.MeshBasicMaterial({ color: cyan }), mm = new THREE.MeshBasicMaterial({ color: mag });
+      for (i = 0; i < 14; i++) {
+        var a = (i / 14) * Math.PI * 2, rad = 8 + (i % 3) * 1.5, hgt = 2.5 + ((i * 37) % 5);
+        var p = new THREE.Mesh(new THREE.BoxGeometry(0.4, hgt, 0.4), i % 2 ? cm : mm);
+        p.position.set(Math.sin(a) * rad, hgt / 2, -Math.cos(a) * rad - 1);
+        g.add(p);
+      }
+      // 奥の大きな輪
+      var t1 = new THREE.Mesh(new THREE.TorusGeometry(3.2, 0.05, 6, 40), new THREE.MeshBasicMaterial({ color: mag }));
+      t1.position.set(0, 3.4, -10);
+      var t2 = new THREE.Mesh(new THREE.TorusGeometry(2.0, 0.04, 6, 32), new THREE.MeshBasicMaterial({ color: cyan }));
+      t2.position.set(0, 3.4, -9.9);
+      g.add(t1); g.add(t2);
+      this.el.setObject3D('env', g);
+    }
+  });
+
+  // ============================================================
+  // コンポーネント: 対戦相手(プリミティブだけで構成)
+  // ============================================================
+  AFRAME.registerComponent('fighter', {
+    init: function () {
+      Game.fighter = this;
+      var g = this.group = new THREE.Group();
+      this.el.setObject3D('fighter', g);
+      this.mBody = new THREE.MeshStandardMaterial({ color: 0x1b1038, roughness: 0.6, metalness: 0.3, emissive: 0x000000 });
+      this.mTrim = new THREE.MeshBasicMaterial({ color: 0xff2bd6 });
+      this.mVisor = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
+      this.mGlove = [0, 1].map(function () { return new THREE.MeshStandardMaterial({ color: 0xff2bd6, emissive: 0x550044, roughness: 0.5 }); });
+      var self = this;
+      function add(geo, mat, x, y, z) { var m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); g.add(m); return m; }
+      this.torso = add(new THREE.BoxGeometry(0.5, 0.62, 0.26), this.mBody, 0, 1.05, 0);
+      add(new THREE.BoxGeometry(0.52, 0.05, 0.28), this.mTrim, 0, 1.2, 0);
+      add(new THREE.BoxGeometry(0.46, 0.06, 0.28), this.mTrim, 0, 0.78, 0);
+      this.headM = add(new THREE.SphereGeometry(0.15, 14, 10), this.mBody, 0, 1.55, 0);
+      this.visor = add(new THREE.BoxGeometry(0.24, 0.06, 0.05), this.mVisor, 0, 1.57, 0.13);
+      add(new THREE.SphereGeometry(0.09, 10, 8), this.mBody, -0.3, 1.32, 0);
+      add(new THREE.SphereGeometry(0.09, 10, 8), this.mBody, 0.3, 1.32, 0);
+      add(new THREE.BoxGeometry(0.16, 0.7, 0.16), this.mBody, -0.13, 0.35, 0);
+      add(new THREE.BoxGeometry(0.16, 0.7, 0.16), this.mBody, 0.13, 0.35, 0);
+      this.gloves = []; this.arms = [];
+      var armGeo = new THREE.CylinderGeometry(0.045, 0.045, 1, 8);
+      [-1, 1].forEach(function (s, i) {
+        var gl = new THREE.Mesh(new THREE.SphereGeometry(0.1, 12, 10), self.mGlove[i]);
+        gl.position.set(s * 0.17, 1.45, 0.28); g.add(gl); self.gloves.push(gl);
+        var arm = new THREE.Mesh(armGeo, self.mBody); g.add(arm); self.arms.push(arm);
+      });
+      this.headC = new THREE.Vector3(); this.torsoC = new THREE.Vector3();
+      this.tmpA = new THREE.Vector3(); this.tmpB = new THREE.Vector3(); this.up = new THREE.Vector3(0, 1, 0);
+      this.reset('normal');
+    },
+    reset: function (diff) {
+      var d = NB.DIFF[diff];
+      this.d = d;
+      this.mTrim.color.setHex(d.color);
+      this.mGlove[0].color.setHex(d.color); this.mGlove[1].color.setHex(d.color);
+      this.ph = 'idle'; this.pt = 0; this.t = 0;
+      this.nextAtk = rand(d.atkMin, d.atkMax);
+      this.strikesLeft = 0; this.atkSide = 1; this.lean = 0; this.knock = 0; this.flash = 0; this.fall = 0;
+      this.baseZ = -1.2; this.fx = 0; this.fz = this.baseZ;
+      this.aimX = 0; this.aimY = 1.5; this.aimZ = -0.6;
+      this.group.rotation.set(0, 0, 0);
+      this.group.position.set(0, 0, this.baseZ);
+      this.gloves.forEach(function (gl, i) { gl.position.set((i ? 1 : -1) * 0.17, 1.45, 0.28); });
+      this.updateCenters();
+    },
+    updateCenters: function () {
+      this.headC.set(this.fx, 1.55, this.fz + this.lean * 0.5);
+      this.torsoC.set(this.fx, 1.05, this.fz);
+    },
+    // プレイヤーのパンチが当たった
+    onHit: function (dmg, zone) {
+      this.knock = Math.min(0.18, 0.05 + dmg * 0.01);
+      this.flash = 1;
+      if ((this.ph === 'windup') && Math.random() < this.d.cancel) { this.ph = 'stagger'; this.pt = 0.5; this.strikesLeft = 0; }
+    },
+    down: function () { this.ph = 'down'; this.fall = 0; this.strikesLeft = 0; },
+    decide: function () {
+      var d = this.d;
+      if (Math.random() < d.guardChance) { this.ph = 'guard'; this.pt = 1.0; return; }
+      this.strikesLeft = 1 + Math.floor(Math.random() * d.combo);
+      this.startWindup(d.windup);
+    },
+    startWindup: function (t) {
+      this.ph = 'windup'; this.pt = t; this.ptMax = t;
+      this.atkSide = -this.atkSide;
+      var hp = Game.headWorld();
+      this.aimX = hp.x; this.aimY = NB.clamp(hp.y - 0.1, 0.9, 2.3); this.aimZ = -0.6;   // 狙いはここで固定(ずらせばかわせる)
+      Sfx.play('windup');
+    },
+    tick: function (time, dtMs) {
+      var ph = state.phase;
+      if (ph !== 'fight' && ph !== 'ko' && ph !== 'countdown') return;
+      var dt = Math.min(dtMs / 1000, 0.05), d = this.d;
+      this.t += dt;
+      if (ph === 'fight') {
+        switch (this.ph) {
+          case 'idle': this.nextAtk -= dt; if (this.nextAtk <= 0) this.decide(); break;
+          case 'windup': this.pt -= dt; if (this.pt <= 0) { this.ph = 'strike'; this.pt = 0.16; } break;
+          case 'strike':
+            this.pt -= dt;
+            if (this.pt <= 0) {
+              Game.onEnemyStrike(this);
+              this.strikesLeft--;
+              if (this.strikesLeft > 0) this.startWindup(d.windup * 0.6);
+              else { this.ph = 'recover'; this.pt = d.recover; }
+            }
+            break;
+          case 'recover': this.pt -= dt; if (this.pt <= 0) { this.ph = 'idle'; this.nextAtk = rand(d.atkMin, d.atkMax); } break;
+          case 'guard': this.pt -= dt; if (this.pt <= 0) { this.ph = 'idle'; this.nextAtk = rand(0.5, 1.0); } break;
+          case 'stagger': this.pt -= dt; if (this.pt <= 0) { this.ph = 'idle'; this.nextAtk = rand(0.6, 1.2); } break;
+          case 'down': break;
+        }
+      }
+      if (this.ph === 'down') this.fall = Math.min(1, this.fall + dt / 0.9);
+      // ---- 姿勢 ----
+      var swayAmp = state.diff === 'hard' ? 0.3 : (state.diff === 'normal' ? 0.2 : 0.12);
+      var tx = (this.ph === 'down') ? this.fx : Math.sin(this.t * 0.9) * swayAmp;
+      var leanT = (this.ph === 'windup') ? -0.1 : (this.ph === 'strike' ? 0.16 : 0);
+      this.lean += (leanT - this.lean) * (1 - Math.exp(-dt * 12));
+      this.knock *= Math.exp(-dt * 8);
+      this.fx = tx;
+      this.fz = this.baseZ + Math.sin(this.t * 0.7) * 0.1 + this.lean - this.knock;
+      if (this.ph === 'down') { this.fz -= this.fall * 0.5; }
+      this.group.position.set(this.fx, 0, this.fz);
+      this.group.rotation.x = -this.fall * Math.PI / 2;
+      this.headM.position.z = this.lean * 0.5;
+      this.visor.position.z = 0.13 + this.lean * 0.5;
+      this.flash *= Math.exp(-dt * 7);
+      this.mBody.emissive.setRGB(this.flash * 0.45, this.flash * 0.1, this.flash * 0.1);
+      // ---- グローブ ----
+      var self = this, k = 1 - Math.exp(-dt * 16);
+      this.gloves.forEach(function (gl, i) {
+        var s = i ? 1 : -1, tgt = self.tmpA, glow = 0.2;
+        var bob = Math.sin(self.t * 3 + i * 1.7) * 0.025;
+        var attacker = (s === self.atkSide);
+        if (self.ph === 'windup' && attacker) {
+          tgt.set(s * 0.42, 1.32, -0.02); glow = 0.9;
+        } else if (self.ph === 'strike' && attacker) {
+          var p = 1 - Math.max(self.pt, 0) / 0.16;
+          var gx = self.aimX - self.fx, gy = self.aimY, gz = self.aimZ - self.fz;
+          tgt.set(s * 0.42 + (gx - s * 0.42) * p, 1.32 + (gy - 1.32) * p, -0.02 + (gz + 0.02) * p);
+          gl.position.copy(tgt); tgt = null; glow = 1;
+        } else if (self.ph === 'guard') {
+          tgt.set(s * 0.13, 1.5, 0.3); glow = 0.1;
+        } else if (self.ph === 'down') {
+          tgt.set(s * 0.3, 1.0, 0.1);
+        } else {
+          tgt.set(s * 0.19, 1.43 + bob, 0.28);
+        }
+        if (tgt) gl.position.lerp(tgt, k);
+        self.mGlove[i].emissive.setRGB(glow * (self.ph === 'windup' || self.ph === 'strike' ? 1 : 0.35), glow * 0.05, glow * 0.1);
+        // 腕(肩からグローブまで)
+        var arm = self.arms[i];
+        self.tmpB.set(s * 0.3, 1.32, 0);
+        self.tmpA.copy(gl.position).sub(self.tmpB);
+        var len = self.tmpA.length();
+        arm.position.copy(self.tmpB).addScaledVector(self.tmpA, 0.5);
+        arm.scale.set(1, Math.max(len, 0.01), 1);
+        arm.quaternion.setFromUnitVectors(self.up, self.tmpA.normalize());
+      });
+      this.updateCenters();
+    }
+  });
+
+  // ============================================================
+  // ゲーム管理コンポーネント
+  // ============================================================
+  AFRAME.registerComponent('game-manager', {
+    init: function () {
+      Game.scene = this.el;
+      var self = this;
+      Game.mgr = this;
+      if (this.el.hasLoaded) this.build(); else this.el.addEventListener('loaded', function () { self.build(); });
+    },
+
+    build: function () {
+      var scene = this.el;
+      Game.rig = document.getElementById('rig'); Game.head = document.getElementById('head');
+      Game.handL = document.getElementById('handL'); Game.handR = document.getElementById('handR');
+      Game.hv = new THREE.Vector3();
+      var hi = NB.parseHi(store.get(HI_KEY) || ''); state.hi = hi;
+      state.seenTutorial = store.get(TUT_KEY) === '1';
+      var ry = parseFloat(store.get(RIG_KEY)); if (isFinite(ry)) state.rigY = NB.adjustRig(ry, 0);
+      Game.rig.object3D.position.y = state.rigY;
+
+      var world = mk(scene, { id: 'world' });
+      mk(world, { 'neon-env': '' });
+      mk(world, { light: 'type: ambient; color: #8a8aff; intensity: 0.75' });
+      mk(world, { light: 'type: directional; color: #ffffff; intensity: 0.8', position: '1 4 2' });
+      Game.fighterEl = mk(world, { fighter: '' });
+      Game.world = world;
+
+      // 相手の体力バー(世界に固定)
+      Game.enemyUI = mk(world, { position: '0 1.9 -1.3' });
+      Game.enemyBar = mk(Game.enemyUI, { bar: 'w: 0.9; h: 0.06; color: #ff4d8d; order: 3' });
+      mk(Game.enemyUI, { 'jp-label': 'text: ライバル  ネオン・ロボ; w: 1.1; h: 0.14; size: 0.07; color: #ffd0f0; order: 5', position: '0 0.1 0' });
+      // 一言表示(カウントダウン/ガード/コンボなど)
+      Game.callout = mk(world, { position: '0 2.35 -1.7', 'jp-label': 'text: ; w: 1.6; h: 0.4; size: 0.2; color: #ffe44d; order: 6' });
+      Game.callT = 0;
+
+      this.buildScreens(world);
+      this.buildHud();
+      this.buildFx();
+      this.buildSide();
+      this.bindGlobal();
+      Game.setView('title');
+      Game.refreshTitle();
+    },
+
+    // ---- 画面(タイトル/あそびかた/ポーズ/リザルト) ----
+    buildScreens: function (world) {
+      var S = Game.screens = {};
+      function screen(name, w, h, cy) {
+        var root = mk(world, { position: '0 0 -1.9' });
+        mk(root, { 'neon-panel': 'w: ' + w + '; h: ' + h + '; color: #00f0ff', position: '0 ' + cy + ' 0' });
+        S[name] = { root: root, btns: [] };
+        return S[name];
+      }
+      function label(sc, text, y, w, h, size, color) {
+        return mk(sc.root, { 'jp-label': 'text: ' + text + '; w: ' + w + '; h: ' + h + '; size: ' + size + '; color: ' + color, position: '0 ' + y + ' 0.02' });
+      }
+      function btn(sc, text, x, y, w, h, size, color, fn) {
+        var e = mk(sc.root, {
+          'jp-label': 'text: ' + text + '; w: ' + w + '; h: ' + h + '; size: ' + size + '; color: #f2fbff; bg: #0a0e2a; border: ' + color + '; order: 8',
+          'neon-button': 'color: ' + color, position: x + ' ' + y + ' 0.04'
+        });
+        e._onPress = fn; sc.btns.push(e); btnReady(e); return e;
+      }
+      Game.mkBtn = btn;
+
+      // タイトル
+      var T = screen('title', 2.3, 1.9, 1.5);
+      label(T, 'ネオン・ボクシング', 2.2, 2.1, 0.3, 0.2, '#00f0ff');
+      label(T, '周りを確認して、ガーディアン(境界)を設定してね', 1.92, 2.15, 0.14, 0.075, '#ffe44d');
+      Game.lblHi = label(T, 'ハイスコア', 1.72, 2.0, 0.14, 0.075, '#ffffff');
+      label(T, 'むずかしさをえらんでね', 1.55, 1.6, 0.12, 0.065, '#9fd8ff');
+      Game.diffBtns = {};
+      ['easy', 'normal', 'hard'].forEach(function (k, i) {
+        Game.diffBtns[k] = btn(T, NB.DIFF[k].label, (i - 1) * 0.72, 1.36, 0.64, 0.26, 0.085, '#00f0ff', function () { state.diff = k; Game.refreshTitle(); });
+      });
+      btn(T, 'スタート', 0, 0.98, 1.1, 0.3, 0.13, '#39ff88', function () { Game.startFromTitle(); });
+      btn(T, 'あそびかた', -0.9, 0.66, 0.52, 0.2, 0.065, '#9fd8ff', function () { Game.showTutorial(0, 'title'); });
+      btn(T, '低く', -0.45, 0.66, 0.3, 0.2, 0.07, '#9fd8ff', function () { Game.adjustHeight(-0.05); });
+      Game.lblRigT = label(T, 'たかさ', 0.0, 0.66, 0.6, 0.2, 0.065, '#ffffff');
+      Game.lblRigT.setAttribute('position', '0 0.66 0.02');
+      btn(T, '高く', 0.45, 0.66, 0.3, 0.2, 0.07, '#9fd8ff', function () { Game.adjustHeight(0.05); });
+      btn(T, 'VR終了', 0.92, 0.66, 0.4, 0.2, 0.065, '#ff6b6b', function () { Game.exitVR(); });
+
+      // あそびかた
+      var U = screen('tutorial', 2.4, 1.5, 1.55);
+      Game.lblTutTitle = label(U, 'あそびかた', 2.15, 1.8, 0.2, 0.11, '#00f0ff');
+      Game.lblTutBody = label(U, '', 1.62, 2.3, 0.8, 0.085, '#ffffff');
+      Game.btnTutNext = btn(U, 'つぎへ', 0.55, 1.0, 0.8, 0.26, 0.1, '#39ff88', function () { Game.tutNext(); });
+      btn(U, 'とばす', -0.55, 1.0, 0.8, 0.26, 0.09, '#9fd8ff', function () { Game.tutDone(); });
+
+      // ポーズ
+      var P = screen('pause', 1.8, 1.7, 1.5);
+      label(P, 'ポーズ', 2.1, 1.2, 0.22, 0.14, '#ffe44d');
+      btn(P, 'つづける', 0, 1.78, 1.1, 0.28, 0.11, '#39ff88', function () { Game.resume(); });
+      btn(P, '低く', -0.55, 1.42, 0.34, 0.2, 0.07, '#9fd8ff', function () { Game.adjustHeight(-0.05); });
+      Game.lblRigP = label(P, 'たかさ', 1.42, 0.7, 0.2, 0.065, '#ffffff');
+      btn(P, '高く', 0.55, 1.42, 0.34, 0.2, 0.07, '#9fd8ff', function () { Game.adjustHeight(0.05); });
+      btn(P, 'タイトルへ', 0, 1.1, 1.1, 0.26, 0.1, '#00f0ff', function () { Game.toTitle(); });
+      btn(P, 'VRを終了', 0, 0.8, 1.1, 0.26, 0.1, '#ff6b6b', function () { Game.exitVR(); });
+
+      // リザルト
+      var R = screen('result', 2.0, 1.75, 1.5);
+      Game.lblRes = label(R, '', 2.15, 1.8, 0.28, 0.2, '#ffe44d');
+      Game.lblResSub = label(R, '', 1.88, 1.8, 0.14, 0.08, '#ffffff');
+      Game.lblScore = label(R, '', 1.64, 1.8, 0.2, 0.13, '#ffffff');
+      Game.lblBest = label(R, '', 1.4, 1.8, 0.14, 0.08, '#9fd8ff');
+      btn(R, 'もういちど', -0.5, 1.02, 0.9, 0.28, 0.1, '#39ff88', function () { Game.retry(); });
+      btn(R, 'タイトルへ', 0.5, 1.02, 0.9, 0.28, 0.1, '#00f0ff', function () { Game.toTitle(); });
+      btn(R, 'VRを終了', 0, 0.72, 0.7, 0.22, 0.08, '#ff6b6b', function () { Game.exitVR(); });
+    },
+
+    // ---- 頭に付けるHUD(体力・ガード・時間・スコア) ----
+    buildHud: function () {
+      var h = Game.hudRoot = mk(Game.head, { position: '0 -0.3 -0.9' });
+      mk(h, { 'jp-label': 'text: あなた; w: 0.2; h: 0.06; size: 0.04; color: #9fffc8; order: 9', position: '-0.31 0.025 0' });
+      mk(h, { 'jp-label': 'text: ガード; w: 0.2; h: 0.06; size: 0.04; color: #9fd8ff; order: 9', position: '-0.31 -0.025 0' });
+      Game.hpBar = mk(h, { bar: 'w: 0.42; h: 0.03; color: #39ff88; order: 9', position: '0.02 0.025 0' });
+      Game.gdBar = mk(h, { bar: 'w: 0.42; h: 0.022; color: #00f0ff; order: 9', position: '0.02 -0.025 0' });
+      Game.hudText = mk(h, { 'jp-label': 'text: ; w: 0.8; h: 0.07; size: 0.04; color: #ffffff; order: 9', position: '0 -0.085 0' });
+      Game.hudRoot.object3D.visible = false;
+      // 被弾時の赤い縁(弱く短く。点滅はしない)
+      var ring = new THREE.Mesh(new THREE.RingGeometry(0.5, 0.85, 32),
+        new THREE.MeshBasicMaterial({ color: 0xff2020, transparent: true, opacity: 0, depthTest: false, depthWrite: false }));
+      ring.renderOrder = 20; ring.position.set(0, 0, -0.8); ring.visible = false;
+      Game.head.object3D.add(ring); Game.hurt = ring; Game.hurtT = 0;
+      // ガードの盾(うすい輪)
+      var sh = new THREE.Group();
+      var sr = new THREE.Mesh(new THREE.RingGeometry(0.27, 0.3, 6),
+        new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.7, depthWrite: false }));
+      var sf = new THREE.Mesh(new THREE.CircleGeometry(0.27, 6),
+        new THREE.MeshBasicMaterial({ color: 0x00f0ff, transparent: true, opacity: 0.07, depthWrite: false }));
+      sr.renderOrder = 10; sf.renderOrder = 10;
+      sh.add(sr); sh.add(sf); sh.position.set(0, 0, -0.6); sh.visible = false;
+      Game.head.object3D.add(sh); Game.shield = sh;
+    },
+
+    // ---- ヒット火花(オブジェクトプール) ----
+    buildFx: function () {
+      var geo = new THREE.OctahedronGeometry(0.035);
+      var mats = [0xffe44d, 0x00f0ff, 0xff3b3b, 0xff2bd6].map(function (c) { return new THREE.MeshBasicMaterial({ color: c }); });
+      var group = new THREE.Group(), pool = [];
+      for (var i = 0; i < 16; i++) {
+        var m = new THREE.Mesh(geo, mats[0]); m.visible = false; group.add(m);
+        pool.push({ m: m, vx: 0, vy: 0, vz: 0, life: 0 });
+      }
+      Game.scene.object3D.add(group);
+      Game.fx = { pool: pool, mats: mats, next: 0 };
+    },
+
+    // ---- 常に押せるパネル(ポーズ/終了)。リグの子なので高さ補正に追従する ----
+    buildSide: function () {
+      var root = mk(Game.rig, { position: '-0.85 1.0 -0.65', rotation: '0 52 0' });
+      mk(root, { 'neon-panel': 'w: 0.46; h: 0.42; color: #ff6b6b; opacity: 0.8' });
+      var b1 = mk(root, { 'jp-label': 'text: ポーズ; w: 0.36; h: 0.15; size: 0.07; color: #f2fbff; bg: #0a0e2a; border: #ffe44d; order: 8', 'neon-button': 'color: #ffe44d', position: '0 0.09 0.03' });
+      var b2 = mk(root, { 'jp-label': 'text: 終了; w: 0.36; h: 0.15; size: 0.07; color: #f2fbff; bg: #0a0e2a; border: #ff6b6b; order: 8', 'neon-button': 'color: #ff6b6b', position: '0 -0.09 0.03' });
+      b1._onPress = function () { Game.togglePause(); };
+      b2._onPress = function () { Game.exitVR(); };
+      btnReady(b1); btnReady(b2);
+      Game.sideBtns = [b1, b2];
+      b1.classList.add('clickable'); b2.classList.add('clickable');
+    },
+
+    bindGlobal: function () {
+      var scene = this.el;
+      scene.addEventListener('enter-vr', function () { Sfx.init(); });
+      scene.addEventListener('exit-vr', function () { if (state.mode !== 'title') Game.toTitle(); });
+      window.addEventListener('pointerdown', function () { Sfx.init(); }, { passive: true });
+      document.addEventListener('visibilitychange', function () { if (document.hidden && (state.phase === 'fight' || state.phase === 'countdown')) Game.pause(); });
+      // 机上確認用のキーボード(Quest実機では使わない)
+      window.addEventListener('keydown', function (e) {
+        var k = e.key.toLowerCase();
+        if (k === 'j' || k === ' ') Game.debugPunch('head');
+        else if (k === 'k') Game.debugPunch('body');
+        else if (k === 'g') { state.trig.l = state.trig.r = true; }
+        else if (k === 'p' || k === 'escape') Game.togglePause();
+        else if (k === 'enter') Game.onA();
+      });
+      window.addEventListener('keyup', function (e) { if (e.key.toLowerCase() === 'g') { state.trig.l = state.trig.r = false; } });
+    },
+
+    // ========================================================
+    // 毎フレーム(deltaで動かす)
+    // ========================================================
+    tick: function (time, dtMs) {
+      if (!Game.fx) return;
+      var dt = Math.min(dtMs / 1000, 0.05), i;
+      // 火花
+      var P = Game.fx.pool;
+      for (i = 0; i < P.length; i++) {
+        var p = P[i];
+        if (p.life > 0) {
+          p.life -= dt;
+          if (p.life <= 0) { p.m.visible = false; continue; }
+          p.m.position.x += p.vx * dt; p.m.position.y += p.vy * dt; p.m.position.z += p.vz * dt;
+          p.vy -= 4 * dt;
+          p.m.scale.setScalar(Math.max(p.life / 0.35, 0.05));
+        }
+      }
+      // 被弾の縁
+      if (Game.hurtT > 0) {
+        Game.hurtT -= dt;
+        Game.hurt.material.opacity = Math.max(0, Game.hurtT / 0.3) * 0.28;
+        if (Game.hurtT <= 0) Game.hurt.visible = false;
+      }
+      // 一言表示
+      if (Game.callT > 0) { Game.callT -= dt; if (Game.callT <= 0) setLabel(Game.callout, ''); }
+
+      if (state.mode !== 'playing') return;
+      var ph = state.phase;
+      if (ph === 'countdown') {
+        var before = Math.ceil(state.cdT);
+        state.cdT -= dt;
+        var after = Math.ceil(state.cdT);
+        if (state.cdT <= 0) { Game.beginFight(); }
+        else if (after !== before && after > 0) { Game.say(String(after), '#ffffff', 0.9); Sfx.play('count'); }
+      } else if (ph === 'fight') {
+        state.timeLeft -= dt;
+        if (state.combo > 0) { state.comboT -= dt; if (state.comboT <= 0) state.combo = 0; }
+        // ガード
+        var want = state.trig.l && state.trig.r;
+        var was = state.guard.active;
+        state.guard = NB.updateGuard(state.guard, want, dt);
+        if (state.guard.active !== was) { Game.shield.visible = state.guard.active; if (state.guard.active) { Sfx.play('guard'); } }
+        if (state.timeLeft <= 0) {
+          state.timeLeft = 0;
+          Game.finish(NB.judgeTimeUp(state.playerHp, state.playerMax, state.enemyHp, state.enemyMax), true);
+        }
+      } else if (ph === 'ko') {
+        state.koT -= dt;
+        if (state.koT <= 0) Game.showResult();
+      }
+      Game.updateHud();
+    }
+  });
+
+  // ============================================================
+  // Game: 操作・進行ロジック
+  // ============================================================
+  Game.headWorld = function () { Game.head.object3D.getWorldPosition(Game.hv); return Game.hv; };
+
+  Game.say = function (text, color, dur) {
+    Game.callout.setAttribute('jp-label', { text: text, color: color || '#ffe44d' });
+    Game.callT = dur || 0.8;
+  };
+
+  Game.spawnFx = function (pos, matIdx, n) {
+    var F = Game.fx;
+    for (var i = 0; i < n; i++) {
+      var p = F.pool[F.next]; F.next = (F.next + 1) % F.pool.length;
+      p.m.material = F.mats[matIdx]; p.m.position.copy(pos); p.m.visible = true; p.m.scale.setScalar(1);
+      p.vx = rand(-1, 1); p.vy = rand(0.3, 1.6); p.vz = rand(-0.3, 1.2); p.life = 0.35;
+    }
+  };
+
+  // ---- 画面の切り替え ----
+  Game.setView = function (name) {
+    state.view = name;
+    var k, S = Game.screens;
+    for (k in S) {
+      var on = (k === name);
+      S[k].root.object3D.visible = on;
+      for (var i = 0; i < S[k].btns.length; i++) S[k].btns[i].classList.toggle('clickable', on);
+    }
+    var playing = state.mode === 'playing';
+    Game.hudRoot.object3D.visible = (name === 'none' && playing);
+    Game.enemyUI.object3D.visible = (name === 'none' && playing);
+    Game.fighterEl.object3D.visible = (name === 'none' && playing);
+    if (name !== 'none') { Game.handL.setAttribute('raycaster', 'showLine', true); Game.handR.setAttribute('raycaster', 'showLine', true); }
+    else { Game.handL.setAttribute('raycaster', 'showLine', false); Game.handR.setAttribute('raycaster', 'showLine', false); }
+    Game.refreshRay();
+    Game.refreshRig();
+  };
+  Game.refreshRay = function () {
+    [Game.scene, Game.handL, Game.handR].forEach(function (e) {
+      var r = e.components && e.components.raycaster;
+      if (r && r.refreshObjects) r.refreshObjects();
+    });
+  };
+  Game.refreshRig = function () {
+    var t = 'たかさ ' + NB.formatRig(state.rigY);
+    setLabel(Game.lblRigT, t); setLabel(Game.lblRigP, t);
+  };
+  Game.refreshTitle = function () {
+    ['easy', 'normal', 'hard'].forEach(function (k) {
+      var c = Game.diffBtns[k].components['neon-button'];
+      if (c) c.setSelected(k === state.diff);
+    });
+    setLabel(Game.lblHi, 'ハイスコア (' + NB.DIFF[state.diff].label + ')  ' + state.hi[state.diff]);
+  };
+
+  Game.adjustHeight = function (delta) {
+    state.rigY = NB.adjustRig(state.rigY, delta);
+    Game.rig.object3D.position.y = state.rigY;
+    store.set(RIG_KEY, String(state.rigY));
+    Game.refreshRig();
+  };
+
+  // ---- あそびかた ----
+  var TUT = [
+    { t: 'じゅんび (1/3)', b: '周りを確認して、ガーディアン(境界)を設定してね\n立っても、座っても あそべるよ\n高さは「高く・低く」ボタンで合わせてね' },
+    { t: 'なぐる (2/3)', b: 'コントローラーを前に ぐっと出すと なぐれる！\nはやく出すほど 大ダメージ\nあいての顔をねらうと さらに大ダメージ' },
+    { t: 'ガード (3/3)', b: '左右のトリガーを同時に押すと ガード！\n赤く光ったら パンチのサイン。体をずらしてもかわせる\nポーズ: 左のメニューボタン / 左がわのパネル' }
+  ];
+  Game.showTutorial = function (page, then) {
+    state.tutPage = page; state.tutThen = then;
+    setLabel(Game.lblTutTitle, TUT[page].t);
+    setLabel(Game.lblTutBody, TUT[page].b);
+    setLabel(Game.btnTutNext, page === TUT.length - 1 ? (then === 'fight' ? 'たたかう！' : 'とじる') : 'つぎへ');
+    Game.setView('tutorial');
+  };
+  Game.tutNext = function () {
+    if (state.tutPage < TUT.length - 1) Game.showTutorial(state.tutPage + 1, state.tutThen);
+    else Game.tutDone();
+  };
+  Game.tutDone = function () {
+    state.seenTutorial = true; store.set(TUT_KEY, '1');
+    if (state.tutThen === 'fight') Game.beginCountdown();
+    else Game.setView('title');
+  };
+
+  // ---- 試合の流れ ----
+  Game.startFromTitle = function () {
+    state.mode = NB.transition(state.mode, 'start');
+    if (!state.seenTutorial) { state.phase = 'none'; Game.showTutorial(0, 'fight'); }
+    else Game.beginCountdown();
+  };
+  Game.beginCountdown = function () {
+    var d = NB.DIFF[state.diff];
+    state.playerHp = state.playerMax = 100;
+    state.enemyHp = state.enemyMax = d.enemyHp;
+    state.guard = { stamina: 100, broken: 0, active: false };
+    state.score = 0; state.combo = 0; state.maxCombo = 0; state.comboT = 0; state.newRecord = false;
+    state.timeLeft = TIME_LIMIT; state.cdT = 3; state.phase = 'countdown';
+    state.trig.l = state.trig.r = false;
+    Game.fighter.reset(state.diff);
+    Game.shield.visible = false;
+    Game.setView('none');
+    Game.updateHud(true);
+    Game.say('3', '#ffffff', 0.9); Sfx.play('count');
+  };
+  Game.beginFight = function () {
+    state.phase = 'fight';
+    Game.say('ファイト！', '#39ff88', 0.9);
+    Sfx.play('bell');
+  };
+  Game.retry = function () {
+    state.mode = NB.transition(state.mode, 'retry');
+    Game.beginCountdown();
+  };
+  Game.toTitle = function () {
+    state.mode = state.mode === 'result' ? NB.transition('result', 'title') : NB.transition('playing', 'quit');
+    state.phase = 'none';
+    Game.shield.visible = false;
+    Game.setView('title'); Game.refreshTitle();
+  };
+  Game.exitVR = function () {
+    var sc = Game.scene;
+    if (sc.is && sc.is('vr-mode')) { try { sc.exitVR(); } catch (e) { /* ignore */ } }
+    else { if (state.mode !== 'title') Game.toTitle(); Game.say('VRの外では終了できません', '#ff6b6b', 1.5); }
+  };
+
+  // ---- ポーズ ----
+  Game.pause = function () {
+    if (state.mode !== 'playing' || (state.phase !== 'fight' && state.phase !== 'countdown')) return;
+    state.prevPhase = state.phase; state.phase = 'paused';
+    state.guard.active = false; Game.shield.visible = false;
+    Game.setView('pause');
+  };
+  Game.resume = function () {
+    if (state.phase !== 'paused') return;
+    state.phase = state.prevPhase;
+    Game.setView('none');
+  };
+  Game.togglePause = function () {
+    if (state.phase === 'paused') Game.resume(); else Game.pause();
+  };
+
+  // ---- 入力(Aボタン / スティック) ----
+  Game.onA = function () {
+    Sfx.init();
+    if (state.view === 'tutorial') Game.tutNext();
+    else if (state.view === 'pause') Game.resume();
+    else if (state.view === 'title') Game.startFromTitle();
+    else if (state.view === 'result') Game.retry();
+  };
+  var stickLatch = 0;
+  Game.onStick = function (d) {
+    if (state.view === 'none') return;   // 戦闘中は反応させない(誤操作防止)
+    if (Math.abs(d.y) < 0.3) { stickLatch = 0; return; }
+    if (stickLatch) return;
+    if (d.y < -0.7) { stickLatch = 1; Game.adjustHeight(0.05); }
+    else if (d.y > 0.7) { stickLatch = 1; Game.adjustHeight(-0.05); }
+  };
+
+  // ---- 戦闘 ----
+  Game.tryPunch = function (pos, speed, handEl) {
+    var f = Game.fighter;
+    if (f.ph === 'down') return false;
+    var zone = null;
+    if (pos.distanceTo(f.headC) <= HEAD_R) zone = 'head';
+    else {
+      var dx = pos.x - f.torsoC.x, dz = pos.z - f.torsoC.z;
+      if (dx * dx + dz * dz <= BODY_R * BODY_R && pos.y > 0.6 && pos.y < 1.4) zone = 'body';
+    }
+    if (!zone) return false;
+    return Game.applyPunch(zone, speed, pos, handEl);
+  };
+
+  Game.applyPunch = function (zone, speed, pos, handEl) {
+    var f = Game.fighter;
+    var guarding = f.ph === 'guard';
+    var counter = (f.ph === 'recover' || f.ph === 'stagger');
+    var dmg = NB.calcPunchDamage(speed, zone, { enemyGuard: guarding, counter: counter });
+    if (dmg <= 0) return false;
+    state.enemyHp = Math.max(0, state.enemyHp - dmg);
+    if (handEl) buzz(handEl, guarding ? 0.3 : 0.7, 50);
+    if (guarding) {
+      Sfx.play('block'); Game.spawnFx(pos, 1, 3); Game.say('ガードされた', '#9fd8ff', 0.5);
+      f.knock = 0.03;
+    } else {
+      state.combo++; state.comboT = 2.5; state.maxCombo = Math.max(state.maxCombo, state.combo);
+      state.score += NB.calcHitPoints(zone, state.combo, state.diff);
+      Sfx.play(zone === 'head' ? 'head' : 'hit');
+      Game.spawnFx(pos, 0, zone === 'head' ? 6 : 4);
+      f.onHit(dmg, zone);
+      if (state.enemyHp > 0) {
+        if (counter) Game.say('カウンター！', '#ff9f3b', 0.7);
+        else if (state.combo >= 3 && state.combo % 2 === 1) Game.say('コンボ x' + state.combo, '#ffe44d', 0.7);
+      }
+    }
+    if (state.enemyHp <= 0) Game.finish('win', false);
+    return true;
+  };
+
+  Game.onEnemyStrike = function (f) {
+    var d = f.d;
+    var head = Game.headWorld();
+    var res = NB.resolveEnemyAttack(state.guard.active, state.guard.stamina, head.x - f.aimX);
+    var p = Game.tmpP || (Game.tmpP = new THREE.Vector3());
+    p.set(f.aimX, f.aimY, f.aimZ);
+    if (res === 'blocked') {
+      state.guard = NB.blockCost(state.guard, 18);
+      if (state.guard.broken > 0) { Game.shield.visible = false; Game.say('ガードくずれた！', '#ff6b6b', 0.8); }
+      else Game.say('ガード！', '#9fd8ff', 0.5);
+      Sfx.play('block'); Game.spawnFx(p, 1, 4);
+      state.score += 20;
+      buzz(Game.handL, 0.5, 60); buzz(Game.handR, 0.5, 60);
+    } else if (res === 'dodged') {
+      Sfx.play('dodge'); Game.say('かわした！', '#39ff88', 0.6);
+      state.score += 50;
+    } else {
+      state.playerHp = Math.max(0, state.playerHp - d.enemyDmg);
+      state.combo = 0;
+      Sfx.play('ouch'); Game.spawnFx(p, 2, 5);
+      Game.hurt.visible = true; Game.hurtT = 0.3;
+      buzz(Game.handL, 0.6, 80); buzz(Game.handR, 0.6, 80);
+      if (state.playerHp <= 0) Game.finish('lose', false);
+    }
+  };
+
+  // 勝敗が決まった
+  Game.finish = function (outcome, timeUp) {
+    if (state.phase === 'ko') return;
+    state.outcome = outcome; state.timeUpEnd = !!timeUp;
+    state.phase = 'ko'; state.koT = timeUp ? 0.8 : 1.8;
+    state.guard.active = false; Game.shield.visible = false;
+    if (!(outcome === 'win' && !timeUp)) Game.fighter.ph = 'idle';
+    if (outcome === 'win' && !timeUp) { Game.fighter.down(); Sfx.play('ko'); Game.say('ダウン！', '#ff9f3b', 1.6); }
+    else if (outcome === 'lose' && !timeUp) { Sfx.play('ko'); Game.say('ダウン…', '#ff6b6b', 1.6); }
+    else { Sfx.play('bell'); Game.say('タイムアップ', '#ffe44d', 1.2); }
+  };
+
+  Game.showResult = function () {
+    state.mode = NB.transition(state.mode, state.timeUpEnd ? 'timeup' : 'ko');
+    var bonus = NB.calcFinalBonus({ outcome: state.outcome, playerHp: state.playerHp, timeLeft: state.timeLeft, diff: state.diff });
+    state.score += bonus;
+    var prev = state.hi[state.diff];
+    state.newRecord = state.score > prev;
+    if (state.newRecord) {
+      state.hi[state.diff] = state.score;
+      store.set(HI_KEY, JSON.stringify(state.hi));
+    }
+    var title = state.outcome === 'win' ? 'しょうり！' : (state.outcome === 'lose' ? 'はいぼく…' : 'ひきわけ');
+    var sub = state.outcome === 'win' ? (state.timeUpEnd ? '判定勝ち' : 'ノックアウト！')
+      : (state.outcome === 'lose' ? (state.timeUpEnd ? '判定負け' : 'ダウンされた…') : 'どちらも ゆずらず');
+    Game.lblRes.setAttribute('jp-label', { text: title, color: state.outcome === 'win' ? '#ffe44d' : (state.outcome === 'lose' ? '#ff8a8a' : '#9fd8ff') });
+    setLabel(Game.lblResSub, sub + '   さいだいコンボ ' + state.maxCombo);
+    setLabel(Game.lblScore, 'スコア  ' + state.score + (bonus ? '  (ボーナス +' + bonus + ')' : ''));
+    setLabel(Game.lblBest, state.newRecord ? 'ハイスコア こうしん！' : 'ハイスコア  ' + state.hi[state.diff]);
+    Sfx.play(state.outcome === 'win' ? 'win' : 'lose');
+    state.phase = 'none';
+    Game.setView('result');
+  };
+
+  Game.updateHud = function (force) {
+    var hpR = state.playerHp / state.playerMax;
+    Game.hpBar.components.bar && Game.hpBar.components.bar.set(hpR, hpR > 0.5 ? '#39ff88' : (hpR > 0.25 ? '#ffd23b' : '#ff4d4d'));
+    Game.gdBar.components.bar && Game.gdBar.components.bar.set(state.guard.stamina / 100, state.guard.broken > 0 ? '#777799' : '#00f0ff');
+    Game.enemyBar.components.bar && Game.enemyBar.components.bar.set(state.enemyHp / state.enemyMax, '#ff4d8d');
+    var t = 'のこり ' + Math.ceil(Math.max(state.timeLeft, 0)) + 'びょう   スコア ' + state.score + '   コンボ ' + state.combo;
+    if (force || t !== Game._hudT) { Game._hudT = t; setLabel(Game.hudText, t); }
+  };
+
+  // 机上確認用(キーボードの J / K)。実機では使わない
+  Game.debugPunch = function (zone) {
+    if (state.phase !== 'fight' || !Game.fighter) return;
+    var f = Game.fighter, p = Game.tmpD || (Game.tmpD = new THREE.Vector3());
+    p.copy(zone === 'head' ? f.headC : f.torsoC);
+    Game.applyPunch(zone, 3.5, p, null);
+  };
+})();
+</script>
+</body>
+</html>
