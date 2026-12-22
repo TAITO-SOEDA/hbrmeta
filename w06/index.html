@@ -12,7 +12,6 @@ html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#83cfff;fon
 <button id="vr">VR表示開始</button><div id="hud">速度 0 kt　高度 0 m　エンジン停止</div>
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
-import { VRButton } from 'https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/webxr/VRButton.js';
 const statusEl=document.querySelector('#status'),helpEl=document.querySelector('#help'),errorEl=document.querySelector('#error'),hud=document.querySelector('#hud');
 let scene,camera,renderer,rig,plane,aircraft,runway,clock,boarded=false,engineOn=false,throttle=0,speed=0,altitude=0,pitch=0,roll=0,yaw=0,flight=false;
 try{
@@ -52,7 +51,21 @@ try{
  function board(){if(boarded)return;boarded=true;rig.position.set(0,2.05,-1.2);camera.position.set(0,0,0);camera.rotation.set(0,0,0);setStatus();helpEl.textContent='エンジン始動を押してください。スロットルは画面のボタンまたは右コントローラーのスティック上下、操縦は左スティックで操作します。';}
  function exitPlane(){boarded=false;flight=false;engineOn=false;throttle=0;rig.position.set(0,1.65,8);camera.position.set(0,0,0);setStatus();}
  document.querySelector('#board').onclick=board;document.querySelector('#engine').onclick=()=>{if(boarded){engineOn=true;setStatus()}};document.querySelector('#exit').onclick=exitPlane;
- document.querySelector('#vr').onclick=async()=>{try{if(!navigator.xr)throw Error('このブラウザはWebXRに対応していません。');const ok=await navigator.xr.isSessionSupported('immersive-vr');if(!ok)throw Error('VRセッションに対応していません。HTTPSでQuest Browserから開いてください。');const btn=VRButton.createButton(renderer,{optionalFeatures:['local-floor','bounded-floor','hand-tracking']});btn.click()}catch(e){errorEl.textContent=e.message}};
+ document.querySelector('#vr').onclick=async()=>{
+  errorEl.textContent='VRを起動しています…';
+  try{
+    if(!window.isSecureContext) throw new Error('安全な接続(HTTPS)で開いてください。');
+    if(!navigator.xr) throw new Error('WebXRが使えません。Meta Quest Browserで開いてください。');
+    const session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor','hand-tracking']});
+    await renderer.xr.setSession(session);
+    errorEl.textContent='';
+    document.querySelector('#vr').style.display='none';
+    session.addEventListener('end',()=>{document.querySelector('#vr').style.display='block';errorEl.textContent='VRを終了しました。'});
+  }catch(e){
+    errorEl.textContent='VR開始エラー: '+(e?.message||String(e));
+    console.error('WebXR start failed',e);
+  }
+};
  // Controller trigger: board when outside; start engine when inside. Thumbsticks steer/throttle.
  const controllers=[renderer.xr.getController(0),renderer.xr.getController(1)];controllers.forEach((c,i)=>{rig.add(c);c.addEventListener('selectstart',()=>{if(!boarded)board();else if(!engineOn){engineOn=true;setStatus()}else if(throttle<.15)throttle=.25});});
  const temp=new THREE.Vector3();
