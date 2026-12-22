@@ -431,6 +431,17 @@ AFRAME.registerComponent('gun-controller', {
     el.addEventListener('triggerup', function () { self.firing = false; });
     el.addEventListener('abuttondown', function () { if (G.core) G.core.cycleWeapon(); });
     el.addEventListener('model-loaded', function () { if (G.core) G.core.applyHandModel(); });
+    // A-Frameが決めるQuestのレーザー(原点と向き)を受け取り、銃身をそれに合わせる
+    this.baseOrigin = { x: 0.002, y: -0.005, z: -0.03 };
+    this.baseDir = { x: 0, y: -0.8, z: -1 };
+    el.addEventListener('controllermodelready', function (evt) {
+      const ro = evt.detail && evt.detail.rayOrigin;
+      if (ro && ro.origin && ro.direction) {
+        self.baseOrigin = { x: ro.origin.x, y: ro.origin.y, z: ro.origin.z };
+        self.baseDir = { x: ro.direction.x, y: ro.direction.y, z: ro.direction.z };
+        setTimeout(function () { self.updateLaser(); }, 0);   // laser-controlsの設定のあとに上書き
+      }
+    });
     this.showWeapon();
     this.setVisible(false);
   },
@@ -493,10 +504,18 @@ AFRAME.registerComponent('gun-controller', {
     for (let i = 0; i < this.groups.length; i++) this.groups[i].visible = (i === state.weapon);
     this.updateLaser();
   },
-  // プレイ中はレーザーの始点を銃口に移す(メニュー中は手元のまま)
+  // 銃身の向きをレーザーの向きにそろえ、プレイ中はレーザーの始点を銃口に移す
   updateLaser: function () {
-    const play = !!(G.core && G.core.handPlay), z = play ? -this.groups[state.weapon].userData.len : 0;
-    this.el.setAttribute('raycaster', 'origin', { x: 0, y: 0.0005, z: z });
+    const b = this.baseOrigin, dv = this.baseDir, pitch = Math.atan2(dv.y, -dv.z);
+    this.root.position.set(b.x, b.y, b.z);
+    this.root.rotation.set(pitch, 0, 0);
+    const play = !!(G.core && G.core.handPlay);
+    let o = { x: b.x, y: b.y, z: b.z };
+    if (play) {
+      const len = this.groups[state.weapon].userData.len;   // 銃口 = 銃の根元から len だけ前
+      o = { x: b.x, y: b.y + len * Math.sin(pitch), z: b.z - len * Math.cos(pitch) };
+    }
+    this.el.setAttribute('raycaster', { origin: o, direction: { x: dv.x, y: dv.y, z: dv.z } });
   },
   press: function () {
     if (!G.canShoot()) return;
@@ -510,8 +529,9 @@ AFRAME.registerComponent('gun-controller', {
   },
   getAim: function (o, d) {
     if (this.el.sceneEl.is('vr-mode')) {
-      this.groups[state.weapon].userData.muzzle.getWorldPosition(o);
-      this.el.object3D.getWorldQuaternion(_q);
+      const mz = this.groups[state.weapon].userData.muzzle;
+      mz.getWorldPosition(o);
+      mz.getWorldQuaternion(_q);   // 銃身の向き = レーザーの向き
     } else { // PC確認用: カメラの正面から撃つ
       G.cam.object3D.getWorldPosition(o); o.y -= 0.12;
       G.cam.object3D.getWorldQuaternion(_q);
