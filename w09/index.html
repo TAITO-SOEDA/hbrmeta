@@ -72,7 +72,7 @@
     <a-entity jp-text="text: 的をはやく当てるほど高とく点。つづけて当てるとコンボ！; w: 3.3; h: 0.2; fs: 0.075; color: #ffe082" position="0 0.24 0"></a-entity>
     <a-entity jp-text="text: 手前のパネル：左手のレーザーでポーズ・VR終了（Xボタンもポーズ）; w: 3.3; h: 0.2; fs: 0.07" position="0 0.02 0"></a-entity>
     <a-entity jp-text="text: その場から動かずOK。すわってもあそべるよ。高さはタイトルで調整; w: 3.3; h: 0.2; fs: 0.07" position="0 -0.2 0"></a-entity>
-    <a-entity ui-button="action: tutOk" jp-text="text: わかった！; w: 1.4; h: 0.32; fs: 0.13; bg: #2e9e4f; hover: #3fc065" position="0 -0.75 0"></a-entity>
+    <a-entity ui-button="action: tutOk" jp-text="text: もどる; w: 1.4; h: 0.32; fs: 0.13; bg: #2e9e4f; hover: #3fc065" position="0 -0.75 0"></a-entity>
   </a-entity>
 
   <!-- ===== リザルト ===== -->
@@ -483,6 +483,7 @@ AFRAME.registerComponent('gun-controller', {
       muzzle.position.set(0, 0, -r.len);
       const flash = new THREE.Mesh(new THREE.SphereGeometry(r.fs, 8, 6), flashMat);
       flash.position.set(0, 0, -r.len - 0.02); flash.visible = false;
+      r.g.position.z = r.len;            // 銃口がコントローラー先端(=レーザーの始点)に来るよう後ろへ下げる
       r.g.add(muzzle); r.g.add(flash);
       r.g.userData.muzzle = muzzle; r.g.userData.flash = flash;
       r.g.visible = false; self.root.add(r.g); self.groups.push(r.g);
@@ -768,7 +769,7 @@ AFRAME.registerComponent('game-core', {
   },
   applyHandModel: function () {
     const m = G.right && G.right.getObject3D('mesh');
-    if (m) m.visible = !this.handPlay;
+    if (m) m.visible = true;   // コントローラー本体は常に表示(先端から撃つ)
   },
   setHandMode: function (mode) {
     this.handPlay = (mode === 'play');
@@ -867,13 +868,12 @@ AFRAME.registerComponent('game-core', {
       case 'diff': state.difficulty = arg; state.diffCfg = DIFFICULTY[arg]; this.refreshTitle(); SFX.play('click'); break;
       case 'start':
         SFX.play('click');
-        if (!state.tutSeen) { state.tutSeen = true; state.pendingStart = true; this.showTutorial(); }
-        else this.startGame();
+        this.startGame();   // あそびかたはメニューの「あそびかた」ボタンから見る(自動表示しない)
         break;
       case 'howto': state.pendingStart = false; SFX.play('click'); this.showTutorial(); break;
       case 'tutOk':
         SFX.play('click');
-        if (state.pendingStart) { state.pendingStart = false; this.startGame(); } else { state.sub = 'menu'; this.showScreen('title'); }
+        state.sub = 'menu'; this.showScreen('title');
         break;
       case 'hLow': this.adjustHeight(-0.1); SFX.play('click'); break;
       case 'hHigh': this.adjustHeight(0.1); SFX.play('click'); break;
