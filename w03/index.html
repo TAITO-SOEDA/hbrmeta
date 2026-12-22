@@ -1,167 +1,1282 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ja">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>VR リフレクト・ラケット</title>
-<style>
-  html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#07111d;color:#fff;font-family:system-ui,sans-serif}
-  #panel{position:fixed;z-index:5;top:12px;left:12px;right:12px;text-align:center;pointer-events:none;text-shadow:0 2px 8px #000}
-  #title{font-size:20px;font-weight:800}
-  #help{font-size:13px;margin-top:5px;line-height:1.45}
-  #status{font-size:16px;font-weight:700;margin-top:8px;color:#8ff}
-  #start{position:fixed;z-index:6;left:50%;top:55%;transform:translate(-50%,-50%);border:0;border-radius:14px;padding:15px 24px;background:#19a7a0;color:#fff;font-size:18px;font-weight:800}
-  #start:disabled{opacity:.5}
-  #score{position:fixed;z-index:5;right:14px;top:14px;font-size:18px;font-weight:800;text-shadow:0 2px 8px #000}
-  #timer{position:fixed;z-index:5;left:14px;top:14px;font-size:22px;font-weight:900;text-shadow:0 2px 8px #000}
-</style>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>VR ラケットリフレクト</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700;900&family=Orbitron:wght@700;900&display=swap');
+
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background-color: #050814;
+            color: #f8fafc;
+            font-family: 'M PLUS Rounded 1c', sans-serif;
+        }
+
+        .font-display {
+            font-family: 'Orbitron', 'M PLUS Rounded 1c', sans-serif;
+        }
+
+        #game-canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        .neon-text-cyan {
+            text-shadow: 0 0 10px rgba(34, 211, 238, 0.8), 0 0 24px rgba(34, 211, 238, 0.4);
+        }
+
+        .neon-text-pink {
+            text-shadow: 0 0 10px rgba(244, 63, 94, 0.8), 0 0 24px rgba(244, 63, 94, 0.4);
+        }
+
+        .glass-panel {
+            background: rgba(10, 15, 32, 0.72);
+            backdrop-filter: blur(12px);
+            border: 1px solid rgba(56, 189, 248, 0.35);
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), inset 0 1px 1px rgba(255, 255, 255, 0.1);
+        }
+
+        .cyber-btn {
+            background: linear-gradient(135deg, #06b6d4 0%, #2563eb 100%);
+            border: 1.5px solid #67e8f9;
+            box-shadow: 0 0 20px rgba(6, 182, 212, 0.45);
+            transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+        }
+
+        .cyber-btn:hover {
+            transform: translateY(-2px) scale(1.02);
+            box-shadow: 0 0 28px rgba(6, 182, 212, 0.75);
+            filter: brightness(1.12);
+        }
+
+        .cyber-btn:active {
+            transform: translateY(1px) scale(0.98);
+        }
+
+        .vr-btn {
+            background: linear-gradient(135deg, #ec4899 0%, #8b5cf6 100%);
+            border: 1.5px solid #f9a8d4;
+            box-shadow: 0 0 20px rgba(236, 72, 153, 0.45);
+            transition: transform 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+        }
+
+        .vr-btn:hover:not(:disabled) {
+            transform: translateY(-2px) scale(1.02);
+            box-shadow: 0 0 28px rgba(236, 72, 153, 0.75);
+            filter: brightness(1.12);
+        }
+
+        /* 2D Directional Warning Chevrons */
+        .dir-chevron {
+            position: fixed;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.15s ease, transform 0.15s ease;
+            z-index: 15;
+            filter: drop-shadow(0 0 12px currentColor);
+        }
+
+        .dir-chevron.active {
+            opacity: 1;
+            animation: chevronPulse 0.28s infinite alternate;
+        }
+
+        @keyframes chevronPulse {
+            from { transform: scale(0.92); filter: drop-shadow(0 0 8px currentColor); }
+            to { transform: scale(1.18); filter: drop-shadow(0 0 20px currentColor); }
+        }
+
+        /* 2D Red Vignette Damage Flash Overlay */
+        #damage-vignette {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 18;
+            background: radial-gradient(circle at center, rgba(244, 63, 94, 0) 45%, rgba(225, 29, 72, 0.72) 100%);
+            opacity: 0;
+            transition: opacity 0.12s ease-out;
+        }
+        #damage-vignette.active {
+            opacity: 1;
+        }
+    </style>
 </head>
 <body>
-<div id="panel">
-  <div id="title">REFLECT RACKET / VR</div>
-  <div id="help">その場に立ったまま、右コントローラーをラケットのように振ろう。<br>飛んでくる光弾にラケットを当てて跳ね返せ！</div>
-  <div id="status">開始ボタンを押してください</div>
-</div>
-<div id="timer">TIME 60</div>
-<div id="score">SCORE 0</div>
-<button id="start">ゲーム開始</button>
-<script type="module">
-import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x07111d);
-scene.fog = new THREE.Fog(0x07111d, 8, 30);
-const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, .05, 80);
-camera.position.set(0,1.6,0);
-const renderer = new THREE.WebGLRenderer({antialias:true});
-renderer.setPixelRatio(Math.min(devicePixelRatio,2));
-renderer.setSize(innerWidth,innerHeight);
-renderer.xr.enabled = true;
-renderer.shadowMap.enabled = true;
-document.body.appendChild(renderer.domElement);
+    <!-- 3D WebGL / WebXR Canvas -->
+    <canvas id="game-canvas"></canvas>
 
-scene.add(new THREE.HemisphereLight(0x9bcaff,0x182033,2));
-const key = new THREE.DirectionalLight(0xffffff,2.2); key.position.set(2,7,4); scene.add(key);
+    <!-- 2D Red Vignette Flash (Triggered on Blind-Spot Hit) -->
+    <div id="damage-vignette"></div>
 
-const floor = new THREE.Mesh(new THREE.CircleGeometry(5,64),new THREE.MeshStandardMaterial({color:0x122638,roughness:.9}));
-floor.rotation.x=-Math.PI/2; floor.position.y=0; scene.add(floor);
-const grid = new THREE.GridHelper(10,20,0x236078,0x18364b); grid.position.y=.012; scene.add(grid);
-const ring = new THREE.Mesh(new THREE.TorusGeometry(2.8,.025,8,80),new THREE.MeshBasicMaterial({color:0x16d9d0}));
-ring.position.set(0,1.6,-8); scene.add(ring);
+    <!-- 2D Directional Warning Chevrons (Hidden in VR) -->
+    <div id="warn-left" class="dir-chevron left-4 top-1/2 -translate-y-1/2 text-rose-400">
+        <svg width="46" height="64" viewBox="0 0 46 64" fill="none">
+            <path d="M36 8L10 32L36 56" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+    </div>
+    <div id="warn-right" class="dir-chevron right-4 top-1/2 -translate-y-1/2 text-purple-400">
+        <svg width="46" height="64" viewBox="0 0 46 64" fill="none">
+            <path d="M10 8L36 32L10 56" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+    </div>
+    <div id="warn-top" class="dir-chevron top-20 left-1/2 -translate-x-1/2 text-amber-300">
+        <svg width="64" height="42" viewBox="0 0 64 42" fill="none">
+            <path d="M8 32L32 10L56 32" stroke="currentColor" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+    </div>
 
-const target = new THREE.Group(); target.position.set(0,1.6,-9); scene.add(target);
-const core = new THREE.Mesh(new THREE.IcosahedronGeometry(.5,1),new THREE.MeshStandardMaterial({color:0xff315e,emissive:0x8a092b,emissiveIntensity:1.8,metalness:.25,roughness:.25}));
-target.add(core);
-const targetRing = new THREE.Mesh(new THREE.TorusGeometry(.78,.035,8,48),new THREE.MeshBasicMaterial({color:0xff9b42}));
-target.add(targetRing);
+    <!-- 2D HUD (Hidden automatically in VR mode) -->
+    <div id="hud-overlay" class="fixed top-0 left-0 right-0 p-3 sm:p-4 flex justify-between items-start pointer-events-none z-10">
+        <div class="flex flex-col gap-1.5">
+            <div class="flex gap-2 sm:gap-3">
+                <div class="glass-panel rounded-2xl px-3 sm:px-4 py-1.5 sm:py-2 min-w-[84px] sm:min-w-[104px]">
+                    <div class="text-[10px] tracking-widest text-cyan-300 font-bold">スコア</div>
+                    <div id="hud-score" class="font-display text-2xl sm:text-3xl font-black text-white neon-text-cyan">0</div>
+                </div>
+                <div class="glass-panel rounded-2xl px-3 sm:px-4 py-1.5 sm:py-2 min-w-[76px] sm:min-w-[92px]">
+                    <div class="text-[10px] tracking-widest text-amber-300 font-bold">ベスト</div>
+                    <div id="hud-best" class="font-display text-2xl sm:text-3xl font-black text-amber-300">0</div>
+                </div>
+                <div class="glass-panel rounded-2xl px-3 sm:px-4 py-1.5 sm:py-2 min-w-[76px] sm:min-w-[92px] border-rose-500/40">
+                    <div class="text-[10px] tracking-widest text-rose-400 font-bold">ダメージ</div>
+                    <div id="hud-damage" class="font-display text-2xl sm:text-3xl font-black text-rose-400">0</div>
+                </div>
+            </div>
+            <div class="text-[10px] sm:text-xs text-slate-300/90 px-2 py-0.5 rounded-lg bg-slate-950/60 border border-slate-700/50 self-start">
+                死なない（60秒完走） / 視線外ヒット: <span class="text-rose-400 font-bold">-5点</span>
+            </div>
+        </div>
 
-const controllerR = renderer.xr.getController(0);
-scene.add(controllerR);
-const controllerL = renderer.xr.getController(1);
-scene.add(controllerL);
+        <div class="glass-panel rounded-2xl px-3 sm:px-4 py-1.5 sm:py-2 min-w-[96px] sm:min-w-[112px] text-right">
+            <div class="text-[10px] tracking-widest text-pink-300 font-bold">制限時間</div>
+            <div class="flex items-baseline justify-end gap-1">
+                <span id="hud-time" class="font-display text-2xl sm:text-3xl font-black text-white neon-text-pink">60</span>
+                <span class="text-xs text-pink-200 font-bold">秒</span>
+            </div>
+        </div>
+    </div>
 
-function makeRacket(){
- const g=new THREE.Group();
- const handle=new THREE.Mesh(new THREE.CylinderGeometry(.045,.055,.48,12),new THREE.MeshStandardMaterial({color:0x222b38,metalness:.7,roughness:.3}));
- handle.position.y=-.22; g.add(handle);
- const guard=new THREE.Mesh(new THREE.TorusGeometry(.34,.045,10,32),new THREE.MeshStandardMaterial({color:0x38d8d0,metalness:.55,roughness:.25,emissive:0x075b59}));
- guard.position.y=.22; g.add(guard);
- const face=new THREE.Mesh(new THREE.CircleGeometry(.31,32),new THREE.MeshStandardMaterial({color:0x36cfc7,transparent:true,opacity:.24,side:THREE.DoubleSide,emissive:0x08716b,emissiveIntensity:.7}));
- face.position.y=.22; g.add(face);
- const cross1=new THREE.Mesh(new THREE.BoxGeometry(.02,.56,.02),new THREE.MeshBasicMaterial({color:0xbafff7})); cross1.position.y=.22; g.add(cross1);
- const cross2=new THREE.Mesh(new THREE.BoxGeometry(.56,.02,.02),new THREE.MeshBasicMaterial({color:0xbafff7})); cross2.position.y=.22; g.add(cross2);
- g.rotation.x=Math.PI/2;
- return g;
-}
-const racket=makeRacket(); controllerR.add(racket);
+    <!-- Bottom-Right VR Button Container -->
+    <div id="vr-controls" class="fixed bottom-4 right-4 z-20 flex flex-col items-end gap-2">
+        <button id="vr-enter-btn" class="vr-btn rounded-full px-5 py-2.5 text-sm font-display font-bold text-white tracking-wider cursor-pointer">
+            ENTER VR
+        </button>
+        <div id="vr-status" class="text-[11px] text-slate-300 glass-panel rounded-lg px-2.5 py-1 hidden"></div>
+    </div>
 
-const rayLine = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(),new THREE.Vector3(0,0,-1)]);
-const aimLine = new THREE.Line(rayLine,new THREE.LineBasicMaterial({color:0x6ceee7,transparent:true,opacity:.4}));
-camera.add(aimLine); scene.add(camera);
+    <!-- 2D Start / Game Over Overlay -->
+    <div id="menu-overlay" class="fixed inset-0 flex items-center justify-center p-4 z-20 bg-slate-950/65 backdrop-blur-sm">
+        <div class="glass-panel rounded-3xl p-6 sm:p-9 max-w-md w-full text-center">
+            <div class="inline-block px-3 py-1 rounded-full bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 text-xs font-bold tracking-wider mb-3">
+                全6方向ポータル • 60秒 • +10点 / ヒット
+            </div>
+            <h1 id="menu-title" class="font-display text-3xl sm:text-4xl font-black text-white neon-text-cyan mb-2">
+                VR ラケットリフレクト
+            </h1>
+            <p id="menu-subtitle" class="text-slate-300 text-sm mb-5 leading-relaxed">
+                前後・左右・斜め上の6つのポータルから飛んでくる攻撃を、コントローラーからまっすぐ伸びるラケットで跳ね返そう！
+            </p>
 
-let projectiles=[], score=0, lastSpawn=0, running=false, timeLeft=60, gameOver=false;
-let prevPos=new THREE.Vector3(), prevQuat=new THREE.Quaternion(), hasPrev=false;
-const status=document.getElementById('status'), scoreEl=document.getElementById('score');
-const timerEl=document.getElementById('timer');
-const clock=new THREE.Clock();
+            <!-- Final Score Summary (shown after game over) -->
+            <div id="result-box" class="hidden mb-5 rounded-2xl bg-slate-900/80 border border-cyan-400/40 p-4">
+                <div class="text-xs tracking-widest text-cyan-300 font-bold">最終スコア</div>
+                <div id="result-score" class="font-display text-5xl font-black text-amber-300 my-1">0</div>
+                <div class="text-xs text-slate-400 flex justify-center gap-4">
+                    <span>跳ね返した数: <span id="result-hits" class="text-white font-bold">0</span> 回</span>
+                    <span>ダメージ: <span id="result-damage" class="text-rose-400 font-bold">0</span> 回</span>
+                </div>
+            </div>
 
-function spawn(){
- const mesh=new THREE.Mesh(new THREE.SphereGeometry(.16,16,16),new THREE.MeshStandardMaterial({color:0xff315e,emissive:0xff174b,emissiveIntensity:2}));
- const start=new THREE.Vector3((Math.random()-.5)*4,1.0+Math.random()*1.7,-11);
- mesh.position.copy(start); scene.add(mesh);
- const dest=new THREE.Vector3((Math.random()-.5)*1.7,1.1+Math.random()*1.5,0);
- const velocity=dest.clone().sub(start).normalize().multiplyScalar(3.5+Math.random()*1.3);
- projectiles.push({mesh,velocity,alive:true});
-}
-function setStatus(t){status.textContent=t;}
-function getRacketCenter(out){controllerR.getWorldPosition(out); const offset=new THREE.Vector3(0,.22,0).applyQuaternion(controllerR.getWorldQuaternion(new THREE.Quaternion())); return out.add(offset);}
-const tempPos=new THREE.Vector3(), tempQ=new THREE.Quaternion(), tempScale=new THREE.Vector3();
-const vNow=new THREE.Vector3(), vPrev=new THREE.Vector3();
-function reflect(p){
- p.alive=false; scene.remove(p.mesh);
- const glow=new THREE.PointLight(0x35fff0,3,3); glow.position.copy(p.mesh.position); scene.add(glow);
- setTimeout(()=>scene.remove(glow),180);
- score+=10; scoreEl.textContent='SCORE '+score; setStatus('ナイスリターン！ +10');
-}
-function animate(t){
- const dt=Math.min(clock.getDelta(),.04);
- if(running){
-   timeLeft=Math.max(0,timeLeft-dt);
-   timerEl.textContent='TIME '+Math.ceil(timeLeft);
-   if(timeLeft<=0){
-     running=false; gameOver=true;
-     for(const p of projectiles){scene.remove(p.mesh);}
-     projectiles=[];
-     setStatus('終了！ 最終スコア：'+score+'点');
-     document.getElementById('start').textContent='もう一度プレイ';
-     document.getElementById('start').style.display='block';
-   }
-   if(!running){renderer.render(scene,camera);return;}
-   lastSpawn+=dt;
-   if(lastSpawn>1.35){spawn();lastSpawn=0;}
-   for(const p of projectiles){
-     if(!p.alive) continue;
-     p.mesh.position.addScaledVector(p.velocity,dt);
-     p.mesh.rotation.x+=dt*2; p.mesh.rotation.y+=dt*3;
-     if(p.mesh.position.z>1.0){p.alive=false;scene.remove(p.mesh);setStatus('すり抜けた！ 次を狙おう');}
-   }
-   projectiles=projectiles.filter(p=>p.alive);
-   controllerR.getWorldPosition(vNow);
-   controllerR.getWorldQuaternion(tempQ);
-   if(hasPrev){
-     const speed=vNow.distanceTo(vPrev)/Math.max(dt,.001);
-     // Fast controller movement creates a broad, forgiving racket-swipe zone.
-     const center=getRacketCenter(tempPos);
-     for(const p of projectiles){
-       if(!p.alive) continue;
-       const d=p.mesh.position.distanceTo(center);
-       const nearSweep=p.mesh.position.distanceTo(vPrev)<.62 && p.mesh.position.distanceTo(vNow)<.62;
-       if(d<.56 || (speed>1.05 && nearSweep)){reflect(p);}
-     }
-     if(speed>1.4) setStatus('スイング！');
-   }
-   vPrev.copy(vNow); hasPrev=true;
- }
- renderer.render(scene,camera);
-}
-renderer.setAnimationLoop(animate);
+            <div class="flex flex-col gap-3">
+                <button id="start-btn" class="cyber-btn rounded-full py-3.5 px-8 font-bold text-white text-lg tracking-wider cursor-pointer w-full">
+                    スタート
+                </button>
+                <p class="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                    PC / スマホ: マウス移動・ドラッグで照準＆カメラが少し回転します。<br>
+                    VR: ラケットで3Dスタートパネルを叩くかトリガーを押して開始。
+                </p>
+            </div>
+        </div>
+    </div>
 
-document.getElementById('start').addEventListener('click',async()=>{
- try{
-   score=0; timeLeft=60; lastSpawn=0; hasPrev=false; gameOver=false;
-   scoreEl.textContent='SCORE 0'; timerEl.textContent='TIME 60';
-   for(const p of projectiles){scene.remove(p.mesh);} projectiles=[];
-   if(!navigator.xr){setStatus('このブラウザはWebXRに対応していません');return;}
-   const supported=await navigator.xr.isSessionSupported('immersive-vr');
-   if(!supported){setStatus('VRモード非対応です。Meta Questのブラウザで開いてください');return;}
-   const session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor','bounded-floor']});
-   await renderer.xr.setSession(session);
-   running=true; document.getElementById('start').style.display='none';
-   setStatus('60秒スタート！ 右手のラケットで光弾を返そう！');
-   session.addEventListener('end',()=>{running=false;document.getElementById('start').style.display='block';document.getElementById('start').textContent='もう一度プレイ';setStatus(gameOver?'終了！ 最終スコア：'+score+'点':'VRを終了しました。スコア：'+score+'点');});
- }catch(e){setStatus('VR開始に失敗しました。HTTPSで開き、ヘッドセットから起動してください');}
-});
-addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
-</script>
+    <script>
+    (() => {
+        'use strict';
+
+        // ============================================================
+        // 1. CONSTANTS & STATE
+        // ============================================================
+        const GAME_DURATION = 60;
+        const POINTS_PER_HIT = 10;
+        const CHARGE_DURATION = 0.8; // Telegraph charge-up time before orb launch
+        const STORAGE_KEY_BEST = 'vr_racket_reflect_best_score_v2';
+
+        const state = {
+            playing: false,
+            score: 0,
+            hits: 0,
+            damageTaken: 0,
+            bestScore: Number(localStorage.getItem(STORAGE_KEY_BEST)) || 0,
+            timeRemaining: GAME_DURATION,
+            elapsed: 0,
+            spawnTimer: 0.7,
+            isInVR: false,
+            pointerNDC: new THREE.Vector2(0, 0),
+            screenShake: 0,
+            damageFlash: 0,
+            warnLeft: 0,
+            warnRight: 0,
+            warnTop: 0
+        };
+
+        // DOM Elements
+        const canvas = document.getElementById('game-canvas');
+        const damageVignette = document.getElementById('damage-vignette');
+        const hudOverlay = document.getElementById('hud-overlay');
+        const hudScore = document.getElementById('hud-score');
+        const hudBest = document.getElementById('hud-best');
+        const hudDamage = document.getElementById('hud-damage');
+        const hudTime = document.getElementById('hud-time');
+        const menuOverlay = document.getElementById('menu-overlay');
+        const menuTitle = document.getElementById('menu-title');
+        const menuSubtitle = document.getElementById('menu-subtitle');
+        const resultBox = document.getElementById('result-box');
+        const resultScore = document.getElementById('result-score');
+        const resultHits = document.getElementById('result-hits');
+        const resultDamage = document.getElementById('result-damage');
+        const startBtn = document.getElementById('start-btn');
+        const vrEnterBtn = document.getElementById('vr-enter-btn');
+        const vrStatus = document.getElementById('vr-status');
+
+        const warnLeftEl = document.getElementById('warn-left');
+        const warnRightEl = document.getElementById('warn-right');
+        const warnTopEl = document.getElementById('warn-top');
+
+        hudBest.textContent = String(state.bestScore);
+
+        // ============================================================
+        // 2. WEB AUDIO API (Stereo-panned Charge, Hit, Miss, Fanfare)
+        // ============================================================
+        let audioCtx = null;
+
+        function unlockAudio() {
+            if (!audioCtx) {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (AudioContextClass) {
+                    audioCtx = new AudioContextClass();
+                }
+            }
+            if (audioCtx && audioCtx.state === 'suspended') {
+                audioCtx.resume().catch(() => {});
+            }
+        }
+
+        function createPanner(panValue) {
+            if (audioCtx && typeof audioCtx.createStereoPanner === 'function') {
+                const panner = audioCtx.createStereoPanner();
+                panner.pan.value = Math.max(-1, Math.min(1, panValue));
+                panner.connect(audioCtx.destination);
+                return panner;
+            }
+            return audioCtx.destination;
+        }
+
+        // Short directional chime when a portal starts charging
+        function playChargeSound(panValue) {
+            if (!audioCtx) return;
+            const now = audioCtx.currentTime;
+            const dest = createPanner(panValue);
+
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(660, now);
+            osc.frequency.exponentialRampToValueAtTime(1040, now + 0.14);
+
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.linearRampToValueAtTime(0.11, now + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+            osc.connect(gain);
+            gain.connect(dest);
+            osc.start(now);
+            osc.stop(now + 0.2);
+        }
+
+        // Crisp cyber hit sound when deflecting an orb
+        function playHitSound(panValue) {
+            if (!audioCtx) return;
+            const now = audioCtx.currentTime;
+            const dest = createPanner(panValue);
+
+            const osc1 = audioCtx.createOscillator();
+            const gain1 = audioCtx.createGain();
+            osc1.type = 'triangle';
+            osc1.frequency.setValueAtTime(520, now);
+            osc1.frequency.exponentialRampToValueAtTime(1320, now + 0.06);
+            osc1.frequency.exponentialRampToValueAtTime(360, now + 0.16);
+
+            gain1.gain.setValueAtTime(0.001, now);
+            gain1.gain.linearRampToValueAtTime(0.28, now + 0.008);
+            gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+            osc1.connect(gain1);
+            gain1.connect(dest);
+            osc1.start(now);
+            osc1.stop(now + 0.19);
+
+            const osc2 = audioCtx.createOscillator();
+            const gain2 = audioCtx.createGain();
+            osc2.type = 'sine';
+            osc2.frequency.setValueAtTime(1480, now);
+            osc2.frequency.exponentialRampToValueAtTime(2200, now + 0.09);
+
+            gain2.gain.setValueAtTime(0.001, now);
+            gain2.gain.linearRampToValueAtTime(0.12, now + 0.01);
+            gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+
+            osc2.connect(gain2);
+            gain2.connect(dest);
+            osc2.start(now);
+            osc2.stop(now + 0.13);
+        }
+
+        // Subtle low thud when an orb slips past the player
+        function playMissSound() {
+            if (!audioCtx) return;
+            const now = audioCtx.currentTime;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(130, now);
+            osc.frequency.exponentialRampToValueAtTime(52, now + 0.16);
+
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.linearRampToValueAtTime(0.16, now + 0.01);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(now);
+            osc.stop(now + 0.19);
+        }
+
+        // Heavy warning thud for a blind-spot hit (-5 points)
+        function playDamageSound(panValue) {
+            if (!audioCtx) return;
+            const now = audioCtx.currentTime;
+            const dest = createPanner(panValue);
+
+            const osc1 = audioCtx.createOscillator();
+            const gain1 = audioCtx.createGain();
+            osc1.type = 'sawtooth';
+            osc1.frequency.setValueAtTime(145, now);
+            osc1.frequency.exponentialRampToValueAtTime(42, now + 0.28);
+
+            gain1.gain.setValueAtTime(0.001, now);
+            gain1.gain.linearRampToValueAtTime(0.28, now + 0.01);
+            gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+
+            osc1.connect(gain1);
+            gain1.connect(dest);
+            osc1.start(now);
+            osc1.stop(now + 0.32);
+
+            const osc2 = audioCtx.createOscillator();
+            const gain2 = audioCtx.createGain();
+            osc2.type = 'square';
+            osc2.frequency.setValueAtTime(220, now);
+            osc2.frequency.exponentialRampToValueAtTime(95, now + 0.14);
+
+            gain2.gain.setValueAtTime(0.001, now);
+            gain2.gain.linearRampToValueAtTime(0.1, now + 0.008);
+            gain2.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+
+            osc2.connect(gain2);
+            gain2.connect(dest);
+            osc2.start(now);
+            osc2.stop(now + 0.16);
+        }
+
+        function playEndSound() {
+            if (!audioCtx) return;
+            const now = audioCtx.currentTime;
+            [523.25, 392.0, 329.63].forEach((freq, idx) => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(freq, now + idx * 0.1);
+                gain.gain.setValueAtTime(0.001, now + idx * 0.1);
+                gain.gain.linearRampToValueAtTime(0.18, now + idx * 0.1 + 0.01);
+                gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.1 + 0.3);
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.start(now + idx * 0.1);
+                osc.stop(now + idx * 0.1 + 0.32);
+            });
+        }
+
+        // ============================================================
+        // 3. THREE.JS SCENE, CAMERA, RENDERER & LIGHTING
+        // ============================================================
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x050814);
+        scene.fog = new THREE.FogExp2(0x050814, 0.028);
+
+        // Wide FOV so all 6 portals are comfortable to read on flat screens
+        const camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.05, 100);
+        camera.position.set(0, 1.55, 0);
+        scene.add(camera);
+
+        // Translucent red damage flash sphere attached to the camera (visible in VR & non-VR)
+        const vrDamageMat = new THREE.MeshBasicMaterial({
+            color: 0xe11d48,
+            transparent: true,
+            opacity: 0,
+            side: THREE.BackSide,
+            depthTest: false,
+            depthWrite: false
+        });
+        const vrDamageSphere = new THREE.Mesh(new THREE.SphereGeometry(0.45, 16, 12), vrDamageMat);
+        vrDamageSphere.renderOrder = 999;
+        camera.add(vrDamageSphere);
+        leftLight.position.set(-8, 3, -8);
+        scene.add(leftLight);
+
+        const rightLight = new THREE.PointLight(0xa855f7, 1.2, 24);
+        rightLight.position.set(8, 3, -8);
+        scene.add(rightLight);
+
+        // ============================================================
+        // 4. FUTURISTIC NEON CYBER-ARENA
+        // ============================================================
+        const floorGrid = new THREE.GridHelper(44, 44, 0x06b6d4, 0x1e293b);
+        floorGrid.position.y = 0;
+        scene.add(floorGrid);
+
+        const floorPlane = new THREE.Mesh(
+            new THREE.PlaneGeometry(44, 44),
+            new THREE.MeshStandardMaterial({ color: 0x060b1c, roughness: 0.35, metalness: 0.8 })
+        );
+        floorPlane.rotation.x = -Math.PI / 2;
+        floorPlane.position.y = -0.01;
+        scene.add(floorPlane);
+
+        // Semicircle arena floor ring around the player
+        const arenaRing = new THREE.Mesh(
+            new THREE.RingGeometry(11.8, 12.1, 64, 1, 0, Math.PI),
+            new THREE.MeshBasicMaterial({ color: 0x22d3ee, side: THREE.DoubleSide, transparent: true, opacity: 0.45 })
+        );
+        arenaRing.rotation.x = -Math.PI / 2;
+        arenaRing.rotation.z = Math.PI;
+        arenaRing.position.y = 0.02;
+        scene.add(arenaRing);
+
+        // Starfield
+        const starCount = 340;
+        const starPositions = new Float32Array(starCount * 3);
+        for (let i = 0; i < starCount; i++) {
+            const r = 16 + Math.random() * 20;
+            const theta = Math.random() * Math.PI * 2;
+            starPositions[i * 3] = Math.cos(theta) * r;
+            starPositions[i * 3 + 1] = Math.random() * 16 + 0.8;
+            starPositions[i * 3 + 2] = Math.sin(theta) * r;
+        }
+        const starGeo = new THREE.BufferGeometry();
+        starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+        scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xbae6fd, size: 0.1, transparent: true, opacity: 0.75 })));
+
+        // ============================================================
+        // 5. 6 MULTI-DIRECTION NEON SPAWN PORTALS (Semicircle / Dome)
+        // ============================================================
+        const portalConfigs = [
+            { id: 'front',      pos: [0, 2.1, -13.5],    color: 0x22d3ee, pan: 0.0,   zone: 'center' },
+            { id: 'mid-left',   pos: [-6.8, 2.0, -11.2], color: 0xf43f5e, pan: -0.55, zone: 'left'   },
+            { id: 'far-left',   pos: [-11.5, 2.2, -5.8], color: 0xfb7185, pan: -0.95, zone: 'left'   },
+            { id: 'mid-right',  pos: [6.8, 2.0, -11.2],  color: 0xa855f7, pan: 0.55,  zone: 'right'  },
+            { id: 'far-right',  pos: [11.5, 2.2, -5.8],  color: 0xc084fc, pan: 0.95,  zone: 'right'  },
+            { id: 'high-center',pos: [0, 6.2, -10.5],    color: 0xfacc15, pan: 0.0,   zone: 'top'    }
+        ];
+
+        const portals = [];
+        const playerCenter = new THREE.Vector3(0, 1.45, -0.2);
+
+        portalConfigs.forEach((cfg) => {
+            const group = new THREE.Group();
+            group.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
+            group.lookAt(playerCenter);
+
+            const outerMat = new THREE.MeshBasicMaterial({ color: cfg.color });
+            const outerRing = new THREE.Mesh(new THREE.TorusGeometry(1.55, 0.09, 12, 40), outerMat);
+            group.add(outerRing);
+
+            const innerMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6 });
+            const innerRing = new THREE.Mesh(new THREE.TorusGeometry(1.18, 0.045, 10, 32), innerMat);
+            group.add(innerRing);
+
+            // Expanding telegraph ring
+            const chargeRingMat = new THREE.MeshBasicMaterial({ color: cfg.color, transparent: true, opacity: 0, side: THREE.DoubleSide });
+            const chargeRing = new THREE.Mesh(new THREE.RingGeometry(0.95, 1.25, 32), chargeRingMat);
+            group.add(chargeRing);
+
+            // Glowing portal core
+            const coreMat = new THREE.MeshBasicMaterial({ color: cfg.color, transparent: true, opacity: 0.16, side: THREE.DoubleSide });
+            const core = new THREE.Mesh(new THREE.CircleGeometry(1.15, 28), coreMat);
+            group.add(core);
+
+            // Subtle guide beam toward player during charge-up
+            const beamGeo = new THREE.BufferGeometry().setFromPoints([
+                new THREE.Vector3(cfg.pos[0], cfg.pos[1], cfg.pos[2]),
+                new THREE.Vector3(0, 1.45, -0.4)
+            ]);
+            const beamMat = new THREE.LineBasicMaterial({ color: cfg.color, transparent: true, opacity: 0 });
+            const guideBeam = new THREE.Line(beamGeo, beamMat);
+            scene.add(guideBeam);
+
+            scene.add(group);
+            portals.push({
+                cfg,
+                group,
+                outerRing,
+                innerRing,
+                chargeRing,
+                chargeRingMat,
+                coreMat,
+                guideBeam,
+                beamMat,
+                charging: false,
+                chargeTimer: 0
+            });
+        });
+
+        // ============================================================
+        // 6. 3D FLOATING SCOREBOARD (Visible in VR & Non-VR)
+        // ============================================================
+        const scoreCanvas = document.createElement('canvas');
+        scoreCanvas.width = 1024;
+        scoreCanvas.height = 300;
+        const scoreCtx = scoreCanvas.getContext('2d');
+        const scoreTexture = new THREE.CanvasTexture(scoreCanvas);
+
+        const scoreboardMesh = new THREE.Mesh(
+            new THREE.PlaneGeometry(7.2, 2.1),
+            new THREE.MeshBasicMaterial({ map: scoreTexture, transparent: true })
+        );
+        scoreboardMesh.position.set(0, 4.4, -13.2);
+        scene.add(scoreboardMesh);
+
+        function update3DScoreboard() {
+            scoreCtx.clearRect(0, 0, 1024, 300);
+
+            scoreCtx.fillStyle = 'rgba(10, 15, 34, 0.85)';
+            scoreCtx.strokeStyle = '#22d3ee';
+            scoreCtx.lineWidth = 6;
+            scoreCtx.beginPath();
+            scoreCtx.roundRect(12, 12, 1000, 276, 32);
+            scoreCtx.fill();
+            scoreCtx.stroke();
+
+            scoreCtx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+            scoreCtx.lineWidth = 3;
+            scoreCtx.beginPath();
+            scoreCtx.moveTo(260, 40);
+            scoreCtx.lineTo(260, 212);
+            scoreCtx.moveTo(512, 40);
+            scoreCtx.lineTo(512, 212);
+            scoreCtx.moveTo(764, 40);
+            scoreCtx.lineTo(764, 212);
+            scoreCtx.stroke();
+
+            scoreCtx.textAlign = 'center';
+
+            // 制限時間
+            scoreCtx.font = 'bold 28px "M PLUS Rounded 1c", sans-serif';
+            scoreCtx.fillStyle = '#f472b6';
+            scoreCtx.fillText('制限時間', 136, 76);
+            scoreCtx.font = '900 76px Orbitron, sans-serif';
+            scoreCtx.fillStyle = state.timeRemaining <= 10 && state.playing ? '#fb7185' : '#ffffff';
+            scoreCtx.fillText(String(Math.ceil(state.timeRemaining)), 136, 174);
+
+            // スコア
+            scoreCtx.font = 'bold 28px "M PLUS Rounded 1c", sans-serif';
+            scoreCtx.fillStyle = '#22d3ee';
+            scoreCtx.fillText('スコア', 386, 76);
+            scoreCtx.font = '900 76px Orbitron, sans-serif';
+            scoreCtx.fillStyle = '#ffffff';
+            scoreCtx.fillText(String(state.score), 386, 174);
+
+            // ベスト
+            scoreCtx.font = 'bold 28px "M PLUS Rounded 1c", sans-serif';
+            scoreCtx.fillStyle = '#fcd34d';
+            scoreCtx.fillText('ベスト', 638, 76);
+            scoreCtx.font = '900 76px Orbitron, sans-serif';
+            scoreCtx.fillStyle = '#fde047';
+            scoreCtx.fillText(String(state.bestScore), 638, 174);
+
+            // ダメージ
+            scoreCtx.font = 'bold 28px "M PLUS Rounded 1c", sans-serif';
+            scoreCtx.fillStyle = '#fb7185';
+            scoreCtx.fillText('ダメージ', 888, 76);
+            scoreCtx.font = '900 76px Orbitron, sans-serif';
+            scoreCtx.fillStyle = '#f43f5e';
+            scoreCtx.fillText(String(state.damageTaken), 888, 174);
+
+            // Bottom subtle non-lethal rule note
+            scoreCtx.font = 'bold 24px "M PLUS Rounded 1c", sans-serif';
+            scoreCtx.fillStyle = '#cbd5e1';
+            scoreCtx.fillText('死なない（60秒完走） / 視線外ヒット: -5点', 512, 252);
+
+            scoreTexture.needsUpdate = true;
+        }
+        update3DScoreboard();
+
+        // ============================================================
+        // 7. 3D VR START / RESTART PANEL
+        // ============================================================
+        const vrPanelCanvas = document.createElement('canvas');
+        vrPanelCanvas.width = 512;
+        vrPanelCanvas.height = 256;
+        const vrPanelCtx = vrPanelCanvas.getContext('2d');
+        const vrPanelTexture = new THREE.CanvasTexture(vrPanelCanvas);
+
+        const vrStartPanel = new THREE.Mesh(
+            new THREE.PlaneGeometry(1.5, 0.75),
+            new THREE.MeshBasicMaterial({ map: vrPanelTexture, transparent: true, side: THREE.DoubleSide })
+        );
+        vrStartPanel.position.set(0, 1.35, -2.4);
+        vrStartPanel.visible = false;
+        scene.add(vrStartPanel);
+
+        function updateVRPanelText(label, sublabel) {
+            vrPanelCtx.clearRect(0, 0, 512, 256);
+            vrPanelCtx.fillStyle = 'rgba(12, 20, 44, 0.92)';
+            vrPanelCtx.strokeStyle = '#22d3ee';
+            vrPanelCtx.lineWidth = 8;
+            vrPanelCtx.beginPath();
+            vrPanelCtx.roundRect(10, 10, 492, 236, 28);
+            vrPanelCtx.fill();
+            vrPanelCtx.stroke();
+
+            vrPanelCtx.textAlign = 'center';
+            vrPanelCtx.font = '900 54px "M PLUS Rounded 1c", sans-serif';
+            vrPanelCtx.fillStyle = '#67e8f9';
+            vrPanelCtx.fillText(label, 256, 118);
+
+            vrPanelCtx.font = 'bold 24px "M PLUS Rounded 1c", sans-serif';
+            vrPanelCtx.fillStyle = '#e2e8f0';
+            vrPanelCtx.fillText(sublabel, 256, 180);
+            vrPanelTexture.needsUpdate = true;
+        }
+        updateVRPanelText('スタート', 'ラケットで叩くかトリガー');
+
+        // ============================================================
+        // 8. 3D CYBER-RACKET (Mounted STRAIGHT along -Z axis)
+        // ============================================================
+        function createCyberRacket() {
+            const racketGroup = new THREE.Group();
+
+            const handleGeo = new THREE.CylinderGeometry(0.022, 0.028, 0.34, 16);
+            handleGeo.rotateX(Math.PI / 2);
+            const handle = new THREE.Mesh(
+                handleGeo,
+                new THREE.MeshStandardMaterial({
+                    color: 0x0f172a,
+                    emissive: 0x0284c7,
+                    emissiveIntensity: 0.35,
+                    metalness: 0.7,
+                    roughness: 0.3
+                })
+            );
+            handle.position.set(0, 0, -0.17);
+            racketGroup.add(handle);
+
+            const collar = new THREE.Mesh(
+                new THREE.TorusGeometry(0.032, 0.008, 12, 24),
+                new THREE.MeshBasicMaterial({ color: 0x22d3ee })
+            );
+            collar.position.set(0, 0, -0.34);
+            racketGroup.add(collar);
+
+            const headCenterZ = -0.62;
+            const frame = new THREE.Mesh(
+                new THREE.TorusGeometry(0.3, 0.024, 16, 48),
+                new THREE.MeshStandardMaterial({
+                    color: 0x22d3ee,
+                    emissive: 0x06b6d4,
+                    emissiveIntensity: 0.9,
+                    metalness: 0.5,
+                    roughness: 0.2
+                })
+            );
+            frame.position.set(0, 0, headCenterZ);
+            racketGroup.add(frame);
+
+            const face = new THREE.Mesh(
+                new THREE.CircleGeometry(0.285, 32),
+                new THREE.MeshBasicMaterial({
+                    color: 0x38bdf8,
+                    transparent: true,
+                    opacity: 0.28,
+                    side: THREE.DoubleSide
+                })
+            );
+            face.position.set(0, 0, headCenterZ);
+            racketGroup.add(face);
+
+            const stringMat = new THREE.LineBasicMaterial({ color: 0xa5f3fc, transparent: true, opacity: 0.7 });
+            for (let i = -2; i <= 2; i++) {
+                const offset = i * 0.09;
+                const chord = Math.sqrt(Math.max(0, 0.285 * 0.285 - offset * offset));
+                racketGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+                    new THREE.Vector3(offset, -chord, headCenterZ),
+                    new THREE.Vector3(offset, chord, headCenterZ)
+                ]), stringMat));
+                racketGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+                    new THREE.Vector3(-chord, offset, headCenterZ),
+                    new THREE.Vector3(chord, offset, headCenterZ)
+                ]), stringMat));
+            }
+
+            const hitAnchor = new THREE.Object3D();
+            hitAnchor.position.set(0, 0, headCenterZ);
+            racketGroup.add(hitAnchor);
+
+            return { group: racketGroup, hitAnchor };
+        }
+
+        const desktopRacket = createCyberRacket();
+        scene.add(desktopRacket.group);
+
+        const vrControllers = [];
+        for (let i = 0; i < 2; i++) {
+            const controller = renderer.xr.getController(i);
+            const racketObj = createCyberRacket();
+            controller.add(racketObj.group);
+            controller.visible = false;
+
+            controller.addEventListener('connected', (event) => {
+                controller.visible = true;
+                controller.userData.inputSource = event.data;
+            });
+            controller.addEventListener('disconnected', () => {
+                controller.visible = false;
+                controller.userData.inputSource = null;
+            });
+            controller.addEventListener('selectstart', () => {
+                unlockAudio();
+                if (state.isInVR && !state.playing) {
+                    startGame();
+                }
+            });
+
+            scene.add(controller);
+            vrControllers.push({ controller, racket: racketObj });
+        }
+
+        function triggerHaptic(controller, strength = 0.85, duration = 55) {
+            const source = controller && controller.userData && controller.userData.inputSource;
+            if (source && source.gamepad && source.gamepad.hapticActuators && source.gamepad.hapticActuators.length > 0) {
+                try {
+                    source.gamepad.hapticActuators[0].pulse(strength, duration);
+                } catch (e) {}
+            }
+        }
+
+        // ============================================================
+        // 9. ORBS, PARTICLES & FLOATING "+10" SPRITES
+        // ============================================================
+        const orbs = [];
+        const particles = [];
+        const floatingSprites = [];
+
+        const orbGeo = new THREE.SphereGeometry(0.19, 20, 20);
+        const particleGeo = new THREE.BoxGeometry(0.055, 0.055, 0.055);
+
+        const plusTenCanvas = document.createElement('canvas');
+        plusTenCanvas.width = 256;
+        plusTenCanvas.height = 128;
+        const ptCtx = plusTenCanvas.getContext('2d');
+        ptCtx.font = '900 84px Orbitron, sans-serif';
+        ptCtx.textAlign = 'center';
+        ptCtx.textBaseline = 'middle';
+        ptCtx.shadowColor = '#facc15';
+        ptCtx.shadowBlur = 18;
+        ptCtx.fillStyle = '#fde047';
+        ptCtx.fillText('+10', 128, 64);
+        const plusTenTexture = new THREE.CanvasTexture(plusTenCanvas);
+
+        const minusFiveCanvas = document.createElement('canvas');
+        minusFiveCanvas.width = 256;
+        minusFiveCanvas.height = 128;
+        const mfCtx = minusFiveCanvas.getContext('2d');
+        mfCtx.font = '900 84px Orbitron, sans-serif';
+        mfCtx.textAlign = 'center';
+        mfCtx.textBaseline = 'middle';
+        mfCtx.shadowColor = '#f43f5e';
+        mfCtx.shadowBlur = 18;
+        mfCtx.fillStyle = '#fb7185';
+        mfCtx.fillText('-5', 128, 64);
+        const minusFiveTexture = new THREE.CanvasTexture(minusFiveCanvas);
+            const color = portal.cfg.color;
+            const mat = new THREE.MeshStandardMaterial({
+                color,
+                emissive: color,
+                emissiveIntensity: 1.35,
+                roughness: 0.15,
+                metalness: 0.3
+            });
+
+            const mesh = new THREE.Mesh(orbGeo, mat);
+            const sx = portal.cfg.pos[0];
+            const sy = portal.cfg.pos[1];
+            const sz = portal.cfg.pos[2];
+            mesh.position.set(sx, sy, sz);
+
+            const targetX = (Math.random() - 0.5) * 1.1;
+            const targetY = 1.2 + Math.random() * 0.65;
+            const targetZ = -0.3;
+
+            const dir = new THREE.Vector3(targetX - sx, targetY - sy, targetZ - sz).normalize();
+            const speedBoost = 1 + (state.elapsed / GAME_DURATION) * 0.4;
+            const speed = (6.2 + Math.random() * 2.2) * speedBoost;
+
+            scene.add(mesh);
+            orbs.push({
+                mesh,
+                mat,
+                vel: dir.multiplyScalar(speed),
+                deflected: false,
+                radius: 0.24,
+                zone: portal.cfg.zone,
+                pan: portal.cfg.pan
+            });
+        }
+
+        function spawnHitParticles(position) {
+            for (let i = 0; i < 16; i++) {
+                const mat = new THREE.MeshBasicMaterial({
+                    color: i % 2 === 0 ? 0x22d3ee : 0xfde047,
+                    transparent: true,
+                    opacity: 1
+                });
+                const mesh = new THREE.Mesh(particleGeo, mat);
+                mesh.position.copy(position);
+                const vel = new THREE.Vector3(
+                    (Math.random() - 0.5) * 5.5,
+                    (Math.random() - 0.2) * 5.0,
+                    (Math.random() - 0.5) * 5.5
+                );
+                scene.add(mesh);
+                particles.push({ mesh, mat, vel, life: 1.0 });
+            }
+        }
+
+        function spawnPlusTenSprite(position) {
+            const mat = new THREE.SpriteMaterial({ map: plusTenTexture, transparent: true, opacity: 1 });
+            const sprite = new THREE.Sprite(mat);
+            sprite.position.copy(position);
+            sprite.position.y += 0.25;
+            sprite.scale.set(0.65, 0.325, 1);
+            scene.add(sprite);
+            floatingSprites.push({ sprite, mat, life: 1.0 });
+        }
+
+        function spawnMinusFiveSprite(position) {
+            const mat = new THREE.SpriteMaterial({ map: minusFiveTexture, transparent: true, opacity: 1 });
+            const sprite = new THREE.Sprite(mat);
+            sprite.position.copy(position);
+            sprite.position.y += 0.2;
+            sprite.scale.set(0.75, 0.375, 1);
+            scene.add(sprite);
+            floatingSprites.push({ sprite, mat, life: 1.2 });
+        }
+        }
+
+        // ============================================================
+        // 10. GAME FLOW
+        // ============================================================
+        function startGame() {
+            unlockAudio();
+            playStartSound();
+
+            state.playing = true;
+            state.score = 0;
+            state.hits = 0;
+            state.damageTaken = 0;
+            state.timeRemaining = GAME_DURATION;
+            state.elapsed = 0;
+            state.spawnTimer = 0.5;
+            state.damageFlash = 0;
+            state.warnLeft = 0;
+            state.warnRight = 0;
+            state.warnTop = 0;
+
+            clearEntities();
+            hudScore.textContent = '0';
+            hudDamage.textContent = '0';
+            hudTime.textContent = String(GAME_DURATION);
+            damageVignette.classList.remove('active');
+            vrDamageMat.opacity = 0;
+            menuOverlay.classList.add('hidden');
+            vrStartPanel.visible = false;
+            update3DScoreboard();
+        }
+
+        function endGame() {
+            state.playing = false;
+            state.timeRemaining = 0;
+            playEndSound();
+
+            if (state.score > state.bestScore) {
+                state.bestScore = state.score;
+                localStorage.setItem(STORAGE_KEY_BEST, String(state.bestScore));
+                hudBest.textContent = String(state.bestScore);
+            }
+
+            hudTime.textContent = '0';
+            update3DScoreboard();
+
+            warnLeftEl.classList.remove('active');
+            warnRightEl.classList.remove('active');
+            warnTopEl.classList.remove('active');
+
+            if (state.isInVR) {
+                updateVRPanelText(`スコア: ${state.score}`, '叩くかトリガーでリスタート');
+                vrStartPanel.visible = true;
+            } else {
+                menuTitle.textContent = 'タイムアップ！';
+                menuSubtitle.textContent = 'おつかれさまでした！ハイスコア更新に挑戦しよう。';
+                resultScore.textContent = String(state.score);
+                resultHits.textContent = String(state.hits);
+                resultDamage.textContent = String(state.damageTaken);
+                resultBox.classList.remove('hidden');
+                startBtn.textContent = 'もう一度遊ぶ';
+                menuOverlay.classList.remove('hidden');
+            }
+        }
+
+        startBtn.addEventListener('click', startGame);
+
+        // ============================================================
+        // 11. WEBXR VR SESSION SETUP
+        // ============================================================
+        function showVRStatus(msg) {
+            vrStatus.textContent = msg;
+            vrStatus.classList.remove('hidden');
+            setTimeout(() => vrStatus.classList.add('hidden'), 3500);
+        }
+
+        let currentSession = null;
+
+        async function toggleVRSession() {
+            unlockAudio();
+            if (!('xr' in navigator)) {
+                showVRStatus('このブラウザはWebXRに対応していません');
+                return;
+            }
+            if (currentSession) {
+                await currentSession.end();
+                return;
+            }
+            try {
+                const supported = await navigator.xr.isSessionSupported('immersive-vr');
+                if (!supported) {
+                    showVRStatus('VRヘッドセットが見つかりません');
+                    return;
+                }
+                const session = await navigator.xr.requestSession('immersive-vr', {
+                    optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking']
+                });
+                currentSession = session;
+
+                session.addEventListener('end', () => {
+                    currentSession = null;
+                    state.isInVR = false;
+                    vrEnterBtn.textContent = 'ENTER VR';
+                    desktopRacket.group.visible = true;
+                    hudOverlay.classList.remove('hidden');
+                    vrStartPanel.visible = false;
+                    if (!state.playing) menuOverlay.classList.remove('hidden');
+                });
+
+                await renderer.xr.setSession(session);
+                state.isInVR = true;
+                vrEnterBtn.textContent = 'EXIT VR';
+                desktopRacket.group.visible = false;
+                hudOverlay.classList.add('hidden');
+                menuOverlay.classList.add('hidden');
+
+                if (!state.playing) {
+                    updateVRPanelText('スタート', 'ラケットで叩くかトリガー');
+                    vrStartPanel.visible = true;
+                }
+            } catch (err) {
+                showVRStatus('VRセッションを開始できませんでした');
+            }
+        }
+
+        vrEnterBtn.addEventListener('click', toggleVRSession);
+
+        // ============================================================
+        // 12. DESKTOP / MOBILE FALLBACK INPUT
+        // ============================================================
+        function handlePointer(clientX, clientY) {
+            state.pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+            state.pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+        }
+
+        window.addEventListener('pointermove', (e) => handlePointer(e.clientX, e.clientY));
+        window.addEventListener('pointerdown', (e) => {
+            unlockAudio();
+            handlePointer(e.clientX, e.clientY);
+        });
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // ============================================================
+        // 13. MAIN LOOP
+        // ============================================================
+        const clock = new THREE.Clock();
+        const tmpRacketPos = new THREE.Vector3();
+        const tmpForward = new THREE.Vector3();
+        const tmpTargetPos = new THREE.Vector3();
+        const tmpCamPos = new THREE.Vector3();
+        const tmpCamDir = new THREE.Vector3();
+        const tmpToOrb = new THREE.Vector3();
+        const BLIND_SPOT_COS_THRESHOLD = Math.cos(50 * Math.PI / 180); // ~50 degrees
+                    .filter((c) => c.controller.visible)
+                    .map((c) => ({ racket: c.racket, controller: c.controller }));
+            }
+            return [{ racket: desktopRacket, controller: null }];
+        }
+
+        function animate() {
+            const dt = Math.min(clock.getDelta(), 0.05);
+
+            // Rotate all 6 portals & handle telegraph charge-up
+            for (const portal of portals) {
+                portal.outerRing.rotation.z += dt * (portal.charging ? 2.8 : 0.45);
+                portal.innerRing.rotation.z -= dt * (portal.charging ? 3.5 : 0.7);
+
+                if (portal.charging) {
+                    portal.chargeTimer -= dt;
+                    const progress = 1 - Math.max(0, portal.chargeTimer / CHARGE_DURATION);
+                    const scale = 1 + progress * 0.55;
+                    portal.chargeRing.scale.set(scale, scale, 1);
+                    portal.chargeRingMat.opacity = Math.sin(progress * Math.PI) * 0.9;
+                    portal.coreMat.opacity = 0.2 + progress * 0.65;
+                    portal.beamMat.opacity = progress * 0.4;
+
+                    if (portal.chargeTimer <= 0) {
+                        portal.charging = false;
+                        portal.chargeRingMat.opacity = 0;
+                        portal.beamMat.opacity = 0;
+                        portal.coreMat.opacity = 0.16;
+                        launchOrbFromPortal(portal);
+                    }
+                }
+            }
+
+            // Desktop slight camera pan so all 6 portals are easily readable
+            if (!state.isInVR) {
+                const targetYaw = -state.pointerNDC.x * 0.34;
+                const targetPitch = state.pointerNDC.y * 0.18;
+                camera.rotation.order = 'YXZ';
+                camera.rotation.y += (targetYaw - camera.rotation.y) * Math.min(1, dt * 8);
+                camera.rotation.x += (targetPitch - camera.rotation.x) * Math.min(1, dt * 8);
+
+                const gripX = state.pointerNDC.x * 1.15 + 0.12;
+                const gripY = 1.2 + state.pointerNDC.y * 0.62;
+                const gripZ = -0.35;
+
+                desktopRacket.group.position.lerp(new THREE.Vector3(gripX, gripY, gripZ), 1 - Math.exp(-22 * dt));
+                tmpTargetPos.set(state.pointerNDC.x * 5.2, 1.55 + state.pointerNDC.y * 2.8, -6.5);
+                desktopRacket.group.lookAt(tmpTargetPos);
+                desktopRacket.group.rotateY(Math.PI);
+
+                if (state.screenShake > 0) {
+                    state.screenShake = Math.max(0, state.screenShake - dt * 4);
+                    camera.position.x = (Math.random() - 0.5) * state.screenShake * 0.08;
+                    camera.position.y = 1.55 + (Math.random() - 0.5) * state.screenShake * 0.08;
+                } else {
+                    camera.position.set(0, 1.55, 0);
+                }
+            }
+
+            // Decay 2D warning chevrons
+            if (state.warnLeft > 0) {
+                state.warnLeft -= dt;
+                warnLeftEl.classList.add('active');
+            } else {
+                warnLeftEl.classList.remove('active');
+            }
+            if (state.warnRight > 0) {
+                state.warnRight -= dt;
+                warnRightEl.classList.add('active');
+            } else {
+                warnRightEl.classList.remove('active');
+            }
+            if (state.warnTop > 0) {
+                state.warnTop -= dt;
+                warnTopEl.classList.add('active');
+            } else {
+                warnTopEl.classList.remove('active');
+            }
+
+            // Decay blind-spot damage red flash (2D vignette + 3D VR sphere)
+            if (state.damageFlash > 0) {
+                state.damageFlash = Math.max(0, state.damageFlash - dt * 2.8);
+                vrDamageMat.opacity = state.damageFlash * 0.42;
+                if (!state.isInVR) {
+                    damageVignette.style.opacity = String(Math.min(1, state.damageFlash));
+                    damageVignette.classList.add('active');
+                }
+            } else {
+                vrDamageMat.opacity = 0;
+                damageVignette.classList.remove('active');
+                damageVignette.style.opacity = '0';
+            }
+                }
+            }
+
+            if (state.playing) {
+                state.elapsed += dt;
+                const prevSec = Math.ceil(state.timeRemaining);
+                state.timeRemaining -= dt;
+                const newSec = Math.ceil(Math.max(0, state.timeRemaining));
+
+                if (newSec !== prevSec) {
+                    hudTime.textContent = String(newSec);
+                    update3DScoreboard();
+                }
+
+                if (state.timeRemaining <= 0) {
+                    endGame();
+                }
+
+                // Multi-direction spawning (occasional double-launch in the final 20 seconds)
+                state.spawnTimer -= dt;
+                if (state.spawnTimer <= 0) {
+                    const available = portals.filter((p) => !p.charging);
+                    if (available.length > 0) {
+                        const first = available[Math.floor(Math.random() * available.length)];
+                        triggerPortalCharge(first);
+
+                        // Final 20 seconds excitement: 35% chance to charge a second portal from another angle
+                        if (state.timeRemaining <= 20 && available.length > 1 && Math.random() < 0.35) {
+                            const remaining = available.filter((p) => p !== first);
+                            const second = remaining[Math.floor(Math.random() * remaining.length)];
+                            triggerPortalCharge(second);
+                        }
+                    }
+
+                    const baseInterval = Math.max(0.75, 1.55 - (state.elapsed / GAME_DURATION) * 0.65);
+                    state.spawnTimer = baseInterval + Math.random() * 0.35;
+                }
+            }
+
+            // Update Orbs & Check Deflection
+            for (let i = orbs.length - 1; i >= 0; i--) {
+                const orb = orbs[i];
+                orb.mesh.position.addScaledVector(orb.vel, dt);
+
+                if (!orb.deflected && state.playing) {
+                // Missed orb / Blind-spot damage check
+                if (!orb.deflected && orb.mesh.position.z > 0.35) {
+                    // Compare camera forward direction with direction to the orb
+                    camera.getWorldPosition(tmpCamPos);
+                    camera.getWorldDirection(tmpCamDir);
+                    tmpToOrb.subVectors(orb.mesh.position, tmpCamPos).normalize();
+                    const dot = tmpCamDir.dot(tmpToOrb);
+
+                    if (state.playing && dot < BLIND_SPOT_COS_THRESHOLD) {
+                        // Blind-spot hit! Non-lethal: deduct 5 points (floor 0), increment damage count
+                        state.score = Math.max(0, state.score - 5);
+                        state.damageTaken += 1;
+                        hudScore.textContent = String(state.score);
+                        hudDamage.textContent = String(state.damageTaken);
+                        update3DScoreboard();
+
+                        state.damageFlash = 1.0;
+                        state.screenShake = Math.max(state.screenShake, 0.9);
+                        playDamageSound(orb.pan);
+                        spawnMinusFiveSprite(orb.mesh.position);
+
+                        // Stronger haptic pulse on VR controllers
+                        if (state.isInVR) {
+                            for (const item of activeRackets) {
+                                triggerHaptic(item.controller, 1.0, 140);
+                            }
+                        }
+                    } else {
+                        // Normal front miss
+                        playMissSound();
+                    }
+
+                    scene.remove(orb.mesh);
+                    orbs.splice(i, 1);
+                    continue;
+                }
+
+                if (orb.mesh.position.length() > 30 || orb.mesh.position.y < -1) {
+                    scene.remove(orb.mesh);
+                    orbs.splice(i, 1);
+                }
+            }
+
+            // Update Spark Particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.vel.y -= 6.5 * dt;
+                p.mesh.position.addScaledVector(p.vel, dt);
+                p.mesh.rotation.x += dt * 6;
+                p.mesh.rotation.y += dt * 6;
+                p.life -= dt * 2.2;
+                p.mat.opacity = Math.max(0, p.life);
+                if (p.life <= 0) {
+                    scene.remove(p.mesh);
+                    particles.splice(i, 1);
+                }
+            }
+
+            // Update Floating "+10" Sprites
+            for (let i = floatingSprites.length - 1; i >= 0; i--) {
+                const f = floatingSprites[i];
+                f.sprite.position.y += dt * 0.9;
+                f.life -= dt * 1.4;
+                f.mat.opacity = Math.max(0, f.life);
+                if (f.life <= 0) {
+                    scene.remove(f.sprite);
+                    floatingSprites.splice(i, 1);
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+
+        window.onload = function () {
+            renderer.setAnimationLoop(animate);
+        };
+    })();
+    </script>
 </body>
 </html>
