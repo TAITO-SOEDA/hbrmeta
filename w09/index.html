@@ -483,15 +483,20 @@ AFRAME.registerComponent('gun-controller', {
       muzzle.position.set(0, 0, -r.len);
       const flash = new THREE.Mesh(new THREE.SphereGeometry(r.fs, 8, 6), flashMat);
       flash.position.set(0, 0, -r.len - 0.02); flash.visible = false;
-      r.g.position.z = r.len;            // 銃口がコントローラー先端(=レーザーの始点)に来るよう後ろへ下げる
       r.g.add(muzzle); r.g.add(flash);
-      r.g.userData.muzzle = muzzle; r.g.userData.flash = flash;
+      r.g.userData.muzzle = muzzle; r.g.userData.flash = flash; r.g.userData.len = r.len;
       r.g.visible = false; self.root.add(r.g); self.groups.push(r.g);
     });
   },
   setVisible: function (v) { this.root.visible = v; },
   showWeapon: function () {
     for (let i = 0; i < this.groups.length; i++) this.groups[i].visible = (i === state.weapon);
+    this.updateLaser();
+  },
+  // プレイ中はレーザーの始点を銃口に移す(メニュー中は手元のまま)
+  updateLaser: function () {
+    const play = !!(G.core && G.core.handPlay), z = play ? -this.groups[state.weapon].userData.len : 0;
+    this.el.setAttribute('raycaster', 'origin', { x: 0, y: 0.0005, z: z });
   },
   press: function () {
     if (!G.canShoot()) return;
@@ -769,12 +774,12 @@ AFRAME.registerComponent('game-core', {
   },
   applyHandModel: function () {
     const m = G.right && G.right.getObject3D('mesh');
-    if (m) m.visible = true;   // コントローラー本体は常に表示(先端から撃つ)
+    if (m) m.visible = !this.handPlay;   // プレイ中は銃だけ見せる(銃口から撃つ)
   },
   setHandMode: function (mode) {
     this.handPlay = (mode === 'play');
     G.right.setAttribute('raycaster', { objects: this.handPlay ? '.noclick' : '.clickable', lineOpacity: this.handPlay ? 0.3 : 1 });
-    G.gun.setVisible(this.handPlay); G.gun.firing = false;
+    G.gun.setVisible(this.handPlay); G.gun.firing = false; G.gun.updateLaser();
     this.applyHandModel();
   },
   showCenter: function (text, sec) {
