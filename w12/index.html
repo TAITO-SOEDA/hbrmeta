@@ -34,22 +34,27 @@ const RacerLogic = (function () {
   // ---- 難易度設定 -------------------------------------------------
   const DIFFICULTIES = {
     easy:   { key: 'easy',   label: 'やさしい', lapLength: 1100, width: 18, minRadius: 55, amp: [0.10, 0.06, 0.03],
-              playerMax: 26, grip: 22, accel: 9,  aiMin: 0.78, aiMax: 0.90, aiCorner: 0.82 },
+              playerMax: 26, grip: 22, accel: 9,  aiMin: 0.78, aiMax: 0.90, aiCorner: 0.82, hairpins: 0, hpMin: 0, hpMax: 0 },
     normal: { key: 'normal', label: 'ふつう',   lapLength: 1500, width: 14, minRadius: 42, amp: [0.16, 0.10, 0.05],
-              playerMax: 32, grip: 19, accel: 10, aiMin: 0.88, aiMax: 0.98, aiCorner: 0.90 },
+              playerMax: 32, grip: 19, accel: 10, aiMin: 0.88, aiMax: 0.98, aiCorner: 0.90, hairpins: 2, hpMin: 9, hpMax: 19 },
     hard:   { key: 'hard',   label: 'むずかしい', lapLength: 1800, width: 11, minRadius: 32, amp: [0.22, 0.14, 0.08],
-              playerMax: 38, grip: 17, accel: 11, aiMin: 0.92, aiMax: 1.00, aiCorner: 0.96 }
+              playerMax: 38, grip: 17, accel: 11, aiMin: 0.92, aiMax: 1.00, aiCorner: 0.96, hairpins: 4, hpMin: 8, hpMax: 18 }
   };
   const AI_NAMES = ['はやて', 'ひなた', 'りゅう', 'さくら', 'かいと', 'みお', 'そうた'];
   const AI_COLORS = ['#e53935', '#1e88e5', '#fdd835', '#43a047', '#8e24aa', '#fb8c00', '#00acc1'];
 
-  function playerParams(diffKey, comfort) {
+  // lockR: ふつうのハンドルで曲がれる最小の半径(m)。これより急なカーブはドリフトが必要
+  function playerParams(diffKey, comfort, vehicle) {
     const D = DIFFICULTIES[diffKey] || DIFFICULTIES.normal;
-    return {
+    const P = {
       maxSpeed: D.playerMax, grip: D.grip, accel: D.accel, brake: 22, coast: 2.0,
       yawCap: comfort ? 0.95 : 1.25, driftCap: comfort ? 1.35 : 1.9,
-      yawAccel: comfort ? 4.5 : 7, offroad: false
+      yawAccel: comfort ? 4.5 : 7, lockR: 28, offroad: false, vehicle: vehicle === 'bike' ? 'bike' : 'car'
     };
+    if (P.vehicle === 'bike') { // かるくてダッシュが強い・すべりやすい・小回りがきく
+      P.accel *= 1.25; P.brake *= 1.15; P.grip *= 0.92; P.yawCap *= 1.1; P.driftCap *= 1.1; P.yawAccel *= 1.25; P.lockR = 22;
+    }
+    return P;
   }
 
   // ---- コース生成 ---------------------------------------------------
@@ -130,26 +135,80 @@ const RacerLogic = (function () {
     };
   }
 
+  // 曲率が 1/minRadius を超える区間(=ヘアピン)を探す
+  function findHairpins(T, D) {
+    const N = T.N, th = 1 / 22;
+    let s0 = -1;
+    for (let i = 0; i < N; i++) if (!(T.curv[i] > th)) { s0 = i; break; }
+    const out = [];
+    if (s0 < 0) return out;
+    let cur = null, gap = 0;
+    const close = () => { out.push({ i0: cur.i0, i1: cur.i1, s0: cur.i0 * T.ds, sEnd: cur.i1 * T.ds, minR: 1 / cur.maxK }); cur = null; gap = 0; };
+    for (let k = 1; k <= N; k++) {
+      const i = (s0 + k) % N;
+      if (T.curv[i] > th) {
+        if (!cur) cur = { i0: i, i1: i, maxK: T.curv[i] }; else { cur.i1 = i; cur.maxK = Math.max(cur.maxK, T.curv[i]); }
+        gap = 0;
+      } else if (cur && ++gap > 18) close();
+    }
+    if (cur) close();
+    return out;
+  }
+  // 3点から出した実際の最小半径(道幅より小さいと内側が折れ返る)
+  function minDiscreteRadius(T) {
+    let mr = 1e9; const N = T.N;
+    for (let i = 0; i < N; i++) {
+      const a = (i + N - 1) % N, b = (i + 1) % N;
+      const ax = T.x[i] - T.x[a], az = T.z[i] - T.z[a], bx = T.x[b] - T.x[i], bz = T.z[b] - T.z[i];
+      const cr = Math.abs(ax * bz - az * bx), la = Math.hypot(ax, az), lb = Math.hypot(bx, bz), lc = Math.hypot(T.x[b] - T.x[a], T.z[b] - T.z[a]);
+      mr = Math.min(mr, la * lb * lc / (2 * cr + 1e-9));
+    }
+    return mr;
+  }
+  function hairpinsOk(T, D) {
+    const n = D.hairpins || 0;
+    T.discR = minDiscreteRadius(T);
+    const why = (m) => { (generateTrack.why = generateTrack.why || {})[m] = (generateTrack.why[m] || 0) + 1; return false; };
+    if (T.discR < T.width * 0.5 * 1.45) return why('discR');
+    if (n === 0) return T.hairpins.length === 0 && T.minRadius >= D.minRadius;
+    if (T.hairpins.length !== n) return why('count');
+    for (const h of T.hairpins) {
+      if (h.minR < D.hpMin || h.minR > D.hpMax) return why('minR');
+      const dStart = Math.min(h.s0, T.L - h.sEnd, Math.abs(h.s0 - T.L), Math.abs(h.sEnd));
+      if (h.s0 < 160 || h.sEnd > T.L - 80) return why('pos'); // スタート直線の近くには置かない
+    }
+    return true;
+  }
+
   function generateTrack(seed, diffKey) {
     const D = DIFFICULTIES[diffKey] || DIFFICULTIES.normal;
     const rand = mulberry32(seed >>> 0);
     const ph = [rand() * TAU, rand() * TAU, rand() * TAU];
     const stretch = 0.8 + rand() * 0.4;
     const mirror = rand() < 0.5 ? -1 : 1;
+    const nH = D.hairpins || 0;
     let track = null;
-    for (let attempt = 0; attempt < 70; attempt++) {
-      const sc = Math.max(0.1, 1 - attempt * 0.013);
+    const maxAttempts = nH ? 1500 : 70;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const sc = nH ? Math.max(0.3, 1 - Math.floor(attempt / 12) * 0.015) : Math.max(0.1, 1 - attempt * 0.013);
       const M = 1440;
       const X = new Float64Array(M), Z = new Float64Array(M);
+      // ヘアピン: 角度方向に細い「舌」を出すと、先端が急カーブになる
+      const bumps = [];
+      const base = rand() * TAU;
+      for (let k = 0; k < nH; k++) bumps.push({ a0: base + ((k + 0.5 + (rand() - 0.5) * 0.4) / nH) * TAU, w: 0.13 + rand() * 0.05, A: 0.3 + rand() * 0.4 });
       for (let i = 0; i < M; i++) {
         const a = (i / M) * TAU;
         let r = 1;
         for (let q = 0; q < 3; q++) r += D.amp[q] * sc * Math.cos((q + 2) * a + ph[q]);
+        for (let k = 0; k < bumps.length; k++) { const u = angDiff(a, bumps[k].a0) / bumps[k].w; r += bumps[k].A * Math.exp(-u * u); }
         X[i] = r * Math.cos(a) * stretch;
         Z[i] = (r * Math.sin(a) / stretch) * mirror;
       }
       track = buildTrack(X, Z, D, seed, diffKey);
-      if (track.minRadius >= D.minRadius) break;
+      track.hairpins = findHairpins(track, D);
+      track.attempts = attempt + 1;
+      if (hairpinsOk(track, D)) { track.ok = true; break; }
     }
     return track;
   }
@@ -221,6 +280,7 @@ const RacerLogic = (function () {
     c.steerEff += (dirIn - c.steerEff) * Math.min(1, (drifting ? 14 : 10) * dt);
     const vv = Math.max(c.v, 5);
     let cap = drifting ? Math.min(P.driftCap, P.grip * 1.7 / vv) : Math.min(P.yawCap, P.grip / vv);
+    if (!drifting && P.lockR) cap = Math.min(cap, Math.max(c.v, 6) / P.lockR);
     if (off) cap *= 0.8;
     const spd = clamp(c.v / 4, 0.15, 1);
     const targetYaw = -c.steerEff * cap * spd; // 右(正)で th が減る
@@ -421,6 +481,12 @@ const RacerLogic = (function () {
       case 'tutorialEnd':
         if (s.screen !== 'tutorial') return s;
         n.screen = 'main'; return n;
+      case 'openVehicle':
+        if (s.mode !== 'title' || s.screen !== 'main') return s;
+        n.screen = 'vehicle'; return n;
+      case 'vehicleBack':
+        if (s.screen !== 'vehicle') return s;
+        n.screen = 'main'; return n;
       case 'start':
         if (s.mode === 'playing' && !s.paused) return s;
         n.mode = 'playing'; n.phase = 'countdown'; n.paused = false; n.screen = 'main'; return n;
@@ -455,6 +521,7 @@ const RacerLogic = (function () {
     let v = 0, ii = 0;
     for (const p of parts) {
       const hs = [p.sx / 2, p.sy / 2, p.sz / 2];
+      const rc = p.ry ? Math.cos(p.ry) : 1, rs = p.ry ? Math.sin(p.ry) : 0;
       for (const f of FACES) {
         const n = f[0], u = f[1], w = f[2];
         const hn = Math.abs(n[0]) * hs[0] + Math.abs(n[1]) * hs[1] + Math.abs(n[2]) * hs[2];
@@ -463,10 +530,12 @@ const RacerLogic = (function () {
         const base = v;
         const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
         for (const c of corners) {
-          position[v * 3] = p.cx + n[0] * hn + u[0] * c[0] * hu + w[0] * c[1] * hv;
+          const ox = n[0] * hn + u[0] * c[0] * hu + w[0] * c[1] * hv;
+          const oz = n[2] * hn + u[2] * c[0] * hu + w[2] * c[1] * hv;
+          position[v * 3] = p.cx + ox * rc + oz * rs;
           position[v * 3 + 1] = p.cy + n[1] * hn + u[1] * c[0] * hu + w[1] * c[1] * hv;
-          position[v * 3 + 2] = p.cz + n[2] * hn + u[2] * c[0] * hu + w[2] * c[1] * hv;
-          normal[v * 3] = n[0]; normal[v * 3 + 1] = n[1]; normal[v * 3 + 2] = n[2];
+          position[v * 3 + 2] = p.cz - ox * rs + oz * rc;
+          normal[v * 3] = n[0] * rc + n[2] * rs; normal[v * 3 + 1] = n[1]; normal[v * 3 + 2] = -n[0] * rs + n[2] * rc;
           color[v * 3] = p.r; color[v * 3 + 1] = p.g; color[v * 3 + 2] = p.b;
           v++;
         }
@@ -497,6 +566,28 @@ const RacerLogic = (function () {
       box(-hw, 1.0, 0, 0.9, 2, 0.9, 0.85, 0.15, 0.15),
       box(hw, 1.0, 0, 0.9, 2, 0.9, 0.85, 0.15, 0.15)
     ]);
+  }
+
+  // ドリフトカーブの手前に置く注意看板(オレンジの板)
+  function signsMesh(T) {
+    const parts = [], hw = T.width / 2, tmp = {};
+    for (const h of T.hairpins) {
+      for (const off of [90, 60, 30]) {
+        sampleTrack(T, h.s0 - off, tmp);
+        const ry = thFromTangent(tmp.tx, tmp.tz);
+        for (const side of [-1, 1]) {
+          const d = (hw + 5.5) * side;
+          const cx = tmp.x + tmp.nx * d, cz = tmp.z + tmp.nz * d;
+          const fx = -Math.sin(ry), fz = -Math.cos(ry); // 進行方向
+          const bx = cx - fx * 0.09, bz = cz - fz * 0.09;
+          parts.push({ cx, cy: 1.3, cz, sx: 0.16, sy: 2.6, sz: 0.16, r: 0.3, g: 0.3, b: 0.3, ry });
+          parts.push({ cx, cy: 2.9, cz, sx: 2.6, sy: 1.5, sz: 0.12, r: 1.0, g: 0.38, b: 0.0, ry });
+          parts.push({ cx: cx - fx * 0.09, cy: 3.15, cz: cz - fz * 0.09, sx: 0.3, sy: 0.7, sz: 0.06, r: 0.02, g: 0.02, b: 0.02, ry });
+          parts.push({ cx: cx - fx * 0.09, cy: 2.55, cz: cz - fz * 0.09, sx: 0.3, sy: 0.28, sz: 0.06, r: 0.02, g: 0.02, b: 0.02, ry });
+        }
+      }
+    }
+    return parts.length ? boxMesh(parts) : null;
   }
 
   // 道路メッシュ(頂点カラー)
@@ -614,7 +705,7 @@ const RacerLogic = (function () {
   return {
     LAPS, SLIDE_COUNT, DIFFICULTIES, AI_NAMES, AI_COLORS,
     clamp, lerp, angDiff, wrapS, wrapDiff, mulberry32,
-    playerParams, generateTrack, sampleTrack, sampleVLimit, thFromTangent, locate,
+    playerParams, generateTrack, findHairpins, signsMesh, sampleTrack, sampleVLimit, thFromTangent, locate,
     newCar, stepCar, applyBoundary, wheelAngle, steerFromAngle,
     gridSlot, makeAI, aiThink, stepAI, aiPose, fastForwardAI, carCollide,
     playerRank, formatTime, sanitizeScores, insertScore, buildResults, countdownLabel,
@@ -634,12 +725,12 @@ const RacerLogic = (function () {
   // ============ 状態(1か所) ============
   const state = Object.assign(R.initialState(), { race: null });
   const G = {};          // 参照置き場(シーン要素など)
-  const input = { accel: false, brake: false, drift: false, stick: 0, sticks: { left: 0, right: 0 },
+  const input = { rear: false, accel: false, brake: false, drift: false, stick: 0, sticks: { left: 0, right: 0 },
     keyUp: false, keyDown: false, keyL: false, keyR: false, keyDrift: false, wheelSteer: 0, wheelValid: false };
 
   // ============ 保存(localStorage) ============
   const Save = {
-    data: { scores: { easy: [], normal: [], hard: [] }, floor: 0, comfort: true, tutorialSeen: false, difficulty: 'normal' },
+    data: { scores: { easy: [], normal: [], hard: [] }, floor: 0, comfort: true, tutorialSeen: false, difficulty: 'normal', vehicle: 'car' },
     load() {
       try {
         const t = localStorage.getItem(SAVE_KEY);
@@ -650,6 +741,7 @@ const RacerLogic = (function () {
         if (typeof o.comfort === 'boolean') this.data.comfort = o.comfort;
         if (typeof o.tutorialSeen === 'boolean') this.data.tutorialSeen = o.tutorialSeen;
         if (R.DIFFICULTIES[o.difficulty]) this.data.difficulty = o.difficulty;
+        if (o.vehicle === 'car' || o.vehicle === 'bike') this.data.vehicle = o.vehicle;
       } catch (e) { /* 保存できない環境でも遊べる */ }
     },
     save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.data)); } catch (e) { } }
@@ -883,7 +975,9 @@ const RacerLogic = (function () {
       el.addEventListener('bbuttonup', () => { input.brake = false; });
       el.addEventListener('triggerdown', () => { input.drift = true; SFX.init(); });
       el.addEventListener('triggerup', () => { input.drift = false; });
-      el.addEventListener('xbuttondown', () => G.togglePause());
+      // Xボタンを押している間だけ うしろ向きの視点。Yボタン = ポーズ
+      el.addEventListener('xbuttondown', () => { input.rear = true; });
+      el.addEventListener('xbuttonup', () => { input.rear = false; });
       el.addEventListener('ybuttondown', () => G.togglePause());
       el.addEventListener('thumbstickmoved', (e) => {
         input.sticks[hand] = e.detail.x;
@@ -1030,6 +1124,8 @@ const RacerLogic = (function () {
     const road = new THREE.Mesh(bufGeom(R.buildRoad(T)), new THREE.MeshLambertMaterial({ vertexColors: true }));
     road.frustumCulled = false;
     add(road);
+    const sg = R.signsMesh(T);
+    if (sg) { const sm = new THREE.Mesh(bufGeom(sg), new THREE.MeshLambertMaterial({ vertexColors: true })); sm.frustumCulled = false; add(sm); }
     const sc = R.generateScenery(T, seed);
     const rr = R.mulberry32(seed ^ 0xabcdef), col = new THREE.Color();
     // 木(幹+葉)
@@ -1113,7 +1209,7 @@ const RacerLogic = (function () {
     G.car = R.newCar(TMP.x + TMP.nx * g.d, TMP.z + TMP.nz * g.d, R.thFromTangent(TMP.tx, TMP.tz));
     G.loc = { idx: 0, d: 0, along: 0, s: 0 };
     R.locate(T, G.car.x, G.car.z, 0, T.N >> 1, G.loc);
-    G.P = R.playerParams(state.difficulty, Save.data.comfort);
+    G.P = R.playerParams(state.difficulty, Save.data.comfort, Save.data.vehicle);
     G.inp = { accel: false, brake: false, drift: false, steer: 0, stick: 0 };
     state.race = { t: 0, prog: g.prog, prevS: G.loc.s, lapCount: 0, lapStart: 0, lapTimes: [], finishT: -1, rank: 1, results: null, scoreRank: 0, myRank: 1 };
     G.cdT = 0; G.cdLabel = ''; G.bumpCd = 0; G.hudT = 0; G.rankT = 0; G.popupT = 0; G.msgT = 0; G.wheelVis = 0; G.wheelAngle = 0;
@@ -1133,16 +1229,27 @@ const RacerLogic = (function () {
   }
   // 車を動かすのではなく、世界を逆に動かす(カメラ=リグは動かさない)
   function applyView() {
-    const c = G.car, cs = Math.cos(c.th), sn = Math.sin(c.th);
+    const c = G.car, th = c.th + (G.rear ? Math.PI : 0), cs = Math.cos(th), sn = Math.sin(th);
     const w = G.world.object3D;
     w.position.set(-(c.x * cs - c.z * sn), 0, -(c.x * sn + c.z * cs));
-    w.rotation.y = -c.th;
+    w.rotation.y = -th;
   }
   function recenter() {
     const o = G.cam.object3D;
     _e.setFromQuaternion(o.quaternion, 'YXZ');
     G.drive.object3D.position.set(o.position.x, 0, o.position.z);
     G.drive.object3D.rotation.y = _e.y;
+  }
+  // 乗り物の見た目(車: ボンネット+ハンドル / バイク: タンク+バー)
+  function applyVehicleLook() {
+    const bike = Save.data.vehicle === 'bike';
+    G.carParts.forEach((e) => { e.object3D.visible = !bike; });
+    G.bikeParts.forEach((e) => { e.object3D.visible = bike; });
+    G.hood.setAttribute('material', 'color', bike ? '#1e88e5' : '#ec407a');
+    G.hood.object3D.scale.set(bike ? 0.18 : 1, 1, 1);
+    G.wheelRing.object3D.visible = !bike; G.wheelStem.object3D.visible = !bike;
+    G.wheelBar.object3D.scale.set(bike ? 2.2 : 1, 1, 1);
+    G.dash.object3D.scale.set(bike ? 0.5 : 1, 1, 1);
   }
   function applyFloor() { G.rig.object3D.position.y = Save.data.floor; }
 
@@ -1151,20 +1258,24 @@ const RacerLogic = (function () {
     const c = G.cockpit;
     const mat = (col) => ({ color: col, roughness: 1, metalness: 0 });
     const box = (pos, w, h, d, col, rot) => { const e = mk(c, 'a-box', { position: pos, width: w, height: h, depth: d, material: mat(col) }); if (rot) e.setAttribute('rotation', rot); return e; };
-    box('0 0.78 -0.85', 1.7, 0.14, 0.5, '#202028');                 // ダッシュボード
+    G.dash = box('0 0.78 -0.85', 1.7, 0.14, 0.5, '#202028');       // ダッシュボード
     G.hood = box('0 0.72 -1.8', 1.7, 0.12, 1.3, '#ec407a');          // ボンネット
-    box('-0.82 1.25 -0.7', 0.07, 0.95, 0.07, '#202028', '18 0 0');   // Aピラー
-    box('0.82 1.25 -0.7', 0.07, 0.95, 0.07, '#202028', '18 0 0');
-    box('0 1.74 -0.58', 1.7, 0.07, 0.35, '#202028');                 // フロントヘッダー
-    box('-0.95 0.7 0.1', 0.1, 0.4, 1.5, '#202028');                  // ドア
-    box('0.95 0.7 0.1', 0.1, 0.4, 1.5, '#202028');
-    box('0 0.55 0.9', 1.9, 0.5, 0.1, '#202028');                     // 背もたれの後ろ
+    G.carParts = [];
+    G.carParts.push(box('-0.82 1.25 -0.7', 0.07, 0.95, 0.07, '#202028', '18 0 0'));   // Aピラー
+    G.carParts.push(box('0.82 1.25 -0.7', 0.07, 0.95, 0.07, '#202028', '18 0 0'));
+    G.carParts.push(box('0 1.74 -0.58', 1.7, 0.07, 0.35, '#202028'));                 // フロントヘッダー
+    G.carParts.push(box('-0.95 0.7 0.1', 0.1, 0.4, 1.5, '#202028'));                  // ドア
+    G.carParts.push(box('0.95 0.7 0.1', 0.1, 0.4, 1.5, '#202028'));
+    G.carParts.push(box('0 0.55 0.9', 1.9, 0.5, 0.1, '#202028'));                     // 背もたれの後ろ
+    // バイク用: 細いタンクとメーター台
+    G.bikeParts = [box('0 0.86 -0.78', 0.34, 0.2, 0.55, '#202028'), box('0 0.78 -1.35', 0.2, 0.2, 0.9, '#1e88e5')];
+    G.bikeParts.forEach((e) => { e.object3D.visible = false; });
     // ハンドル(両手の位置に追従して回る)
     G.wheel = mk(c, 'a-entity', { position: '0 0.95 -0.55', rotation: '-62 0 0' });
     G.wheelSpin = mk(G.wheel, 'a-entity', {});
-    mk(G.wheelSpin, 'a-torus', { radius: 0.17, 'radius-tubular': 0.024, 'segments-radial': 8, 'segments-tubular': 24, material: mat('#111114') });
-    mk(G.wheelSpin, 'a-box', { width: 0.34, height: 0.035, depth: 0.035, material: mat('#3a3a44') });
-    mk(G.wheelSpin, 'a-box', { position: '0 -0.085 0', width: 0.035, height: 0.17, depth: 0.035, material: mat('#3a3a44') });
+    G.wheelRing = mk(G.wheelSpin, 'a-torus', { radius: 0.17, 'radius-tubular': 0.024, 'segments-radial': 8, 'segments-tubular': 24, material: mat('#111114') });
+    G.wheelBar = mk(G.wheelSpin, 'a-box', { width: 0.34, height: 0.035, depth: 0.035, material: mat('#3a3a44') });
+    G.wheelStem = mk(G.wheelSpin, 'a-box', { position: '0 -0.085 0', width: 0.035, height: 0.17, depth: 0.035, material: mat('#3a3a44') });
     mk(G.wheelSpin, 'a-cylinder', { radius: 0.045, height: 0.05, rotation: '90 0 0', material: mat('#ec407a') });
     // 速度表示(ダッシュボード)
     G.speedLabel = mk(c, 'a-entity', { position: '0.5 0.9 -0.78', rotation: '-45 0 0', 'jp-text': { value: '0 km/h', width: 0.5, height: 0.14, size: 0.08, color: '#9be7ff', align: 'right', outline: false, bg: 'rgba(0,0,0,0.5)' } });
@@ -1179,6 +1290,7 @@ const RacerLogic = (function () {
     const h = G.hud = mk(G.cam, 'a-entity', {});
     G.timeLabel = mk(h, 'a-entity', { position: '-0.62 0.4 -1.4', 'jp-text': { value: 'タイム 0:00.00', width: 0.82, height: 0.2, size: 0.095, color: '#ffffff', align: 'left', bg: 'rgba(0,0,0,0.5)' } });
     G.lapLabel = mk(h, 'a-entity', { position: '0.62 0.37 -1.4', 'jp-text': { value: 'ラップ 1/3\n順位 1位/8人', width: 0.82, height: 0.27, size: 0.085, color: '#ffffff', align: 'left', bg: 'rgba(0,0,0,0.5)' } });
+    G.rearLabel = mk(h, 'a-entity', { position: '0 -0.38 -1.6', visible: false, 'jp-text': { value: 'うしろ', width: 0.6, height: 0.18, size: 0.1, color: '#ffffff', bg: 'rgba(0,0,0,0.55)' } });
     G.popup = mk(h, 'a-entity', { position: '0 0.3 -2.2', visible: false, 'jp-text': { value: '', width: 1.5, height: 0.55, size: 0.17, color: '#ffe066', bg: 'rgba(0,0,0,0.6)' } });
     G.msg = mk(h, 'a-entity', { position: '0 0.12 -2.2', visible: false, 'jp-text': { value: '', width: 1.3, height: 0.22, size: 0.12, color: '#ffffff', bg: 'rgba(0,0,0,0.55)' } });
     // カウントダウン(運転席に固定=ボンネットの先に見える)
@@ -1256,14 +1368,38 @@ const RacerLogic = (function () {
     });
     slide((g) => { // 5 そのほか
       line(g, 'そのほか', 0.7, 0.24, '#ffd84a', 0, 'center');
-      line(g, 'X・Yボタン ＝ ポーズ（中に「終了」あり）', 0.3, 0.17);
-      line(g, 'ダッシュボードの 小さな ボタンも', -0.05, 0.17);
-      line(g, '  レーザーを むけて おせます', -0.4, 0.17);
-      line(g, 'ゆかの高さ・酔い対策は タイトルで せってい', -0.8, 0.16, '#cfe8ff');
+      line(g, 'Xボタン ＝ おしている間 うしろが見える', 0.4, 0.16);
+      line(g, 'Yボタン ＝ ポーズ（中に「終了」あり）', 0.1, 0.16);
+      line(g, 'ダッシュボードの 小さな ボタンも おせます', -0.22, 0.15);
+      line(g, 'オレンジの かんばんの あとは きゅうカーブ！', -0.52, 0.15, '#ffe066');
+      line(g, 'ドリフトで まがろう（ふつう・むずかしい）', -0.8, 0.15, '#ffe066');
     });
     G.tutPrev = btn(U, 'もどる', -1.5, -1.2, 1.1, 0.34, 0.15, '#37474f', 'slide', -1);
     G.tutSkip = btn(U, 'スキップ', 0, -1.2, 1.2, 0.34, 0.13, '#37474f', 'tutskip');
     G.tutNext = btn(U, 'つぎへ', 1.5, -1.2, 1.4, 0.34, 0.16, '#2e9e44', 'slide', 1);
+    // ---- のりもの えらび ----
+    const V = P.vehicle = mk(ui, 'a-entity', { position: '0 1.65 ' + PANEL_Z });
+    bgPlane(V, 4.4, 2.8, '#0b2a45', 0.95);
+    txt(V, 'のりものを えらぼう', 0, 1.05, 4.0, 0.42, 0.24, '#ffd84a');
+    // 車のイラスト
+    const carI = mk(V, 'a-entity', { position: '-1.1 0.55 0.02' });
+    mk(carI, 'a-box', { position: '0 -0.05 0', width: 1.5, height: 0.32, depth: 0.04, material: { shader: 'flat', color: '#ec407a' } });
+    mk(carI, 'a-box', { position: '0.05 0.2 0', width: 0.8, height: 0.28, depth: 0.04, material: { shader: 'flat', color: '#f48fb1' } });
+    mk(carI, 'a-circle', { position: '-0.45 -0.24 0.01', radius: 0.17, segments: 16, material: { shader: 'flat', color: '#111114' } });
+    mk(carI, 'a-circle', { position: '0.45 -0.24 0.01', radius: 0.17, segments: 16, material: { shader: 'flat', color: '#111114' } });
+    // バイクのイラスト
+    const bikeI = mk(V, 'a-entity', { position: '1.1 0.55 0.02' });
+    mk(bikeI, 'a-circle', { position: '-0.5 -0.2 0', radius: 0.26, segments: 20, material: { shader: 'flat', color: '#111114' } });
+    mk(bikeI, 'a-circle', { position: '0.5 -0.2 0', radius: 0.26, segments: 20, material: { shader: 'flat', color: '#111114' } });
+    mk(bikeI, 'a-box', { position: '0 0.02 0.01', width: 0.8, height: 0.16, depth: 0.04, material: { shader: 'flat', color: '#1e88e5' } });
+    mk(bikeI, 'a-box', { position: '0.42 0.28 0.01', width: 0.06, height: 0.5, depth: 0.04, rotation: '0 0 -15', material: { shader: 'flat', color: '#90caf9' } });
+    G.vehBtn = {};
+    G.vehBtn.car = btn(V, 'くるま', -1.1, -0.2, 1.7, 0.46, 0.2, '#ec407a', 'vehicle', 'car');
+    G.vehBtn.bike = btn(V, 'バイク', 1.1, -0.2, 1.7, 0.46, 0.2, '#1e88e5', 'vehicle', 'bike');
+    txt(V, 'ハンドルが 安定。力もち', -1.1, -0.55, 2.0, 0.24, 0.1, '#cfe8ff');
+    txt(V, 'ダッシュが つよく 小回りが きく', 1.1, -0.55, 2.0, 0.24, 0.1, '#cfe8ff');
+    G.vehNote = txt(V, 'えらぶと すぐに カウントダウン！', 0, -0.88, 4.0, 0.26, 0.12, '#ffe066');
+    btn(V, 'もどる', 0, -1.2, 1.2, 0.34, 0.14, '#37474f', 'vehBack');
     // ---- ポーズ ----
     const Z = P.pause = mk(ui, 'a-entity', { position: '0 1.95 ' + PANEL_Z });
     bgPlane(Z, 3.6, 2.3, '#0b2a45', 0.94);
@@ -1300,7 +1436,7 @@ const RacerLogic = (function () {
       G.diffBtn[k].components['ui-button'] && G.diffBtn[k].components['ui-button'].setStyle(k === state.difficulty ? '#ffd54f' : '#2b4a66', k === state.difficulty ? '#1a1a1a' : '#ffffff');
     }
     const D = R.DIFFICULTIES[state.difficulty];
-    setLabel(G.courseInfo, 'コース: 1周 ' + D.lapLength + 'm × 3周   ライバル 7人');
+    setLabel(G.courseInfo, 'コース: 1周 ' + D.lapLength + 'm × 3周   ライバル 7人' + (D.hairpins ? '   ドリフトカーブ ' + D.hairpins + 'か所' : ''));
     const fl = Save.data.floor, fs = 'ゆかの高さ ' + (fl >= 0 ? '+' : '−') + Math.round(Math.abs(fl) * 100) + 'cm';
     setLabel(G.floorLbl, fs); setLabel(G.floorLbl2, fs);
     if (G.comfortBtn.components['ui-button']) G.comfortBtn.components['ui-button'].setLabelText('酔い対策: ' + (Save.data.comfort ? 'ON' : 'OFF'));
@@ -1319,12 +1455,13 @@ const RacerLogic = (function () {
   }
   function syncScreens() {
     const m = state.mode;
-    const title = m === 'title' && state.screen === 'main', tut = m === 'title' && state.screen === 'tutorial';
+    const title = m === 'title' && state.screen === 'main', tut = m === 'title' && state.screen === 'tutorial', veh = m === 'title' && state.screen === 'vehicle';
     const pause = m === 'playing' && state.paused, result = m === 'result', playing = m === 'playing';
-    setPanel(P.title, title); setPanel(P.tutorial, tut); setPanel(P.pause, pause); setPanel(P.result, result);
+    setPanel(P.title, title); setPanel(P.tutorial, tut); setPanel(P.vehicle, veh); setPanel(P.pause, pause); setPanel(P.result, result);
     setPanel(P.mini, playing && !pause);
     G.hud.object3D.visible = playing && !pause;
-    G.hood.object3D.visible = !(title || tut || result);
+    G.hood.object3D.visible = !(title || tut || result || veh);
+    if (!playing || pause) setRear(false);
     G.wheel.object3D.visible = playing;
     G.speedLabel.object3D.visible = playing;
     if (!playing) G.count.object3D.visible = false;
@@ -1332,6 +1469,15 @@ const RacerLogic = (function () {
     updateTitleTexts();
     refreshLasers();
     if (!(playing && !pause)) SFX.silence();
+    applyVehicleLook();
+  }
+  // うしろ視点(Xボタンを押している間)。車内は隠して、世界だけを180度まわす
+  function setRear(on) {
+    if (G.rear === on) return;
+    G.rear = on;
+    G.cockpit.object3D.visible = !on;
+    G.rearLabel.object3D.visible = on;
+    applyView();
   }
   function updateTutorial() {
     const last = state.slide === R.SLIDE_COUNT - 1, toStart = state.then === 'start';
@@ -1350,8 +1496,13 @@ const RacerLogic = (function () {
     Save.data.difficulty = k; Save.save();
     newCourse(k, rndSeed());
   }
+  function chooseVehicle(v) {
+    Save.data.vehicle = v === 'bike' ? 'bike' : 'car'; Save.save();
+    G.P = R.playerParams(state.difficulty, Save.data.comfort, Save.data.vehicle);
+    startRace();
+  }
   function startRace() {
-    SFX.init(); recenter(); setupGrid(true);
+    SFX.init(); recenter(); setRear(false); setupGrid(true);
     G.count.object3D.visible = false;
     dispatch({ type: 'start' });
     G.cdT = 0; G.cdLabel = '';
@@ -1361,7 +1512,7 @@ const RacerLogic = (function () {
     const toStart = state.then === 'start';
     dispatch({ type: 'tutorialEnd' });
     Save.data.tutorialSeen = true; Save.save();
-    if (toStart) startRace();
+    if (toStart) dispatch({ type: 'openVehicle' });
   }
   function togglePause() {
     if (state.mode !== 'playing') return;
@@ -1387,15 +1538,17 @@ const RacerLogic = (function () {
       case 'diff': selectDifficulty(arg); break;
       case 'start':
         if (!Save.data.tutorialSeen) dispatch({ type: 'openTutorial', then: 'start' });
-        else startRace();
+        else dispatch({ type: 'openVehicle' });
         break;
+      case 'vehicle': chooseVehicle(arg); break;
+      case 'vehBack': dispatch({ type: 'vehicleBack' }); break;
       case 'tutorial': dispatch({ type: 'openTutorial', then: 'title' }); break;
       case 'slide':
         if (+arg > 0 && state.slide === R.SLIDE_COUNT - 1) endTutorial();
         else dispatch({ type: 'slide', delta: +arg });
         break;
       case 'tutskip': endTutorial(); break;
-      case 'comfort': Save.data.comfort = !Save.data.comfort; Save.save(); G.P = R.playerParams(state.difficulty, Save.data.comfort); updateTitleTexts(); break;
+      case 'comfort': Save.data.comfort = !Save.data.comfort; Save.save(); G.P = R.playerParams(state.difficulty, Save.data.comfort, Save.data.vehicle); updateTitleTexts(); break;
       case 'recenter': recenter(); break;
       case 'floor': Save.data.floor = R.clamp(Math.round((Save.data.floor + (+arg)) * 100) / 100, -0.6, 0.6); Save.save(); applyFloor(); updateTitleTexts(); break;
       case 'pause': if (state.mode === 'playing' && !state.paused) dispatch({ type: 'pause' }); break;
@@ -1551,6 +1704,7 @@ const RacerLogic = (function () {
     if (dt > 0.05) dt = 0.05;
     G.uiT = (G.uiT || 0) + dt;
     updateWheel(dt);
+    setRear(!!input.rear && state.mode === 'playing' && !state.paused);
     if (state.mode === 'playing') {
       if (!state.paused) {
         if (G.cdT < 5) updateCount(dt);
@@ -1579,7 +1733,7 @@ const RacerLogic = (function () {
     G.scene.addEventListener('enter-vr', () => { SFX.init(); G.titleNote = null; updateTitleTexts(); setTimeout(recenter, 700); });
     G.scene.addEventListener('exit-vr', () => { if (state.mode === 'playing' && !state.paused) dispatch({ type: 'pause' }); SFX.silence(); });
     // 机の上でのテスト用(キーボード): 矢印/WASD=運転、Space=ドリフト、P=ポーズ
-    const kmap = { ArrowUp: 'keyUp', KeyW: 'keyUp', ArrowDown: 'keyDown', KeyS: 'keyDown', ArrowLeft: 'keyL', KeyA: 'keyL', ArrowRight: 'keyR', KeyD: 'keyR', Space: 'keyDrift' };
+    const kmap = { ArrowUp: 'keyUp', KeyW: 'keyUp', ArrowDown: 'keyDown', KeyS: 'keyDown', ArrowLeft: 'keyL', KeyA: 'keyL', ArrowRight: 'keyR', KeyD: 'keyR', Space: 'keyDrift', KeyC: 'rear' };
     window.addEventListener('keydown', (e) => {
       SFX.init();
       if (kmap[e.code]) { input[kmap[e.code]] = true; e.preventDefault(); }

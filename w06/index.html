@@ -4,12 +4,12 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Quest 3 VR Flight</title>
 <style>
-html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#83cfff;font-family:system-ui,sans-serif}canvas{display:block}#panel{position:fixed;z-index:5;left:12px;top:12px;color:#102235;background:#ffffffdf;padding:12px 14px;border-radius:12px;max-width:min(360px,calc(100vw - 48px));font-size:14px}button{font:inherit;font-weight:700;border:0;border-radius:9px;padding:10px 14px;background:#075985;color:white;margin:4px 4px 4px 0}#status{font-weight:700;margin-bottom:6px}#help{font-size:12px;line-height:1.5}#error{color:#a11;white-space:pre-wrap}#vr{position:fixed;right:12px;top:12px;z-index:6}#hud{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:4;background:#061a2ddd;color:white;padding:8px 14px;border-radius:10px;font-size:13px;display:none}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#83cfff;font-family:system-ui,sans-serif}canvas{display:block}#panel{position:fixed;z-index:5;left:12px;top:12px;color:#102235;background:#ffffffdf;padding:12px 14px;border-radius:12px;max-width:min(360px,calc(100vw - 48px));font-size:14px}button{font:inherit;font-weight:700;border:0;border-radius:9px;padding:10px 14px;background:#075985;color:white;margin:4px 4px 4px 0}#status{font-weight:700;margin-bottom:6px}#help{font-size:12px;line-height:1.5}#error{color:#a11;white-space:pre-wrap}#vr{position:fixed;left:50%;bottom:22px;top:auto;right:auto;transform:translateX(-50%);z-index:99999;font-size:22px;padding:18px 30px;min-width:230px;min-height:64px;border:3px solid white;box-shadow:0 4px 18px #0008;touch-action:manipulation;pointer-events:auto;cursor:pointer}#hud{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);z-index:4;background:#061a2ddd;color:white;padding:8px 14px;border-radius:10px;font-size:13px;display:none}
 </style>
 </head>
 <body>
 <div id="panel"><div id="status">飛行機の前にいます</div><div id="help">飛行機のドア付近で「搭乗する」を押してください。搭乗後、エンジン始動→スロットルを上げて離陸します。VRではコントローラーのトリガーでも操作できます。</div><div><button id="board">搭乗する</button><button id="engine">エンジン始動</button><button id="exit">降りる</button></div><div id="error"></div></div>
-<button id="vr">VR表示開始</button><div id="hud">速度 0 kt　高度 0 m　エンジン停止</div>
+<button id="vr" type="button">VR表示開始</button><div id="hud">速度 0 kt　高度 0 m　エンジン停止</div>
 <script type="module">
 import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
 const statusEl=document.querySelector('#status'),helpEl=document.querySelector('#help'),errorEl=document.querySelector('#error'),hud=document.querySelector('#hud');
@@ -51,7 +51,8 @@ try{
  function board(){if(boarded)return;boarded=true;rig.position.set(0,2.05,-1.2);camera.position.set(0,0,0);camera.rotation.set(0,0,0);setStatus();helpEl.textContent='エンジン始動を押してください。スロットルは画面のボタンまたは右コントローラーのスティック上下、操縦は左スティックで操作します。';}
  function exitPlane(){boarded=false;flight=false;engineOn=false;throttle=0;rig.position.set(0,1.65,8);camera.position.set(0,0,0);setStatus();}
  document.querySelector('#board').onclick=board;document.querySelector('#engine').onclick=()=>{if(boarded){engineOn=true;setStatus()}};document.querySelector('#exit').onclick=exitPlane;
- document.querySelector('#vr').onclick=async()=>{
+ const vrButton=document.querySelector('#vr');
+ vrButton.addEventListener('click',async()=>{
   errorEl.textContent='VRを起動しています…';
   try{
     if(!window.isSecureContext) throw new Error('安全な接続(HTTPS)で開いてください。');
@@ -65,7 +66,7 @@ try{
     errorEl.textContent='VR開始エラー: '+(e?.message||String(e));
     console.error('WebXR start failed',e);
   }
-};
+ });
  // Controller trigger: board when outside; start engine when inside. Thumbsticks steer/throttle.
  const controllers=[renderer.xr.getController(0),renderer.xr.getController(1)];controllers.forEach((c,i)=>{rig.add(c);c.addEventListener('selectstart',()=>{if(!boarded)board();else if(!engineOn){engineOn=true;setStatus()}else if(throttle<.15)throttle=.25});});
  const temp=new THREE.Vector3();
