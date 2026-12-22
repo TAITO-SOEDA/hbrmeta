@@ -32,15 +32,15 @@ for(const x of [-5,0,5]){const lamp=new T.PointLight(0xffd29b,1.8,20);lamp.posit
 const mat=(c,r=.5,m=0)=>new T.MeshStandardMaterial({color:c,roughness:r,metalness:m});function box(w,h,d,m,x,y,z){let o=new T.Mesh(new T.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;scene.add(o);return o}
 box(48,.25,70,mat(0x172338),0,-.23,-8);
 // Polished maple lane, individual boards, side gutters and foul line.
-box(6,.18,14,mat(0x5b3522,.34),0,-.02,-5.5);
+box(5,.18,14,mat(0x5b3522,.34),0,-.02,-5.5);
 const woodA=mat(0xc58a4f,.27),woodB=mat(0xd29a5d,.3),woodC=mat(0xb97b43,.3);
-for(let i=0;i<20;i++){const x=-2.85+i*.3;box(.294,.018,13.82,[woodA,woodB,woodA,woodC][i%4],x,.078,-5.5)}
-for(const x of [-3.13,3.13]){box(.28,.13,14,mat(0x36465a,.22,.35),x,-.04,-5.5);box(.24,.09,14,mat(0x080d15,.2,.2),x*1.09,-.09,-5.5)}
-for(let z=-12;z<1;z+=.8)box(5.85,.006,.014,mat(0x754a2b,.4),0,.09,z);
-box(5.95,.018,.06,mat(0xf4d7a0,.3),0,.09,1.5);
+for(let i=0;i<20;i++){const x=-2.325+i*.245;box(.24,.018,13.82,[woodA,woodB,woodA,woodC][i%4],x,.078,-5.5)}
+for(const x of [-2.62,2.62]){box(.22,.13,14,mat(0x36465a,.22,.35),x,-.04,-5.5);box(.20,.09,14,mat(0x080d15,.2,.2),x*1.09,-.09,-5.5)}
+for(let z=-12;z<1;z+=.8)box(4.88,.006,.014,mat(0x754a2b,.4),0,.09,z);
+box(4.9,.018,.06,mat(0xf4d7a0,.3),0,.09,1.5);
 // Aiming arrows and approach dots.
-for(let i=-2;i<=2;i++){const a=new T.Mesh(new T.ConeGeometry(.075,.22,3),mat(0x4e3320,.35));a.rotation.x=-Math.PI/2;a.position.set(i*.72,.102,-5.3-Math.abs(i)*.3);scene.add(a)}
-for(let i=-3;i<=3;i++){const dot=new T.Mesh(new T.CircleGeometry(.045,16),mat(0x201811,.4));dot.rotation.x=-Math.PI/2;dot.position.set(i*.65,.101,1.0);scene.add(dot)}box(40,10,.4,mat(0x26364a),0,4.8,-14);for(let z=4;z>-12;z-=4)box(40,.2,.3,mat(0x4c5a6b,.3,.6),0,9,z);for(const x of [-5,0,5])box(2,.12,1,mat(0xffe8c0,.2),x,8.6,-4);
+for(let i=-2;i<=2;i++){const a=new T.Mesh(new T.ConeGeometry(.065,.19,3),mat(0x4e3320,.35));a.rotation.x=-Math.PI/2;a.position.set(i*.58,.102,-5.3-Math.abs(i)*.3);scene.add(a)}
+for(let i=-3;i<=3;i++){const dot=new T.Mesh(new T.CircleGeometry(.04,16),mat(0x201811,.4));dot.rotation.x=-Math.PI/2;dot.position.set(i*.52,.101,1.0);scene.add(dot)}box(40,10,.4,mat(0x26364a),0,4.8,-14);for(let z=4;z>-12;z-=4)box(40,.2,.3,mat(0x4c5a6b,.3,.6),0,9,z);for(const x of [-5,0,5])box(2,.12,1,mat(0xffe8c0,.2),x,8.6,-4);
 const pins=[],pinMat=mat(0xf8f7f2,.2),stripeMat=mat(0xb41f2b,.28);
 function makePin(x,z){const g=new T.Group();g.position.set(x,.08,z);scene.add(g);
 // Smooth lathed silhouette, closer to a regulation ten-pin than stacked cylinders.
@@ -98,10 +98,10 @@ if(renderer.xr.isPresenting){controllers.forEach(c=>{const worldPos=new T.Vector
 if(moving){ball.position.addScaledVector(ballVel,dt);
 // Rolling resistance and a small spin-induced hook, strongest while the ball is moving quickly.
 const speed=Math.hypot(ballVel.x,ballVel.z);ballVel.x+=ballSpin.x*dt*.16;ballVel.x*=Math.pow(.994,dt*60);ballVel.z*=Math.pow(.997,dt*60);ball.rotation.x+=ballVel.z*dt/0.37;ball.rotation.z-=ballVel.x*dt/0.37;ballSpin.x*=Math.pow(.995,dt*60);
-pins.forEach(p=>{if(p.down)return;const dx=p.g.position.x-ball.position.x,dz=p.g.position.z-ball.position.z,d=Math.hypot(dx,dz);if(d<.62&&Math.abs(dz)<.72){p.down=true;p.v.set(ballVel.x*.48+dx/(d||1)*Math.min(3.8,speed*.35),Math.min(3.2,1.1+speed*.16),ballVel.z*.42+dz/(d||1)*Math.min(3.8,speed*.35));p.w.set(2.5,0,(Math.random()-.5)*4)}});
+pins.forEach(p=>{if(p.down)return;const dx=p.g.position.x-ball.position.x,dz=p.g.position.z-ball.position.z,d=Math.hypot(dx,dz);const impact=Math.max(0,speed-4.5);if(d<.49&&Math.abs(dz)<.46&&impact>0){p.down=true;p.v.set(ballVel.x*.22+dx/(d||1)*Math.min(2.5,impact*.24),Math.min(1.9,.35+impact*.12),ballVel.z*.22+dz/(d||1)*Math.min(2.5,impact*.24));p.w.set(1.2,0,(Math.random()-.5)*2.2)}});
 if(ball.position.z<-14||Math.abs(ball.position.x)>7||Math.abs(ballVel.z)<.55){moving=false;document.querySelector('#throw').disabled=false;status('投球終了。もう一度投げられます。')}}
 pins.forEach(p=>{if(!p.down)return;p.v.y-=9.8*dt;p.g.position.addScaledVector(p.v,dt);p.g.rotation.x+=p.w.x*dt;p.g.rotation.z+=p.v.x*dt;if(p.g.position.y<.08){p.g.position.y=.08;p.v.y=Math.abs(p.v.y)*.15;p.v.x*=.72;p.v.z*=.72}p.v.x*=.985;p.v.z*=.985;p.w.multiplyScalar(.99)});
-for(let i=0;i<pins.length;i++)for(let j=i+1;j<pins.length;j++){const a=pins[i],b=pins[j];if(!a.down&&!b.down)continue;const dx=b.g.position.x-a.g.position.x,dz=b.g.position.z-a.g.position.z,d=Math.hypot(dx,dz);if(d<.46){if(a.down&&!b.down){b.down=true;b.v.set(a.v.x*.5+dx/(d||1)*1.3,1.5,a.v.z*.5+dz/(d||1)*1.3)}else if(b.down&&!a.down){a.down=true;a.v.set(b.v.x*.5-dx/(d||1)*1.3,1.5,b.v.z*.5-dz/(d||1)*1.3)}}}
+for(let i=0;i<pins.length;i++)for(let j=i+1;j<pins.length;j++){const a=pins[i],b=pins[j];if(!a.down&&!b.down)continue;const dx=b.g.position.x-a.g.position.x,dz=b.g.position.z-a.g.position.z,d=Math.hypot(dx,dz);if(d<.34){if(a.down&&!b.down&&Math.hypot(a.v.x,a.v.z)>1.0){b.down=true;b.v.set(a.v.x*.28+dx/(d||1)*.65,.75,a.v.z*.28+dz/(d||1)*.65)}else if(b.down&&!a.down&&Math.hypot(b.v.x,b.v.z)>1.0){a.down=true;a.v.set(b.v.x*.28-dx/(d||1)*.65,.75,b.v.z*.28-dz/(d||1)*.65)}}}
 score=pins.filter(p=>p.down&&(p.g.position.y<.3||Math.abs(p.g.rotation.x)>.5||Math.abs(p.g.rotation.z)>.5)).length;document.querySelector('#score').textContent=score;if(window.orbit&&!renderer.xr.isPresenting)orbit.update();renderer.render(scene,camera)});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 }catch(e){showErr('ゲーム初期化エラー',e.stack||String(e))}})();
