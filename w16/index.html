@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VR一本橋渡り</title>
+<script src="https://aframe.io/releases/1.8.0/aframe.min.js"></script>
+<style>
+  #loadError{display:none;position:fixed;inset:0;z-index:99999;background:#111;color:#fff;font:18px sans-serif;padding:2em}
+  #help{position:fixed;left:10px;top:10px;z-index:10;background:rgba(0,0,0,.65);color:#fff;font:13px/1.6 sans-serif;padding:8px 12px;border-radius:8px}
+</style>
+</head>
+<body>
+<div id="loadError">A-Frameを読み込めませんでした。インターネット接続を確認して、ページを再読み込みしてください。</div>
+<div id="help">Questでは右下の「VR」ボタンを押してね<br>PC確認用: クリックで決定 / W で前進 / ←→ でバランス / P でポーズ</div>
+<script>
+if (!window.AFRAME) document.getElementById('loadError').style.display = 'block';
+</script>
+
+<script>
+/* ==PURE START== 画面に依存しないロジック(単体テスト対象) */
+const CFG = {
+  plankStart: 0.3,   // この距離から板の上(m)
+  plankEnd: 15.3,    // ここまでが板の上(m) → 板の上は15m
+  goal: 15.6,        // ゴール判定(m)
+  maxSpeed: 0.6,     // トリガー全押しの速さ(m/s)
+  control: 3.2,      // 両手の傾きが効く強さ
+  attempts: 3
+};
+const DIFF = {
+  easy:   { label: 'やさしい',   inst: 0.6, noise: 0.45, damp: 1.9, gust: 0.7 },
+  normal: { label: 'ふつう',     inst: 1.6, noise: 1.20, damp: 1.3, gust: 1.2 },
+  hard:   { label: 'むずかしい', inst: 2.0, noise: 1.50, damp: 1.1, gust: 1.5 }
+};
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/* 両手の高さの差から操作量を出す(-1〜1)。右手が高いほどプラス。腕を広げるほど効く */
+function handTilt(l, r) {
+  const dx = r.x - l.x, dz = r.z - l.z, dy = r.y - l.y;
+  const flat = Math.hypot(dx, dz);
+  if (flat < 0.05 && Math.abs(dy) < 0.05) return 0;
+  const ang = Math.atan2(dy, flat);
+  const dead = 0.03;
+  const a = Math.sign(ang) * Math.max(0, Math.abs(ang) - dead);
+  return clamp(a / 0.45, -1, 1) * clamp(flat / 0.9, 0.35, 1);
+}
+
+/* バランスを1ステップ進める。lean: -1(左)〜1(右)。絶対値1で落下 */
+function stepBalance(b, ctrl, wind, d, dt) {
+  const acc = d.inst * b.lean + wind - CFG.control * ctrl - d.damp * b.vel;
+  b.vel += acc * dt;
+  b.lean += b.vel * dt;
+  return Math.abs(b.lean) >= 1;
+}
+
+function makeRng(seed) {
+  let s = seed >>> 0;
+  return function () {
+    s = (s + 0x6D2B79F5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* 風: ゆらぎ+ときどき突風(0.8秒前に予告) */
+function makeWind(rng) {
+  return { t: 0, p1: rng() * 6.28, p2: rng() * 6.28, next: 3 + rng() * 3, dir: rng() < 0.5 ? -1 : 1, rng: rng };
+}
+function stepWind(w, d, speedFrac, dt) {
+  w.t += dt;
+  const k = 0.45 + 0.55 * speedFrac;
+  let v = d.noise * k * (0.6 * Math.sin(1.3 * w.t + w.p1) + 0.4 * Math.sin(2.9 * w.t + w.p2));
+  let warn = 0;
+  const rel = w.t - w.next;
+  if (rel > -0.8 && rel < 1.2) {
+    warn = w.dir;
+    if (rel > 0) v += w.dir * d.gust * Math.sin(Math.PI * rel / 1.2);
+  } else if (rel >= 1.2) {
+    w.next = w.t + 3.5 + w.rng() * 3.5;
+    w.dir = w.rng() < 0.5 ? -1 : 1;
+  }
+  return { force: v, warn: warn };
+}
+
+function rankFor(sec) {
+  if (sec == null) return '-';
+  if (sec <= 29) return 'S';
+  if (sec <= 35) return 'A';
+  if (sec <= 45) return 'B';
+  if (sec <= 60) return 'C';
+  return 'D';
+}
+function formatTime(sec) { return sec == null ? '--.--秒' : sec.toFixed(2) + '秒'; }
+/* 速いほど良い。更新したら true */
+function updateBest(best, diff, sec) {
+  if (sec == null) return false;
+  if (best[diff] == null || sec < best[diff]) { best[diff] = sec; return true; }
+  return false;
+}
+function bestOf(times) {
+  const ok = times.filter(t => t != null);
+  return ok.length ? Math.min.apply(null, ok) : null;
+}
+/* 画面の状態遷移(これ以外の移り方はしない) */
+function canGo(from, to) {
+  return ({ title: ['playing'], playing: ['result', 'title'], result: ['playing', 'title'] }[from] || []).includes(to);
+}
+/* ==PURE END== */
+</script>
+
+<script>
+(function () {
+if (!window.AFRAME) return;
+const THREE = AFRAME.THREE;
+
+/* ---------- 状態は1か所 ---------- */
+const state = {
+  screen: 'title',      // title / playing / result
+  sub: 'safety',        // title内: safety / menu / tutorial
+  phase: 'idle',        // playing内: countdown / walk / falling / fallen / goal
+  paused: false,
+  diff: 'normal',
+  attempt: 0, times: [], time: 0, dist: 0,
+  bal: { lean: 0, vel: 0 }, wind: null, trigger: 0, keys: {},
+  phaseT: 0, fallV: 0, fallDir: 1, newRecord: false,
+  tutorialSeen: false, exitArm: 0, lock: 0
+};
+const save = { best: { easy: null, normal: null, hard: null }, seated: false, fine: 0, gentleFall: false };
+const SAVE_KEY = 'vr-ipponbashi-v1';
+try {
+  const s = JSON.parse(localStorage.getItem(SAVE_KEY));
+  if (s) {
+    Object.assign(save.best, s.best || {});
+    save.seated = !!s.seated; save.gentleFall = !!s.gentleFall;
+    save.fine = clamp(Number(s.fine) || 0, -0.6, 0.8);
+  }
+} catch (e) {}
+function persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch (e) {} }
+
+/* ---------- 音(WebAudio合成) ---------- */
+const sfx = {
+  ctx: null, master: null, windGain: null, windFilter: null, windPan: null, noise: null,
+  init() {
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    try {
+      const C = window.AudioContext || window.webkitAudioContext;
+      const c = this.ctx = new C();
+      this.master = c.createGain(); this.master.gain.value = 0.5; this.master.connect(c.destination);
+      const buf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      this.noise = buf;
+      const src = c.createBufferSource(); src.buffer = buf; src.loop = true;
+      this.windFilter = c.createBiquadFilter(); this.windFilter.type = 'bandpass'; this.windFilter.frequency.value = 400; this.windFilter.Q.value = 0.7;
+      this.windGain = c.createGain(); this.windGain.gain.value = 0;
+      this.windPan = c.createStereoPanner ? c.createStereoPanner() : c.createGain();
+      src.connect(this.windFilter); this.windFilter.connect(this.windGain); this.windGain.connect(this.windPan); this.windPan.connect(this.master);
+      src.start();
+    } catch (e) { this.ctx = null; }
+  },
+  tone(freq, dur, type, vol, end, delay) {
+    const c = this.ctx; if (!c) return;
+    const t = c.currentTime + (delay || 0), o = c.createOscillator(), g = c.createGain();
+    o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t);
+    if (end) o.frequency.exponentialRampToValueAtTime(end, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol || 0.2, t + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.02);
+  },
+  burst(freq, dur, vol) {
+    const c = this.ctx; if (!c) return;
+    const t = c.currentTime, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = this.noise; f.type = 'lowpass'; f.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f); f.connect(g); g.connect(this.master); s.start(t, Math.random()); s.stop(t + dur);
+  },
+  wind(vol, freq, pan) {
+    const c = this.ctx; if (!c) return;
+    this.windGain.gain.setTargetAtTime(vol, c.currentTime, 0.15);
+    this.windFilter.frequency.setTargetAtTime(freq, c.currentTime, 0.15);
+    if (this.windPan.pan) this.windPan.pan.setTargetAtTime(pan, c.currentTime, 0.15);
+  },
+  click() { this.tone(660, 0.08, 'triangle', 0.2, 880); },
+  beep(hi) { this.tone(hi ? 880 : 440, hi ? 0.35 : 0.15, 'square', 0.12); },
+  step() { this.burst(500, 0.09, 0.35); },
+  creak() { this.tone(150, 0.25, 'sawtooth', 0.08, 90); },
+  fall() { this.tone(900, 2.6, 'sine', 0.1, 120); },
+  thud() { this.burst(180, 0.6, 0.8); this.tone(70, 0.5, 'sine', 0.4, 35); },
+  goal() { [523, 659, 784, 1047].forEach((f, i) => this.tone(f, 0.3, 'triangle', 0.18, null, i * 0.13)); }
+};
+
+/* ---------- 日本語の文字板(canvasテクスチャ) ---------- */
+const FONT = '"Noto Sans JP","Noto Sans CJK JP",sans-serif';
+function textPlane(w, h, opt) {
+  const cv = document.createElement('canvas');
+  cv.width = Math.min(1024, Math.round(w * 640)); cv.height = Math.round(cv.width * h / w);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(w, h),
+    new THREE.MeshBasicMaterial({ map: tex, transparent: true, fog: false, depthWrite: false })
+  );
+  mesh.renderOrder = 10;
+  const o = Object.assign({ bg: 'rgba(8,18,34,0.9)', color: '#ffffff', line: 0.08 }, opt);
+  let last = null;
+  mesh.userData.set = function (text, over) {
+    const s = Object.assign(o, over || {});
+    const key = text + '|' + s.bg + '|' + s.color;
+    if (key === last) return;
+    last = key;
+    const g = cv.getContext('2d'), W = cv.width, H = cv.height;
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = s.bg;
+    g.beginPath(); g.roundRect(0, 0, W, H, Math.min(W, H) * 0.12); g.fill();
+    const lines = String(text).split('\n');
+    let px = Math.round(s.line / h * H);          // 文字の高さ(m)をpxに
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.font = 'bold ' + px + 'px ' + FONT;
+    const widest = Math.max.apply(null, lines.map(t => g.measureText(t).width));
+    const fit = Math.min(1, W * 0.94 / widest, H * 0.94 / (lines.length * px * 1.35));
+    px = Math.floor(px * fit);
+    g.font = 'bold ' + px + 'px ' + FONT;
+    g.fillStyle = s.color;
+    lines.forEach((t, i) => g.fillText(t, W / 2, H / 2 + (i - (lines.length - 1) / 2) * px * 1.35));
+    tex.needsUpdate = true;
+  };
+  return mesh;
+}
+
+/* ---------- 街(ドローコールを減らすため結合) ---------- */
+function mergeBoxes(list, material, uvScale) {
+  const pos = [], nor = [], uv = [], col = [];
+  const c = new THREE.Color();
+  list.forEach(b => {
+    const g = new THREE.BoxGeometry(b.w, b.h, b.d).toNonIndexed();
+    g.translate(b.x, b.y, b.z);
+    const p = g.attributes.position.array, n = g.attributes.normal.array, u = g.attributes.uv.array;
+    for (let i = 0; i < p.length / 3; i++) {
+      const nx = n[i * 3], ny = n[i * 3 + 1], nz = n[i * 3 + 2];
+      pos.push(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]); nor.push(nx, ny, nz);
+      if (uvScale) {
+        if (ny !== 0) uv.push(0.002, 0.002);
+        else {
+          const width = nx !== 0 ? b.d : b.w;
+          uv.push(u[i * 2] * Math.max(1, Math.round(width / uvScale)), u[i * 2 + 1] * Math.max(1, Math.round(b.h / uvScale)));
+        }
+      }
+      c.set(b.color);
+      const shade = ny > 0 ? 1.0 : ny < 0 ? 0.4 : nz > 0 ? 0.9 : nx > 0 ? 0.8 : nx < 0 ? 0.65 : 0.55;
+      col.push(c.r * shade, c.g * shade, c.b * shade);
+    }
+    g.dispose();
+  });
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  if (uvScale) geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  return new THREE.Mesh(geo, material);
+}
+function canvasTex(size, draw, repeat) {
+  const cv = document.createElement('canvas'); cv.width = cv.height = size;
+  draw(cv.getContext('2d'), size);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+const GROUND_Y = -80;
+
+AFRAME.registerComponent('city', {
+  init() {
+    const root = this.el.object3D, rng = makeRng(7);
+    const winTex = canvasTex(256, (g, S) => {
+      g.fillStyle = '#e6e6e6'; g.fillRect(0, 0, S, S);
+      for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+        g.fillStyle = rng() < 0.15 ? '#fff2b8' : (rng() < 0.5 ? '#40678c' : '#6f9bc0');
+        g.fillRect(x * 64 + 10, y * 64 + 12, 44, 38);
+      }
+    }, true);
+    const colors = ['#b9c4cf', '#d8cdbd', '#9fb0b8', '#c9a58d', '#8fa3bd', '#e3e3dc', '#a7b59a'];
+    const b = [];
+    const add = (x, z, w, d, top, color) => b.push({ x, z, w, d, h: top - GROUND_Y, y: (top + GROUND_Y) / 2, color });
+    add(0, 4.35, 12, 9.3, -0.06, '#c4bfb6');      // スタートのビル(端は z=-0.3)
+    add(0, -20.3, 12, 10, -0.06, '#aeb9c6');      // ゴールのビル(端は z=-15.3)
+    for (let gx = -6; gx <= 6; gx++) for (let gz = -8; gz <= 5; gz++) {
+      const x = gx * 24 + (rng() - 0.5) * 6, z = gz * 24 - 8 + (rng() - 0.5) * 6;
+      if (Math.abs(x) < 16 && z > -40 && z < 22) continue;   // 橋の周りは空ける
+      const near = Math.abs(x) < 40 && z > -80 && z < 30;
+      const top = -62 + rng() * (near ? 55 : 85);
+      add(x, z, 9 + rng() * 8, 9 + rng() * 8, top, colors[Math.floor(rng() * colors.length)]);
+    }
+    add(-17, -9, 9, 14, -14, '#c9a58d'); add(18, -6, 10, 16, -24, '#8fa3bd');
+    root.add(mergeBoxes(b, new THREE.MeshBasicMaterial({ map: winTex, vertexColors: true }), 12));
+
+    /* 屋上の小物(手すり・室外機・植え込み・ゴール旗) */
+    const p = [];
+    const box = (x, y, z, w, h, d, color) => p.push({ x, y, z, w, h, d, color });
+    [[4.35, 9.3, -0.3], [-20.3, 10, -15.3]].forEach(([cz, len, edge]) => {
+      box(-6, 0.2, cz, 0.2, 0.5, len, '#8d8a86'); box(6, 0.2, cz, 0.2, 0.5, len, '#8d8a86');
+      [-3.5, 3.5].forEach(x => box(x, 0.1, edge + (edge > -1 ? 0.1 : -0.1), 4.8, 0.3, 0.2, '#8d8a86'));
+    });
+    box(3.6, 0.5, 2.5, 1.4, 1.0, 1.0, '#d5d8da'); box(-4.2, 0.6, 4.5, 1.6, 1.2, 1.6, '#b7bcc0');
+    box(-3.5, 0.2, 1.0, 2.0, 0.5, 0.7, '#7a5a3a'); box(-3.5, 0.65, 1.0, 1.8, 0.45, 0.55, '#4f8f45');
+    box(3.8, 0.2, -18, 2.4, 0.5, 0.8, '#7a5a3a'); box(3.8, 0.7, -18, 2.2, 0.55, 0.65, '#4f8f45');
+    box(-1.3, 1.2, -17.8, 0.1, 2.4, 0.1, '#eeeeee'); box(1.3, 1.2, -17.8, 0.1, 2.4, 0.1, '#eeeeee');
+    box(0, 2.4, -17.8, 2.7, 0.5, 0.08, '#e8432f');
+    root.add(mergeBoxes(p, new THREE.MeshBasicMaterial({ vertexColors: true })));
+
+    /* 地面(道路) */
+    const gtex = canvasTex(512, (g, S) => {
+      g.fillStyle = '#6f8a62'; g.fillRect(0, 0, S, S);
+      g.fillStyle = '#4a4d52'; g.fillRect(0, 210, S, 92); g.fillRect(210, 0, 92, S);
+      g.fillStyle = '#e8e8e8';
+      for (let i = 0; i < S; i += 40) { if (i > 190 && i < 310) continue; g.fillRect(i, 253, 20, 5); g.fillRect(253, i, 5, 20); }
+    }, true);
+    gtex.repeat.set(20, 20);
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(480, 480), new THREE.MeshBasicMaterial({ map: gtex }));
+    ground.rotation.x = -Math.PI / 2; ground.position.set(0, GROUND_Y, -8);
+    root.add(ground);
+
+    /* 木 */
+    const m = new THREE.Matrix4();
+    const trees = new THREE.InstancedMesh(new THREE.ConeGeometry(1.6, 4, 6), new THREE.MeshLambertMaterial({ color: '#2f6b35' }), 160);
+    for (let i = 0; i < 160; i++) {
+      m.makeTranslation((rng() - 0.5) * 200, GROUND_Y + 2, -8 + (rng() - 0.5) * 200);
+      trees.setMatrixAt(i, m);
+    }
+    root.add(trees);
+
+    /* 車(使い回し) */
+    this.cars = new THREE.InstancedMesh(new THREE.BoxGeometry(4, 1.4, 2), new THREE.MeshLambertMaterial(), 40);
+    this.carData = [];
+    const cc = ['#e8432f', '#f2f2f2', '#ffd23f', '#2b6fd6', '#222831'];
+    const c = new THREE.Color();
+    for (let i = 0; i < 40; i++) {
+      const lane = Math.floor(rng() * 9) - 4, dir = i % 2 ? 1 : -1;
+      this.carData.push({ x: (rng() - 0.5) * 240, z: lane * 24 - 8 + dir * 1.8, v: dir * (6 + rng() * 6) });
+      this.cars.setColorAt(i, c.set(cc[i % cc.length]));
+    }
+    this.cars.frustumCulled = false;
+    this.m = m;
+    root.add(this.cars);
+
+    /* 遠くの山と雲 */
+    const mt = new THREE.InstancedMesh(new THREE.ConeGeometry(70, 90, 7), new THREE.MeshBasicMaterial({ color: '#7f9fb5' }), 18);
+    for (let i = 0; i < 18; i++) {
+      const a = i / 18 * Math.PI * 2;
+      m.makeTranslation(Math.cos(a) * 330, GROUND_Y + 35 + rng() * 15, Math.sin(a) * 330);
+      mt.setMatrixAt(i, m);
+    }
+    root.add(mt);
+    const clouds = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffffff', fog: false }), 48);
+    const q = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3();
+    for (let i = 0; i < 48; i += 4) {
+      const a = rng() * 6.28, r = 180 + rng() * 120, cy = 45 + rng() * 50;
+      for (let j = 0; j < 4; j++) {
+        v.set(Math.cos(a) * r + j * 9 - 14, cy + rng() * 4, Math.sin(a) * r);
+        s.set(9 + rng() * 7, 4 + rng() * 3, 7);
+        m.compose(v, q, s); clouds.setMatrixAt(i + j, m);
+      }
+    }
+    root.add(clouds);
+  },
+  tick(time, delta) {
+    const dt = Math.min(delta, 50) / 1000;
+    for (let i = 0; i < this.carData.length; i++) {
+      const c = this.carData[i];
+      c.x += c.v * dt;
+      if (c.x > 130) c.x = -130; else if (c.x < -130) c.x = 130;
+      this.m.makeTranslation(c.x, GROUND_Y + 0.8, c.z);
+      this.cars.setMatrixAt(i, this.m);
+    }
+    this.cars.instanceMatrix.needsUpdate = true;
+  }
+});
+
+AFRAME.registerComponent('plank', {
+  init() {
+    const tex = canvasTex(256, (g, S) => {
+      g.fillStyle = '#c89a5b'; g.fillRect(0, 0, S, S);
+      const r = makeRng(3);
+      for (let i = 0; i < 90; i++) {
+        g.fillStyle = r() < 0.5 ? 'rgba(110,70,30,.35)' : 'rgba(240,210,160,.3)';
+        g.fillRect(r() * S, r() * S, 1 + r() * 3, 30 + r() * 90);
+      }
+      g.fillStyle = '#5a3a1c'; g.fillRect(0, 0, S, 6);
+    }, true);
+    tex.repeat.set(1, 16);
+    const top = new THREE.MeshBasicMaterial({ map: tex });
+    const side = new THREE.MeshBasicMaterial({ color: '#7d5a30' });
+    /* 幅0.2m・長さ15.6m(両端0.3mずつ屋上に載せ、空中は15m) */
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.08, 15.6), [side, side, top, side, side, side]);
+    mesh.position.set(0, -0.04, -7.8);
+    this.el.object3D.add(mesh);
+  }
+});
+
+/* ---------- ゲーム本体とUI ---------- */
+AFRAME.registerComponent('game', {
+  init() {
+    const sc = this.sc = this.el.sceneEl;
+    this.world = document.querySelector('#world').object3D;
+    this.rig = document.querySelector('#rig').object3D;
+    this.camEl = document.querySelector('#cam');
+    this.left = document.querySelector('#leftHand');
+    this.right = document.querySelector('#rightHand');
+    this.buttons = [];
+    this.stepAcc = 0; this.creakT = 0; this.hapticT = 0; this.hudT = 0; this.stickReady = true;
+    this.buildUI();
+    this.applyHeight();
+    this.bindInput();
+    this.show();
+    sc.addEventListener('enter-vr', () => {
+      sfx.init();
+      sc.removeAttribute('cursor');
+      document.getElementById('help').style.display = 'none';
+      const s = sc.xrSession;
+      if (s) s.addEventListener('visibilitychange', () => { if (s.visibilityState !== 'visible') this.setPaused(true); });
+    });
+    sc.addEventListener('exit-vr', () => {
+      this.setPaused(true); state.trigger = 0;
+      sc.setAttribute('cursor', 'rayOrigin: mouse');
+      document.getElementById('help').style.display = '';
+    });
+  },
+
+  /* ----- UI ----- */
+  panel(parent, w, h, x, y, z, opt, text) {
+    const m = textPlane(w, h, opt);
+    m.position.set(x, y, z);
+    m.userData.set(text || ' ');
+    parent.add(m);
+    return m;
+  },
+  button(group, label, w, x, y, z, fn, opt) {
+    const el = document.createElement('a-entity');
+    const base = Object.assign({ bg: '#1565c0', color: '#ffffff', line: 0.08 }, opt);
+    const mesh = textPlane(w, 0.18, Object.assign({}, base));
+    mesh.userData.set(label);
+    el.setObject3D('mesh', mesh);
+    el.object3D.position.set(x, y, z);
+    const b = { el, mesh, group, label, base: base.bg, hover: false, fn };
+    b.set = (text, bg) => {
+      b.label = text || b.label; if (bg) b.base = bg;
+      mesh.userData.set(b.label, { bg: b.hover ? '#ef6c00' : b.base });
+    };
+    el.addEventListener('mouseenter', () => { b.hover = true; b.set(); });
+    el.addEventListener('mouseleave', () => { b.hover = false; b.set(); });
+    el.addEventListener('click', () => {
+      if (!this.groupVisible(group) || state.lock > 0) return;
+      sfx.init(); sfx.click(); state.lock = 0.3; fn(); this.show();
+    });
+    document.querySelector('#ui').appendChild(el);
+    this.buttons.push(b);
+    return b;
+  },
+  buildUI() {
+    const ui = document.querySelector('#ui').object3D;
+    const G = this.groups = {};
+    ['safety', 'menu', 'tutorial', 'pause', 'fallen', 'goal', 'result'].forEach(n => { G[n] = new THREE.Group(); ui.add(G[n]); });
+    const Z = -2;
+
+    this.panel(G.safety, 1.9, 0.62, 0, 1.72, Z, { line: 0.085 }, '周りを確認して、\nガーディアン(境界)を\n設定してね');
+    this.panel(G.safety, 1.9, 0.2, 0, 1.28, Z, { line: 0.065 }, '遊び方の姿勢を選んでください');
+    this.button('safety', '立って遊ぶ', 0.8, -0.45, 1.02, Z, () => this.setPosture(false));
+    this.button('safety', '座って遊ぶ', 0.8, 0.45, 1.02, Z, () => this.setPosture(true));
+
+    this.panel(G.menu, 1.8, 0.3, 0, 2.12, Z, { line: 0.17, color: '#ffe082' }, 'VR一本橋渡り');
+    this.bestText = this.panel(G.menu, 1.8, 0.2, 0, 1.84, Z, { line: 0.065 });
+    this.diffBtn = {};
+    ['easy', 'normal', 'hard'].forEach((k, i) => {
+      this.diffBtn[k] = this.button('menu', DIFF[k].label, 0.56, (i - 1) * 0.6, 1.6, Z, () => { state.diff = k; });
+    });
+    this.button('menu', 'スタート', 1.0, 0, 1.36, Z, () => {
+      if (state.tutorialSeen) this.startPlay(); else state.sub = 'tutorial';
+    }, { bg: '#2e7d32', line: 0.11 });
+    this.button('menu', '高さ ▲', 0.5, -0.56, 1.13, Z, () => this.nudge(0.05), { bg: '#455a64' });
+    this.button('menu', '高さ ▼', 0.5, 0, 1.13, Z, () => this.nudge(-0.05), { bg: '#455a64' });
+    this.postureBtn = this.button('menu', '姿勢', 0.5, 0.56, 1.13, Z, () => this.setPosture(!save.seated), { bg: '#455a64' });
+    this.fallBtn = this.button('menu', '落下演出', 1.0, -0.3, 0.9, Z, () => { save.gentleFall = !save.gentleFall; persist(); }, { bg: '#455a64', line: 0.065 });
+    this.button('menu', '終了', 0.5, 0.56, 0.9, Z, () => this.quit(), { bg: '#c62828' });
+
+    this.panel(G.tutorial, 1.9, 0.8, 0, 1.66, Z, { line: 0.07 },
+      '① 両腕を横に広げる\n② 右に傾いたら右手を上げる\n　 左に傾いたら左手を上げる\n③ 右トリガーで前へ(深く引くほど速い)\n④ B/Yボタンでポーズ');
+    this.practiceGroup = G.tutorial;
+    this.button('tutorial', 'はじめる', 0.9, 0, 0.82, Z, () => { state.tutorialSeen = true; this.startPlay(); }, { bg: '#2e7d32' });
+
+    this.panel(G.pause, 1.4, 0.24, 0, 1.92, Z, { line: 0.11 }, 'ポーズ中');
+    this.button('pause', '再開する', 0.9, 0, 1.66, Z, () => this.setPaused(false), { bg: '#2e7d32' });
+    this.button('pause', '最初からやり直す', 0.9, 0, 1.44, Z, () => this.startPlay(true));
+    this.button('pause', 'タイトルへ', 0.9, 0, 1.22, Z, () => this.toTitle());
+    this.button('pause', '高さ ▲', 0.44, -0.23, 1.0, Z, () => this.nudge(0.05), { bg: '#455a64' });
+    this.button('pause', '高さ ▼', 0.44, 0.23, 1.0, Z, () => this.nudge(-0.05), { bg: '#455a64' });
+
+    this.fallText = this.panel(G.fallen, 1.6, 0.4, 0, 1.72, Z, { line: 0.1, color: '#ff8a80' });
+    this.fallNext = this.button('fallen', '次へ', 0.9, 0, 1.3, Z, () => this.next(), { bg: '#2e7d32' });
+    this.goalText = this.panel(G.goal, 1.6, 0.5, 0, 1.76, Z, { line: 0.11, color: '#ffe082' });
+    this.goalNext = this.button('goal', '次へ', 0.9, 0, 1.3, Z, () => this.next(), { bg: '#2e7d32' });
+
+    this.resultText = this.panel(G.result, 1.8, 0.95, 0, 1.79, Z, { line: 0.085 });
+    this.button('result', 'もう一度', 0.8, -0.45, 1.12, Z, () => this.startPlay(), { bg: '#2e7d32' });
+    this.button('result', 'タイトルへ', 0.8, 0.45, 1.12, Z, () => this.toTitle());
+
+    /* HUD(プレイ中) */
+    const hud = this.hud = new THREE.Group(); ui.add(hud);
+    this.timeText = this.panel(hud, 1.3, 0.2, 0, 2.2, -2.4, { line: 0.1 });
+    this.msgText = this.panel(hud, 1.3, 0.16, 0, 1.98, -2.4, { line: 0.075 });
+
+    /* バランス計(練習画面でも使う) */
+    const gauge = this.gauge = new THREE.Group(); ui.add(gauge);
+    gauge.position.set(0, 0.92, -1.7); gauge.rotation.x = -0.45;
+    const flat = (w, h, color, x, order) => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color, fog: false }));
+      m.position.x = x; m.renderOrder = order; m.position.z = order * 0.001; gauge.add(m); return m;
+    };
+    flat(0.96, 0.11, '#101820', 0, 1);
+    flat(0.36, 0.07, '#1b5e20', 0, 2);
+    flat(0.14, 0.07, '#b71c1c', -0.38, 2); flat(0.14, 0.07, '#b71c1c', 0.38, 2);
+    this.marker = flat(0.05, 0.15, '#ffffff', 0, 3);
+    this.hintText = this.panel(gauge, 0.96, 0.12, 0, -0.15, 0, { line: 0.06 });
+
+    /* いつでも押せるボタン(左ななめ前・腰の高さ) */
+    const side = this.groups.side = new THREE.Group(); ui.add(side);
+    this.pauseBtn = this.button('side', 'ポーズ', 0.44, -1.15, 1.18, -0.75, () => this.setPaused(!state.paused), { bg: '#37474f' });
+    this.exitBtn = this.button('side', 'VR終了', 0.44, -1.15, 0.96, -0.75, () => {
+      if (state.exitArm > 0) this.quit(); else state.exitArm = 4;
+    }, { bg: '#c62828' });
+    [this.pauseBtn, this.exitBtn].forEach(b => b.el.object3D.rotation.y = 0.99);
+
+    /* 落下時の暗転 */
+    this.fadeMat = new THREE.MeshBasicMaterial({ color: '#000000', side: THREE.BackSide, transparent: true, opacity: 0, depthTest: false, depthWrite: false, fog: false });
+    this.fade = new THREE.Mesh(new THREE.SphereGeometry(0.5, 16, 10), this.fadeMat);
+    this.fade.renderOrder = 5; this.fade.visible = false;
+    this.camEl.object3D.add(this.fade);
+  },
+  groupVisible(n) {
+    const s = state;
+    if (n === 'side') return !(s.screen === 'title' && s.sub === 'safety');
+    if (n === 'safety' || n === 'menu' || n === 'tutorial') return s.screen === 'title' && s.sub === n;
+    if (n === 'pause') return s.screen === 'playing' && s.paused;
+    if (n === 'fallen' || n === 'goal') return s.screen === 'playing' && !s.paused && s.phase === n;
+    if (n === 'result') return s.screen === 'result';
+    return false;
+  },
+  /* 状態に合わせて表示を切り替える */
+  show() {
+    Object.keys(this.groups).forEach(n => { this.groups[n].visible = this.groupVisible(n); });
+    this.buttons.forEach(b => {
+      const on = this.groupVisible(b.group) && !(b === this.pauseBtn && state.screen !== 'playing');
+      b.el.object3D.visible = on;
+      if (on) b.el.classList.add('clickable');
+      else { b.el.classList.remove('clickable'); if (b.hover) { b.hover = false; b.set(); } }
+    });
+    [this.left, this.right, this.sc].forEach(e => { const r = e.components && e.components.raycaster; if (r) r.refreshObjects(); });
+    const s = state;
+    this.hud.visible = s.screen === 'playing' && !s.paused && (s.phase === 'countdown' || s.phase === 'walk');
+    this.gauge.visible = this.hud.visible || this.groupVisible('tutorial');
+    Object.keys(this.diffBtn).forEach(k => this.diffBtn[k].set((k === s.diff ? '● ' : '') + DIFF[k].label, k === s.diff ? '#6a1b9a' : '#1565c0'));
+    this.bestText.userData.set('ベスト(' + DIFF[s.diff].label + '): ' + formatTime(save.best[s.diff]) + '  ランク ' + rankFor(save.best[s.diff]));
+    this.postureBtn.set(save.seated ? '姿勢: 座り' : '姿勢: 立ち');
+    this.fallBtn.set('落下演出: ' + (save.gentleFall ? 'ひかえめ' : 'リアル'));
+    this.pauseBtn.set(s.paused ? '再開' : 'ポーズ');
+    this.exitBtn.set(s.exitArm > 0 ? 'もう一度押す' : 'VR終了');
+  },
+
+  /* ----- 操作 ----- */
+  bindInput() {
+    this.right.addEventListener('triggerchanged', e => { state.trigger = e.detail.value > 0.08 ? e.detail.value : 0; });
+    this.right.addEventListener('triggerdown', () => { sfx.init(); if (!state.trigger) state.trigger = 1; });
+    this.right.addEventListener('triggerup', () => { state.trigger = 0; });
+    const toggle = () => { if (state.screen === 'playing') { this.setPaused(!state.paused); this.show(); } };
+    this.right.addEventListener('bbuttondown', toggle);
+    this.left.addEventListener('ybuttondown', toggle);
+    [this.left, this.right].forEach(h => {
+      h.addEventListener('thumbstickmoved', e => {
+        const y = e.detail.y;
+        if (Math.abs(y) < 0.3) { this.stickReady = true; return; }
+        if (this.stickReady && Math.abs(y) > 0.7 && (state.screen !== 'playing' || state.paused)) {
+          this.stickReady = false; this.nudge(y < 0 ? 0.05 : -0.05);
+        }
+      });
+      h.addEventListener('controllerdisconnected', () => { this.setPaused(true); this.show(); });
+    });
+    window.addEventListener('keydown', e => {
+      state.keys[e.code] = true; sfx.init();
+      if (e.code === 'KeyP' && !e.repeat) toggle();
+    });
+    window.addEventListener('keyup', e => { state.keys[e.code] = false; });
+    window.addEventListener('blur', () => { state.keys = {}; });
+    window.addEventListener('pointerdown', () => sfx.init());
+  },
+  applyHeight() { this.rig.position.y = (save.seated ? 0.45 : 0) + save.fine; },
+  setPosture(seated) { save.seated = seated; save.fine = 0; persist(); this.applyHeight(); if (state.sub === 'safety') state.sub = 'menu'; },
+  nudge(d) { save.fine = clamp(Math.round((save.fine + d) * 100) / 100, -0.6, 0.8); persist(); this.applyHeight(); },
+  quit() {
+    state.exitArm = 0;
+    if (state.screen !== 'title') this.toTitle();
+    state.sub = 'menu';
+    if (this.sc.is('vr-mode')) this.sc.exitVR();
+  },
+
+  /* ----- 進行 ----- */
+  go(screen) { if (state.screen !== screen && canGo(state.screen, screen)) state.screen = screen; },
+  resetWorld() {
+    this.world.position.set(0, 0, 0);
+    this.fadeMat.opacity = 0; this.fade.visible = false;
+    state.dist = 0; state.time = 0; state.fallV = 0;
+    state.bal.lean = 0; state.bal.vel = 0;
+    this.stepAcc = 0; this.marker.position.x = 0;
+  },
+  startPlay(restart) {
+    if (restart) this.go('title');
+    this.go('playing');
+    state.paused = false; state.attempt = 0; state.times = []; state.newRecord = false;
+    this.startAttempt();
+  },
+  startAttempt() {
+    this.resetWorld();
+    state.attempt++;
+    state.phase = 'countdown'; state.phaseT = 0; this.count = 4;
+    state.wind = makeWind(makeRng((Math.random() * 1e9) | 0));
+    this.hud.visible = true;
+    this.updateHud(0, 0);
+  },
+  next() {
+    if (state.attempt < CFG.attempts) { this.startAttempt(); return; }
+    const best = bestOf(state.times);
+    this.go('result'); state.phase = 'idle'; this.resetWorld();
+    const lines = state.times.map((t, i) => (i + 1) + '回目: ' + (t == null ? '落下' : formatTime(t)));
+    this.resultText.userData.set('結果(' + DIFF[state.diff].label + ')\n' + lines.join('\n') +
+      '\nベスト ' + formatTime(best) + '  ランク ' + rankFor(best) + (state.newRecord ? '\n★ハイスコア更新!★' : ''));
+  },
+  toTitle() {
+    this.go('title'); state.sub = 'menu'; state.phase = 'idle'; state.paused = false;
+    this.resetWorld(); sfx.wind(0, 400, 0);
+  },
+  setPaused(on) {
+    if (state.screen !== 'playing' || state.paused === on) return;
+    state.paused = on; state.trigger = 0;
+    if (on) sfx.wind(0, 400, 0);
+    this.show();
+  },
+  haptic(handEl, power, ms) {
+    try {
+      const tc = handEl.components['tracked-controls'];
+      const src = tc && (tc.controller || (handEl.components['tracked-controls-webxr'] || {}).controller);
+      const a = src && src.gamepad && src.gamepad.hapticActuators;
+      if (a && a[0]) a[0].pulse(power, ms);
+    } catch (e) {}
+  },
+  control() {
+    const k = state.keys;
+    if (k.ArrowLeft || k.KeyA) return 0.7;    // 右手を上げる側=左へ戻す
+    if (k.ArrowRight || k.KeyD) return -0.7;
+    if (!this.sc.is('vr-mode')) return 0;
+    return handTilt(this.left.object3D.position, this.right.object3D.position);
+  },
+  updateHud(dt, warn) {
+    const s = state, lean = s.bal.lean;
+    this.marker.position.x = clamp(lean, -1, 1) * 0.45;
+    this.hudT -= dt;
+    if (this.hudT > 0) return;
+    this.hudT = 0.1;
+    this.timeText.userData.set(s.time.toFixed(1) + '秒　残り ' + Math.max(0, CFG.goal - s.dist).toFixed(1) + 'm　(' + s.attempt + '/' + CFG.attempts + ')');
+    let msg = '右トリガーで前へ';
+    if (s.phase === 'countdown') msg = '腕を横に広げて… ' + Math.max(1, 3 - Math.floor(s.phaseT));
+    else if (warn) msg = warn > 0 ? '突風！ 右へ押される ▶▶' : '◀◀ 左へ押される 突風！';
+    else if (s.trigger || s.keys.KeyW) msg = 'そのまま、ゆっくり！';
+    this.msgText.userData.set(msg, { color: warn ? '#ffe082' : '#ffffff' });
+    this.hint(lean);
+  },
+  hint(lean) {
+    if (lean > 0.3) this.hintText.userData.set('右に傾いてる → 右手を上げて', { color: '#ffab91' });
+    else if (lean < -0.3) this.hintText.userData.set('左手を上げて ← 左に傾いてる', { color: '#ffab91' });
+    else this.hintText.userData.set('バランス OK', { color: '#b9f6ca' });
+  },
+
+  tick(time, delta) {
+    const dt = Math.min(delta || 0, 50) / 1000;
+    const s = state;
+    if (s.lock > 0) s.lock -= dt;
+    if (s.exitArm > 0) { s.exitArm -= dt; if (s.exitArm <= 0) this.show(); }
+    if (this.groupVisible('tutorial')) {          // 練習: 両手の傾きがメーターに出る
+      const v = -this.control();
+      this.marker.position.x = v * 0.45; this.hint(v);
+      return;
+    }
+    if (s.screen !== 'playing' || s.paused) return;
+
+    if (s.phase === 'countdown') {
+      s.phaseT += dt;
+      const n = 3 - Math.floor(s.phaseT);
+      if (n !== this.count && n >= 0) { this.count = n; sfx.beep(n === 0); }
+      if (s.phaseT >= 3) { s.phase = 'walk'; this.hudT = 0; }
+      this.updateHud(dt, 0);
+    } else if (s.phase === 'walk') {
+      this.walk(dt);
+    } else if (s.phase === 'falling') {
+      this.falling(dt);
+    }
+  },
+  walk(dt) {
+    const s = state, d = DIFF[s.diff];
+    s.time += dt;
+    const push = s.keys.KeyW ? 1 : s.trigger;
+    const speed = CFG.maxSpeed * push;
+    s.dist = Math.min(CFG.goal, s.dist + speed * dt);
+    this.world.position.z = s.dist;                // カメラではなく街を動かす
+    this.stepAcc += speed * dt;
+    if (this.stepAcc >= 0.4) { this.stepAcc = 0; sfx.step(); }
+
+    const onPlank = s.dist > CFG.plankStart && s.dist < CFG.plankEnd;
+    const w = stepWind(s.wind, d, push, dt);
+    let fell = false;
+    if (onPlank) fell = stepBalance(s.bal, this.control(), w.force, d, dt);
+    else { s.bal.lean *= Math.max(0, 1 - 4 * dt); s.bal.vel = 0; }
+
+    const a = Math.abs(s.bal.lean), side = Math.sign(s.bal.lean);
+    this.marker.material.color.set(a > 0.65 ? '#ff5252' : a > 0.35 ? '#ffd740' : '#ffffff');
+    sfx.wind(0.12 + (w.warn ? 0.2 : 0) + a * 0.1, 350 + a * 500 + (w.warn ? 250 : 0), clamp(w.warn ? -w.warn * 0.6 : side * a, -1, 1));
+    this.creakT -= dt; this.hapticT -= dt;
+    if (a > 0.6) {
+      if (this.creakT <= 0) { sfx.creak(); this.creakT = 0.5; }
+      if (this.hapticT <= 0) { this.haptic(side > 0 ? this.right : this.left, a - 0.3, 80); this.hapticT = 0.15; }
+    }
+    this.updateHud(dt, w.warn);
+
+    if (fell) {
+      s.phase = 'falling'; s.phaseT = 0; s.fallV = 0; s.fallDir = side || 1;
+      s.times.push(null);
+      sfx.fall(); this.haptic(this.left, 0.8, 200); this.haptic(this.right, 0.8, 200);
+      this.fade.visible = true;
+      this.show();
+    } else if (s.dist >= CFG.goal) {
+      s.phase = 'goal'; s.trigger = 0; s.lock = 0.6;
+      s.times.push(s.time);
+      const rec = updateBest(save.best, s.diff, s.time);
+      if (rec) { s.newRecord = true; persist(); }
+      this.goalText.userData.set('ゴール！ ' + formatTime(s.time) + '\nランク ' + rankFor(s.time) + (rec ? '\n★ハイスコア！★' : ''));
+      this.goalNext.set(s.attempt < CFG.attempts ? '次の挑戦へ' : '結果を見る');
+      sfx.goal(); sfx.wind(0.05, 350, 0);
+      this.show();
+    }
+  },
+  /* 落下: カメラは動かさず、街を上へ流す */
+  falling(dt) {
+    const s = state, p = this.world.position;
+    s.phaseT += dt;
+    let done;
+    if (save.gentleFall) {
+      p.y = Math.min(2, p.y + 4 * dt);
+      this.fadeMat.opacity = Math.min(1, s.phaseT / 0.4);
+      done = s.phaseT > 1.2;
+    } else {
+      s.fallV = Math.min(35, s.fallV + 9.8 * dt);
+      p.y += s.fallV * dt;
+      p.x = -s.fallDir * Math.min(0.6, s.phaseT * 1.5);   // 板の横へ踏み外す
+      const alt = -GROUND_Y - p.y;                         // 地面までの残り
+      this.fadeMat.opacity = clamp(1 - (alt - 4) / 16, 0, 1);
+      sfx.wind(Math.min(0.55, 0.12 + s.fallV * 0.015), 400 + s.fallV * 45, 0);
+      if (alt < 2.5) p.y = -GROUND_Y - 2.5;
+      done = alt < 2.6;
+    }
+    if (done) {
+      sfx.thud(); sfx.wind(0, 400, 0);
+      const dist = s.dist;
+      this.resetWorld();
+      s.phase = 'fallen'; s.lock = 0.6;
+      this.fallText.userData.set('落下！\n' + Math.max(0, dist - CFG.plankStart).toFixed(1) + 'm まで進んだ');
+      this.fallNext.set(s.attempt < CFG.attempts ? '次の挑戦へ' : '結果を見る');
+      this.show();
+    }
+  }
+});
+
+window.__game = { state, save };   // デバッグ用
+})();
+</script>
+
+<a-scene
+         renderer="antialias: false; foveationLevel: 1; highRefreshRate: true"
+         webxr="optionalFeatures: local-floor, bounded-floor"
+         xr-mode-ui="enabled: true"
+         device-orientation-permission-ui="enabled: false"
+         fog="type: linear; color: #bfdcf2; near: 60; far: 420"
+         background="color: #8ec9f5"
+         cursor="rayOrigin: mouse" raycaster="objects: .clickable; far: 20">
+  <a-entity light="type: ambient; color: #ffffff; intensity: 2.0"></a-entity>
+  <a-entity light="type: directional; color: #fff4d6; intensity: 1.2" position="1 3 2"></a-entity>
+
+  <a-entity id="rig" position="0 0 0">
+    <a-entity id="cam" camera="near: 0.05; far: 900" look-controls="pointerLockEnabled: false" wasd-controls="enabled: false" position="0 1.6 0" rotation="-12 0 0"></a-entity>
+    <a-entity id="leftHand" laser-controls="hand: left; model: false" raycaster="objects: .clickable; far: 20; lineColor: #ffffff; lineOpacity: 0.5">
+      <a-box width="0.05" height="0.05" depth="0.13" color="#1e88e5" position="0 0 0.02"></a-box>
+    </a-entity>
+    <a-entity id="rightHand" laser-controls="hand: right; model: false" raycaster="objects: .clickable; far: 20; lineColor: #ffffff; lineOpacity: 0.5">
+      <a-box width="0.05" height="0.05" depth="0.13" color="#fb8c00" position="0 0 0.02"></a-box>
+    </a-entity>
+    <a-entity id="ui"></a-entity>
+  </a-entity>
+
+  <a-entity id="world">
+    <a-entity city></a-entity>
+    <a-entity plank></a-entity>
+  </a-entity>
+
+  <!-- ゲーム進行(最後に置き、他の要素の準備後に初期化) -->
+  <a-entity game></a-entity>
+</a-scene>
+</body>
+</html>
